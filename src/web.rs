@@ -558,7 +558,18 @@ impl WebDashboard {
                     format!(r#"{{"error":"{}"}}"#, e).into_bytes(),
                 ),
             }
+        } else if path == "/api/contact-groups" || path.starts_with("/api/contact-groups/") {
+            self.route_contact_groups(method, path, request_str)
+        } else if method == "POST" && path == "/api/contacts/import" {
+            self.import_contacts_api(request_str)
         } else if method == "GET" && path == "/api/contacts" {
+            let group_id = match query_param(uri, &["group_id"]) {
+                Some(raw) if !raw.trim().is_empty() => match raw.trim().parse::<i64>() {
+                    Ok(id) => Some(id),
+                    Err(_) => return error_response("400 Bad Request", "Invalid group_id"),
+                },
+                _ => None,
+            };
             let account_id = uri.split('?').nth(1).and_then(|q| {
                 q.split('&')
                     .find(|p| p.starts_with("account_id=") || p.starts_with("account="))
@@ -595,12 +606,18 @@ impl WebDashboard {
             let contacts = self
                 .sidecar
                 .archive()
-                .list_contacts(account_id.as_deref(), query.as_deref(), limit, offset)
+                .list_contacts(
+                    account_id.as_deref(),
+                    query.as_deref(),
+                    group_id,
+                    limit,
+                    offset,
+                )
                 .unwrap_or_default();
             let total = self
                 .sidecar
                 .archive()
-                .get_contacts_count(account_id.as_deref(), query.as_deref())
+                .get_contacts_count(account_id.as_deref(), query.as_deref(), group_id)
                 .unwrap_or(contacts.len());
 
             let res = serde_json::json!({
@@ -1209,6 +1226,17 @@ impl WebDashboard {
                     "application/json",
                     br#"{"error":"Invalid ID"}"#.to_vec(),
                 )
+            }
+        } else if method == "GET"
+            && path.starts_with("/api/campaigns/")
+            && path.ends_with("/custom-fields")
+        {
+            let id_str = path
+                .trim_start_matches("/api/campaigns/")
+                .trim_end_matches("/custom-fields");
+            match id_str.parse::<i64>() {
+                Ok(id) => self.campaign_custom_fields_api(id),
+                Err(_) => error_response("400 Bad Request", "Invalid ID"),
             }
         } else if method == "GET"
             && path.starts_with("/api/campaigns/")
@@ -2633,81 +2661,9 @@ impl WebDashboard {
             let id_str = path
                 .trim_start_matches("/api/campaigns/")
                 .trim_end_matches("/recipients");
-            if let Ok(id) = id_str.parse::<i64>() {
-                let mut recipients: Vec<crate::archive::NewRecipient> = Vec::new();
-                let mut seen_keys = std::collections::HashSet::new();
-                if let Some(body_start) = request_str.split("\r\n\r\n").nth(1) {
-                    if let Ok(val) = serde_json::from_str::<serde_json::Value>(body_start) {
-                        if let Some(arr) = val.get("recipients").and_then(|v| v.as_array()) {
-                            for item in arr {
-                                let mut jid = item
-                                    .get("jid")
-                                    .and_then(|v| v.as_str())
-                                    .unwrap_or_default()
-                                    .trim()
-                                    .to_string();
-                                let phone_number = item
-                                    .get("phone_number")
-                                    .and_then(|v| v.as_str())
-                                    .unwrap_or_default()
-                                    .trim()
-                                    .to_string();
-
-                                if jid.is_empty() && !phone_number.is_empty() {
-                                    if let Some((_, norm_jid)) =
-                                        crate::pacing::normalize_phone_number(&phone_number)
-                                    {
-                                        jid = norm_jid;
-                                    } else {
-                                        let digits: String = phone_number
-                                            .chars()
-                                            .filter(|c| c.is_ascii_digit())
-                                            .collect();
-                                        if !digits.is_empty() {
-                                            jid = format!("{}@s.whatsapp.net", digits);
-                                        }
-                                    }
-                                }
-                                let display_name = item
-                                    .get("display_name")
-                                    .and_then(|v| v.as_str())
-                                    .map(ToString::to_string);
-                                let custom_fields_json = item
-                                    .get("custom_fields_json")
-                                    .and_then(|v| v.as_str())
-                                    .map(ToString::to_string);
-                                if (!jid.is_empty() || !phone_number.is_empty())
-                                    && seen_keys.insert((jid.clone(), phone_number.clone()))
-                                {
-                                    recipients.push(crate::archive::NewRecipient {
-                                        jid,
-                                        phone_number,
-                                        display_name,
-                                        custom_fields_json,
-                                    });
-                                }
-                            }
-                        }
-                    }
-                }
-                match self.sidecar.add_campaign_recipients(id, &recipients).await {
-                    Ok(_) => (
-                        "200 OK",
-                        "application/json",
-                        format!(r#"{{"success":true,"added":{}}}"#, recipients.len()).into_bytes(),
-                    ),
-                    Err(e) => (
-                        "400 Bad Request",
-                        "application/json",
-                        format!(r#"{{"error":"{}"}}"#, e).into_bytes(),
-                    ),
-                }
-            } else {
-                (
-                    "400 Bad Request",
-                    "application/json",
-                    br#"{"error":"Invalid ID"}"#.to_vec(),
-                )
+            match id_str.parse::<i64>() {
+                Ok(id) => self.add_campaign_recipients_api(id, request_str).await,
+                Err(_) => error_response("400 Bad Request", "Invalid ID"),
             }
         } else if method == "GET"
             && path.starts_with("/api/campaigns/")
@@ -2825,6 +2781,348 @@ impl WebDashboard {
         }
     }
 }
+
+type ApiResponse = (&'static str, &'static str, Vec<u8>);
+
+impl WebDashboard {
+    /// `/api/contact-groups[/:id[/members[/delete]]]`
+    fn route_contact_groups(&self, method: &str, path: &str, request_str: &str) -> ApiResponse {
+        let archive = self.sidecar.archive();
+        let rest = path
+            .trim_start_matches("/api/contact-groups")
+            .trim_matches('/');
+        let segments: Vec<&str> = rest.split('/').filter(|s| !s.is_empty()).collect();
+        let Some((id_segment, tail)) = segments.split_first() else {
+            return match method {
+                "GET" => match archive.list_contact_groups() {
+                    Ok(groups) => json_response("200 OK", &serde_json::json!({ "groups": groups })),
+                    Err(e) => archive_error_response(e),
+                },
+                "POST" => {
+                    let body = request_json(request_str).unwrap_or_default();
+                    let name = body
+                        .get("name")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or_default();
+                    let description = body.get("description").and_then(|v| v.as_str());
+                    match archive.create_contact_group(name, description, now_secs()) {
+                        Ok(group) => json_response(
+                            "200 OK",
+                            &serde_json::json!({ "success": true, "group": group }),
+                        ),
+                        Err(e) => archive_error_response(e),
+                    }
+                }
+                _ => error_response("405 Method Not Allowed", "Method not allowed"),
+            };
+        };
+        let Ok(group_id) = id_segment.parse::<i64>() else {
+            return error_response("400 Bad Request", "Invalid group ID");
+        };
+
+        match (method, tail) {
+            ("GET", []) => match archive.get_contact_group(group_id) {
+                Ok(Some(group)) => json_response("200 OK", &serde_json::json!({ "group": group })),
+                Ok(None) => error_response(
+                    "404 Not Found",
+                    &format!("Contact group #{group_id} not found"),
+                ),
+                Err(e) => archive_error_response(e),
+            },
+            ("PUT" | "PATCH", []) => {
+                let body = request_json(request_str).unwrap_or_default();
+                let name = body.get("name").and_then(|v| v.as_str());
+                // `"description": null` clears the description.
+                let description = body
+                    .get("description")
+                    .map(|v| v.as_str().unwrap_or_default());
+                match archive.update_contact_group(group_id, name, description, now_secs()) {
+                    Ok(group) => json_response(
+                        "200 OK",
+                        &serde_json::json!({ "success": true, "group": group }),
+                    ),
+                    Err(e) => archive_error_response(e),
+                }
+            }
+            ("DELETE", []) => match archive.delete_contact_group(group_id) {
+                Ok(()) => json_response("200 OK", &serde_json::json!({ "success": true })),
+                Err(e) => archive_error_response(e),
+            },
+            ("POST", ["members"]) | ("DELETE", ["members"]) | ("POST", ["members", "delete"]) => {
+                let body = request_json(request_str).unwrap_or_default();
+                let contact_ids: Vec<String> = body
+                    .get("contact_ids")
+                    .and_then(|v| v.as_array())
+                    .map(|items| items.iter().filter_map(json_string).collect())
+                    .unwrap_or_default();
+                if contact_ids.is_empty() {
+                    return error_response("400 Bad Request", "No contact_ids provided");
+                }
+                let adding = method == "POST" && tail.len() == 1;
+                let result = if adding {
+                    archive.add_contacts_to_group(group_id, &contact_ids, now_secs())
+                } else {
+                    archive.remove_contacts_from_group(group_id, &contact_ids, now_secs())
+                };
+                match result {
+                    Ok(change) => json_response(
+                        "200 OK",
+                        &serde_json::json!({
+                            "success": true,
+                            (if adding { "added" } else { "removed" }): change.changed,
+                            "unresolved": change.unresolved,
+                        }),
+                    ),
+                    Err(e) => archive_error_response(e),
+                }
+            }
+            _ => error_response("404 Not Found", "Not Found"),
+        }
+    }
+
+    /// `POST /api/contacts/import`
+    fn import_contacts_api(&self, request_str: &str) -> ApiResponse {
+        let Some(body) = request_json(request_str) else {
+            return error_response("400 Bad Request", "Request body must be JSON");
+        };
+        let Some(items) = body.get("contacts").and_then(|v| v.as_array()) else {
+            return error_response("400 Bad Request", "'contacts' must be an array");
+        };
+        let entries: Vec<crate::archive::ContactImportEntry> = items
+            .iter()
+            .map(|item| crate::archive::ContactImportEntry {
+                phone_number: item
+                    .get("phone_number")
+                    .or_else(|| item.get("phone"))
+                    .and_then(json_string)
+                    .unwrap_or_default(),
+                name: item.get("name").and_then(json_string),
+            })
+            .collect();
+        let group_id = match body.get("group_id").filter(|v| !v.is_null()) {
+            Some(v) => match json_i64(v) {
+                Some(id) => Some(id),
+                None => return error_response("400 Bad Request", "Invalid group_id"),
+            },
+            None => None,
+        };
+        let options = crate::archive::ContactImportOptions {
+            default_country_code: body.get("default_country_code").and_then(json_string),
+            account_id: body.get("account_id").and_then(json_string),
+            group_id,
+            new_group_name: body.get("new_group_name").and_then(json_string),
+        };
+        match self
+            .sidecar
+            .archive()
+            .import_contacts(&entries, &options, now_secs())
+        {
+            Ok(result) => json_response(
+                "200 OK",
+                &serde_json::json!({
+                    "success": true,
+                    "imported": result.imported,
+                    "invalid": result.invalid,
+                    "group": result.group,
+                }),
+            ),
+            Err(e) => archive_error_response(e),
+        }
+    }
+
+    /// `GET /api/campaigns/:id/custom-fields`
+    fn campaign_custom_fields_api(&self, campaign_id: i64) -> ApiResponse {
+        let archive = self.sidecar.archive();
+        match archive.get_campaign(campaign_id) {
+            Ok(Some(_)) => {}
+            Ok(None) => {
+                return error_response(
+                    "404 Not Found",
+                    &format!("Campaign #{campaign_id} not found"),
+                );
+            }
+            Err(e) => return archive_error_response(e),
+        }
+        match archive.campaign_custom_field_keys(campaign_id) {
+            Ok(fields) => json_response("200 OK", &serde_json::json!({ "fields": fields })),
+            Err(e) => archive_error_response(e),
+        }
+    }
+
+    /// `POST|PUT /api/campaigns/:id/recipients`: explicit recipients and/or a whole contact group.
+    async fn add_campaign_recipients_api(
+        &self,
+        campaign_id: i64,
+        request_str: &str,
+    ) -> ApiResponse {
+        let body = request_json(request_str).unwrap_or_default();
+        let default_country_code = match body.get("default_country_code").and_then(json_string) {
+            Some(raw) if !raw.trim().is_empty() => match crate::pacing::parse_country_code(&raw) {
+                Some(code) => Some(code),
+                None => {
+                    return error_response(
+                        "400 Bad Request",
+                        &format!(
+                            "Invalid default country code '{raw}' (expected 1-3 digits, e.g. 62)"
+                        ),
+                    );
+                }
+            },
+            _ => None,
+        };
+
+        let mut recipients: Vec<crate::archive::NewRecipient> = Vec::new();
+        let mut invalid: Vec<crate::archive::InvalidPhoneEntry> = Vec::new();
+        let mut seen = std::collections::HashSet::new();
+        let items = body.get("recipients").and_then(|v| v.as_array());
+        for (row, item) in items.into_iter().flatten().enumerate() {
+            let phone = item
+                .get("phone_number")
+                .or_else(|| item.get("phone"))
+                .and_then(json_string)
+                .unwrap_or_default();
+            let jid = item.get("jid").and_then(|v| v.as_str()).unwrap_or_default();
+            let display_name = item
+                .get("display_name")
+                .or_else(|| item.get("name"))
+                .and_then(|v| v.as_str())
+                .map(ToString::to_string);
+            let custom_fields_json = match item.get("custom_fields").filter(|v| !v.is_null()) {
+                Some(serde_json::Value::String(s)) => Some(s.clone()),
+                Some(other) => Some(other.to_string()),
+                None => item
+                    .get("custom_fields_json")
+                    .and_then(|v| v.as_str())
+                    .map(ToString::to_string),
+            };
+            match crate::import::prepare_recipient(
+                &phone,
+                jid,
+                display_name,
+                custom_fields_json,
+                default_country_code.as_deref(),
+            ) {
+                Ok(r) => {
+                    if seen.insert(r.jid.clone()) {
+                        recipients.push(r);
+                    }
+                }
+                Err(reason) => invalid.push(crate::archive::InvalidPhoneEntry {
+                    row,
+                    phone: if phone.is_empty() {
+                        jid.to_string()
+                    } else {
+                        phone
+                    },
+                    reason,
+                }),
+            }
+        }
+
+        let archive = self.sidecar.archive();
+        let group_id = match (
+            body.get("group_id").filter(|v| !v.is_null()),
+            body.get("group_name").and_then(json_string),
+        ) {
+            (Some(v), _) => match json_i64(v) {
+                Some(id) => Some(id),
+                None => return error_response("400 Bad Request", "Invalid group_id"),
+            },
+            (None, Some(name)) if !name.trim().is_empty() => {
+                match archive.find_contact_group_by_name(&name) {
+                    Ok(Some(group)) => Some(group.id),
+                    Ok(None) => {
+                        return error_response(
+                            "404 Not Found",
+                            &format!("Contact group '{}' not found", name.trim()),
+                        );
+                    }
+                    Err(e) => return archive_error_response(e),
+                }
+            }
+            _ => None,
+        };
+        if let Some(gid) = group_id {
+            match archive.group_members_as_recipients(gid) {
+                Ok(members) => {
+                    recipients.extend(members.into_iter().filter(|r| seen.insert(r.jid.clone())))
+                }
+                Err(e) => return archive_error_response(e),
+            }
+        }
+
+        match self
+            .sidecar
+            .add_campaign_recipients(campaign_id, &recipients)
+            .await
+        {
+            Ok(outcome) => json_response(
+                "200 OK",
+                &serde_json::json!({
+                    "success": true,
+                    "added": outcome.added,
+                    "invalid": invalid,
+                    "seeded": outcome.seeded,
+                }),
+            ),
+            Err(e) => error_response("400 Bad Request", &e.to_string()),
+        }
+    }
+}
+
+/// The JSON request body (everything after the header block), if it parses.
+fn request_json(request_str: &str) -> Option<serde_json::Value> {
+    let (_, body) = request_str.split_once("\r\n\r\n")?;
+    serde_json::from_str(body.trim_end_matches('\0')).ok()
+}
+
+/// First query-string value among `names`, percent-decoded.
+fn query_param(uri: &str, names: &[&str]) -> Option<String> {
+    let (_, query) = uri.split_once('?')?;
+    query.split('&').find_map(|pair| {
+        let (key, value) = pair.split_once('=').unwrap_or((pair, ""));
+        names.contains(&key).then(|| percent_decode_str(value))
+    })
+}
+
+/// A JSON string, or a number rendered as text (spreadsheet cells often arrive as numbers).
+fn json_string(value: &serde_json::Value) -> Option<String> {
+    match value {
+        serde_json::Value::String(s) => Some(s.clone()),
+        serde_json::Value::Number(n) => Some(n.to_string()),
+        _ => None,
+    }
+}
+
+fn json_i64(value: &serde_json::Value) -> Option<i64> {
+    value
+        .as_i64()
+        .or_else(|| value.as_str().and_then(|s| s.trim().parse().ok()))
+}
+
+fn json_response(status: &'static str, value: &serde_json::Value) -> ApiResponse {
+    (
+        status,
+        "application/json",
+        serde_json::to_vec(value).unwrap_or_else(|_| b"{}".to_vec()),
+    )
+}
+
+fn error_response(status: &'static str, message: &str) -> ApiResponse {
+    json_response(status, &serde_json::json!({ "error": message }))
+}
+
+/// Maps typed archive errors to 404 / 409 / 400 and anything else to 500.
+fn archive_error_response(err: anyhow::Error) -> ApiResponse {
+    use crate::archive::ArchiveError;
+    let status = match err.downcast_ref::<ArchiveError>() {
+        Some(ArchiveError::NotFound(_)) => "404 Not Found",
+        Some(ArchiveError::Conflict(_)) => "409 Conflict",
+        Some(ArchiveError::Invalid(_)) => "400 Bad Request",
+        None => "500 Internal Server Error",
+    };
+    error_response(status, &err.to_string())
+}
 fn now_secs() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -2881,5 +3179,341 @@ fn get_content_type(path: &str) -> &'static str {
         "font/woff2"
     } else {
         "application/octet-stream"
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::archive::Archive;
+    use serde_json::{Value, json};
+
+    async fn dashboard() -> (WebDashboard, Archive, tempfile::TempDir) {
+        let dir = tempfile::tempdir().unwrap();
+        let archive = Archive::open(dir.path().join("archive.db")).unwrap();
+        let account_manager = AccountManager::init(dir.path().to_path_buf(), archive.clone())
+            .await
+            .unwrap();
+        let (sidecar, _worker) = SidecarHandle::new(archive.clone(), account_manager.clone());
+        let web = WebDashboard::new(
+            account_manager,
+            Arc::new(sidecar),
+            0,
+            dir.path().to_path_buf(),
+        );
+        (web, archive, dir)
+    }
+
+    /// Routes a request in-process, exactly as the TCP loop does.
+    async fn call(
+        web: &WebDashboard,
+        method: &str,
+        uri: &str,
+        body: Option<Value>,
+    ) -> (String, Value) {
+        let body = body.map(|b| b.to_string()).unwrap_or_default();
+        let request = format!(
+            "{method} {uri} HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
+            body.len()
+        );
+        let (status, _, bytes) = web.route_request(method, uri, &request).await;
+        (
+            status.to_string(),
+            serde_json::from_slice(&bytes).unwrap_or(Value::Null),
+        )
+    }
+
+    #[tokio::test]
+    async fn test_contact_group_routes() {
+        let (web, _archive, _dir) = dashboard().await;
+
+        let (status, created) = call(
+            &web,
+            "POST",
+            "/api/contact-groups",
+            Some(json!({ "name": "VIP", "description": "Top buyers" })),
+        )
+        .await;
+        assert_eq!(status, "200 OK");
+        assert_eq!(created["success"], true);
+        assert_eq!(created["group"]["member_count"], 0);
+        let id = created["group"]["id"].as_i64().unwrap();
+
+        let (status, dup) = call(
+            &web,
+            "POST",
+            "/api/contact-groups",
+            Some(json!({ "name": "vip" })),
+        )
+        .await;
+        assert_eq!(status, "409 Conflict");
+        assert!(dup["error"].as_str().unwrap().contains("already exists"));
+        let (status, _) = call(
+            &web,
+            "POST",
+            "/api/contact-groups",
+            Some(json!({ "name": " " })),
+        )
+        .await;
+        assert_eq!(status, "400 Bad Request");
+        call(
+            &web,
+            "POST",
+            "/api/contact-groups",
+            Some(json!({ "name": "alpha" })),
+        )
+        .await;
+
+        let (status, list) = call(&web, "GET", "/api/contact-groups", None).await;
+        assert_eq!(status, "200 OK");
+        let names: Vec<&str> = list["groups"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|g| g["name"].as_str().unwrap())
+            .collect();
+        assert_eq!(names, vec!["alpha", "VIP"]);
+
+        let group_uri = format!("/api/contact-groups/{id}");
+        let (status, renamed) = call(
+            &web,
+            "PUT",
+            &group_uri,
+            Some(json!({ "name": "Gold", "description": null })),
+        )
+        .await;
+        assert_eq!(status, "200 OK");
+        assert_eq!(renamed["group"]["name"], "Gold");
+        assert_eq!(renamed["group"]["description"], Value::Null);
+        let (status, _) = call(
+            &web,
+            "PUT",
+            "/api/contact-groups/999",
+            Some(json!({ "name": "x" })),
+        )
+        .await;
+        assert_eq!(status, "404 Not Found");
+        let (status, _) = call(
+            &web,
+            "PUT",
+            "/api/contact-groups/abc",
+            Some(json!({ "name": "x" })),
+        )
+        .await;
+        assert_eq!(status, "400 Bad Request");
+
+        let members_uri = format!("/api/contact-groups/{id}/members");
+        let (status, added) = call(
+            &web,
+            "POST",
+            &members_uri,
+            Some(json!({ "contact_ids": ["+62 812-3456-789", 447911123456_i64, "nope"] })),
+        )
+        .await;
+        assert_eq!(status, "200 OK");
+        assert_eq!(added["added"], 2);
+        assert_eq!(added["unresolved"], json!(["nope"]));
+        let (status, _) = call(
+            &web,
+            "POST",
+            &members_uri,
+            Some(json!({ "contact_ids": [] })),
+        )
+        .await;
+        assert_eq!(status, "400 Bad Request");
+
+        let (status, filtered) = call(
+            &web,
+            "GET",
+            &format!("/api/contacts?group_id={id}&limit=10"),
+            None,
+        )
+        .await;
+        assert_eq!(status, "200 OK");
+        assert_eq!(filtered["total"], 2);
+        assert_eq!(
+            filtered["contacts"][0]["groups"],
+            json!([{ "id": id, "name": "Gold" }])
+        );
+        let (status, _) = call(&web, "GET", "/api/contacts?group_id=abc", None).await;
+        assert_eq!(status, "400 Bad Request");
+
+        let (status, removed) = call(
+            &web,
+            "DELETE",
+            &members_uri,
+            Some(json!({ "contact_ids": ["+628123456789"] })),
+        )
+        .await;
+        assert_eq!(status, "200 OK");
+        assert_eq!(removed["removed"], 1);
+        let (status, removed) = call(
+            &web,
+            "POST",
+            &format!("{members_uri}/delete"),
+            Some(json!({ "contact_ids": ["447911123456@s.whatsapp.net"] })),
+        )
+        .await;
+        assert_eq!(status, "200 OK");
+        assert_eq!(removed["removed"], 1);
+
+        call(
+            &web,
+            "POST",
+            &members_uri,
+            Some(json!({ "contact_ids": ["+628123456789"] })),
+        )
+        .await;
+        let (status, deleted) = call(&web, "DELETE", &group_uri, None).await;
+        assert_eq!(status, "200 OK");
+        assert_eq!(deleted, json!({ "success": true }));
+        let (status, _) = call(&web, "DELETE", &group_uri, None).await;
+        assert_eq!(status, "404 Not Found");
+
+        // Contacts survive the group deletion and carry no stale tags.
+        let (_, all) = call(&web, "GET", "/api/contacts", None).await;
+        assert_eq!(all["total"], 2);
+        assert!(
+            all["contacts"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|c| c["groups"] == json!([]))
+        );
+    }
+
+    #[tokio::test]
+    async fn test_contacts_import_route() {
+        let (web, archive, _dir) = dashboard().await;
+        archive.add_managed_account("sales", 1).unwrap();
+
+        let (status, res) = call(
+            &web,
+            "POST",
+            "/api/contacts/import",
+            Some(json!({
+                "contacts": [
+                    { "phone_number": "0812-3456-789", "name": "Budi" },
+                    { "phone_number": "12" },
+                    { "phone_number": 447911123456_i64, "name": "Olivia" },
+                ],
+                "default_country_code": "62",
+                "account_id": "sales",
+                "new_group_name": "Webinar 2026",
+            })),
+        )
+        .await;
+        assert_eq!(status, "200 OK");
+        assert_eq!(res["imported"], 2);
+        assert_eq!(res["invalid"][0]["row"], 1);
+        assert_eq!(res["invalid"][0]["phone"], "12");
+        assert_eq!(res["group"]["name"], "Webinar 2026");
+        assert_eq!(res["group"]["member_count"], 2);
+
+        let budi = archive.get_contact("+628123456789").unwrap().unwrap();
+        assert_eq!(budi.full_name.as_deref(), Some("Budi"));
+        let (_, sales) = call(&web, "GET", "/api/contacts?account_id=sales", None).await;
+        assert_eq!(sales["total"], 2);
+
+        let group_id = res["group"]["id"].as_i64().unwrap();
+        for (body, expected) in [
+            (
+                json!({ "contacts": [], "group_id": group_id, "new_group_name": "X" }),
+                "400 Bad Request",
+            ),
+            (
+                json!({ "contacts": [], "new_group_name": "webinar 2026" }),
+                "409 Conflict",
+            ),
+            (
+                json!({ "contacts": [], "account_id": "ghost" }),
+                "404 Not Found",
+            ),
+            (json!({ "contacts": [], "group_id": 999 }), "404 Not Found"),
+            (
+                json!({ "contacts": [], "default_country_code": "abc" }),
+                "400 Bad Request",
+            ),
+            (json!({ "phone_numbers": [] }), "400 Bad Request"),
+        ] {
+            let (status, res) = call(&web, "POST", "/api/contacts/import", Some(body)).await;
+            assert_eq!(status, expected, "{res}");
+        }
+    }
+
+    #[tokio::test]
+    async fn test_campaign_recipient_routes_seed_and_queue_groups() {
+        let (web, archive, _dir) = dashboard().await;
+        archive.add_managed_account("sales", 1).unwrap();
+        let campaign_id = archive
+            .create_campaign("sales", "Promo", "Hi {{name}}", None, 10, 20, None, 1)
+            .unwrap();
+        let group = archive.create_contact_group("Leads", None, 1).unwrap();
+        archive
+            .add_contacts_to_group(group.id, &["+14155552671".to_string()], 1)
+            .unwrap();
+
+        let uri = format!("/api/campaigns/{campaign_id}/recipients");
+        let (status, res) = call(
+            &web,
+            "POST",
+            &uri,
+            Some(json!({
+                "recipients": [
+                    { "phone_number": "0812-3456-789", "display_name": "Budi", "custom_fields": { "invoice_no": "INV-1" } },
+                    { "phone_number": "bad" },
+                    { "phone_number": "+447911123456", "custom_fields_json": "{\"company\":\"ACME\"}" },
+                ],
+                "default_country_code": "62",
+                "group_name": "leads",
+            })),
+        )
+        .await;
+        assert_eq!(status, "200 OK", "{res}");
+        assert_eq!(res["added"], 3);
+        assert_eq!(res["seeded"], 2);
+        assert_eq!(res["invalid"][0]["row"], 1);
+        assert_eq!(res["invalid"][0]["reason"], "Phone number contains letters");
+
+        let queued = archive
+            .list_recipients_for_campaign(campaign_id, None, None, 10, 0)
+            .unwrap();
+        assert_eq!(queued.len(), 3);
+        assert_eq!(
+            queued[0].custom_fields_json.as_deref(),
+            Some(r#"{"invoice_no":"INV-1"}"#)
+        );
+        let (_, sales) = call(&web, "GET", "/api/contacts?account_id=sales", None).await;
+        assert_eq!(sales["total"], 3);
+
+        let (status, fields) = call(
+            &web,
+            "GET",
+            &format!("/api/campaigns/{campaign_id}/custom-fields"),
+            None,
+        )
+        .await;
+        assert_eq!(status, "200 OK");
+        assert_eq!(fields, json!({ "fields": ["company", "invoice_no"] }));
+        let (status, _) = call(&web, "GET", "/api/campaigns/999/custom-fields", None).await;
+        assert_eq!(status, "404 Not Found");
+
+        // Group-only add (no recipients array) dedupes against the queue.
+        let (status, res) = call(&web, "PUT", &uri, Some(json!({ "group_id": group.id }))).await;
+        assert_eq!(status, "200 OK");
+        assert_eq!(res["added"], 0);
+
+        let (status, _) = call(&web, "POST", &uri, Some(json!({ "group_name": "missing" }))).await;
+        assert_eq!(status, "404 Not Found");
+        let (status, _) = call(&web, "POST", &uri, Some(json!({ "group_id": 999 }))).await;
+        assert_eq!(status, "404 Not Found");
+        let (status, _) = call(
+            &web,
+            "POST",
+            &uri,
+            Some(json!({ "recipients": [], "default_country_code": "0" })),
+        )
+        .await;
+        assert_eq!(status, "400 Bad Request");
     }
 }

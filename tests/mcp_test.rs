@@ -190,6 +190,7 @@ async fn test_mcp_contacts_list() {
             phone_number: Some("+6281234567890".to_string()),
             avatar_url: None,
             updated_at: 1000,
+            groups: Vec::new(),
         })
         .unwrap();
 
@@ -204,6 +205,8 @@ async fn test_mcp_contacts_list() {
             query: Some("Alice".to_string()),
             account_id: None,
             limit: Some(10),
+            group_id: None,
+            group_name: None,
         }))
         .await
         .unwrap();
@@ -396,6 +399,7 @@ async fn test_jid_normalization_and_contact_dedup() {
         phone_number: Some("+199046115373105:57@lid".to_string()),
         avatar_url: None,
         updated_at: 1000,
+        groups: Vec::new(),
     });
     let _ = archive.upsert_contact(&Contact {
         id: "6285389229489@s.whatsapp.net".to_string(),
@@ -405,12 +409,13 @@ async fn test_jid_normalization_and_contact_dedup() {
         phone_number: Some("+6285389229489".to_string()),
         avatar_url: None,
         updated_at: 1000,
+        groups: Vec::new(),
     });
 
     // Re-opening archive triggers cleanup migration
     drop(archive);
     let archive2 = Archive::open(&archive_path).unwrap();
-    let contacts = archive2.list_contacts(None, None, 50, 0).unwrap();
+    let contacts = archive2.list_contacts(None, None, None, 50, 0).unwrap();
     assert_eq!(contacts.len(), 1);
     assert_eq!(contacts[0].id, "6285389229489@s.whatsapp.net");
     assert_eq!(contacts[0].full_name.as_deref(), Some("Zhidan Tavatoni"));
@@ -811,4 +816,401 @@ async fn test_mcp_campaign_senders_add_remove() {
         }))
         .await;
     assert!(rem_last.is_err());
+}
+
+async fn setup_server_with_archive() -> (WascheMcpServer, Archive, tempfile::TempDir) {
+    let dir = tempdir().unwrap();
+    let archive = Archive::open(dir.path().join("archive.db")).unwrap();
+    let account_manager = AccountManager::init(dir.path().to_path_buf(), archive.clone())
+        .await
+        .unwrap();
+    let (sidecar_handle, _worker) = SidecarHandle::new(archive.clone(), account_manager.clone());
+    let server = WascheMcpServer::new(account_manager, Arc::new(sidecar_handle));
+    (server, archive, dir)
+}
+
+fn group_ref(name: &str) -> ContactGroupRefParams {
+    ContactGroupRefParams {
+        group_id: None,
+        group_name: Some(name.to_string()),
+    }
+}
+
+fn members(group_name: &str, contacts: &[&str]) -> ContactGroupMembersParams {
+    ContactGroupMembersParams {
+        group_id: None,
+        group_name: Some(group_name.to_string()),
+        contacts: contacts.iter().map(ToString::to_string).collect(),
+    }
+}
+
+const LEADS_CSV: &str = "Name,Phone Number,Invoice No,Company\n\
+\"Doe, Jane\",+1 (415) 555-2671,INV-001,\"ACME, Inc.\"\n\
+Budi,0812-3456-789,INV-002,Toko Budi\n\
+Broken,12345,INV-003,Nope\n";
+
+#[tokio::test]
+async fn test_mcp_contact_group_tools() {
+    let (server, archive, _dir) = setup_server_with_archive().await;
+
+    let created = server
+        .whatsapp_create_contact_group(Parameters(CreateContactGroupParams {
+            name: "VIP Clients".to_string(),
+            description: Some("Top buyers".to_string()),
+        }))
+        .await
+        .unwrap();
+    assert!(created.contains("'VIP Clients'"));
+    let duplicate = server
+        .whatsapp_create_contact_group(Parameters(CreateContactGroupParams {
+            name: "vip clients".to_string(),
+            description: None,
+        }))
+        .await;
+    assert!(duplicate.unwrap_err().contains("already exists"));
+
+    let added = server
+        .whatsapp_add_contacts_to_group(Parameters(members(
+            "vip clients",
+            &["+62 812-3456-789", "447911123456@s.whatsapp.net", "garbage"],
+        )))
+        .await
+        .unwrap();
+    assert!(added.contains("Added 2 contact(s)"), "{added}");
+    assert!(added.contains("garbage"));
+
+    let listed = server.whatsapp_list_contact_groups().await.unwrap();
+    assert!(listed.contains("\"member_count\": 2"), "{listed}");
+
+    let by_group = server
+        .whatsapp_list_contacts(Parameters(ListContactsParams {
+            query: None,
+            account_id: None,
+            limit: None,
+            group_id: None,
+            group_name: Some("VIP Clients".to_string()),
+        }))
+        .await
+        .unwrap();
+    assert!(by_group.contains("628123456789@s.whatsapp.net"));
+    assert!(by_group.contains("\"name\": \"VIP Clients\""));
+
+    let updated = server
+        .whatsapp_update_contact_group(Parameters(UpdateContactGroupParams {
+            group_id: None,
+            group_name: Some("VIP Clients".to_string()),
+            new_name: Some("Gold".to_string()),
+            description: None,
+        }))
+        .await
+        .unwrap();
+    assert!(updated.contains("'Gold'"));
+
+    let removed = server
+        .whatsapp_remove_contacts_from_group(Parameters(members("gold", &["+628123456789"])))
+        .await
+        .unwrap();
+    assert!(removed.contains("Removed 1 contact(s)"));
+
+    // Queue the remaining group member into a campaign by group name.
+    let campaign_id = archive
+        .create_campaign(
+            "default",
+            "Gold promo",
+            "Hi {{name}}",
+            None,
+            10,
+            20,
+            None,
+            1,
+        )
+        .unwrap();
+    let queued = server
+        .whatsapp_add_campaign_recipients(Parameters(AddCampaignRecipientsParams {
+            campaign_id,
+            recipients: None,
+            group_id: None,
+            group_name: Some("Gold".to_string()),
+            default_country_code: None,
+        }))
+        .await
+        .unwrap();
+    assert!(queued.contains("Added 1 recipient(s)"), "{queued}");
+    let missing_target = server
+        .whatsapp_add_campaign_recipients(Parameters(AddCampaignRecipientsParams {
+            campaign_id,
+            recipients: Some(Vec::new()),
+            group_id: None,
+            group_name: None,
+            default_country_code: None,
+        }))
+        .await;
+    assert!(missing_target.is_err());
+
+    let deleted = server
+        .whatsapp_delete_contact_group(Parameters(group_ref("gold")))
+        .await
+        .unwrap();
+    assert!(deleted.contains("contacts were kept"));
+    assert!(archive.get_contact("+447911123456").unwrap().is_some());
+    assert!(
+        server
+            .whatsapp_delete_contact_group(Parameters(group_ref("gold")))
+            .await
+            .unwrap_err()
+            .contains("not found")
+    );
+}
+
+#[tokio::test]
+async fn test_mcp_import_contacts_from_csv_file() {
+    let (server, archive, dir) = setup_server_with_archive().await;
+    let csv_path = dir.path().join("leads.csv");
+    std::fs::write(&csv_path, LEADS_CSV).unwrap();
+
+    let res = server
+        .whatsapp_import_contacts(Parameters(ImportContactsParams {
+            file_path: Some(csv_path.to_string_lossy().to_string()),
+            contacts: None,
+            phone_column: None,
+            name_column: None,
+            default_country_code: Some("62".to_string()),
+            account_id: None,
+            group_id: None,
+            group_name: None,
+            new_group_name: Some("Webinar Attendees 2026".to_string()),
+        }))
+        .await
+        .unwrap();
+    assert!(res.contains("Imported 2 contact(s)"), "{res}");
+    assert!(res.contains("phone column 'phone_number'"));
+    assert!(res.contains("'Webinar Attendees 2026' (now 2 member(s))"));
+    assert!(res.contains("line 4: '12345'"), "{res}");
+
+    let jane = archive.get_contact("+14155552671").unwrap().unwrap();
+    assert_eq!(jane.full_name.as_deref(), Some("Doe, Jane"));
+    assert_eq!(jane.groups[0].name, "Webinar Attendees 2026");
+    let budi = archive
+        .get_contact("628123456789@s.whatsapp.net")
+        .unwrap()
+        .unwrap();
+    assert_eq!(budi.full_name.as_deref(), Some("Budi"));
+
+    // Inline contacts into the existing group by name.
+    let inline = server
+        .whatsapp_import_contacts(Parameters(ImportContactsParams {
+            file_path: None,
+            contacts: Some(vec![ImportContactInput {
+                phone: "447911123456".to_string(),
+                name: Some("Olivia".to_string()),
+            }]),
+            phone_column: None,
+            name_column: None,
+            default_country_code: None,
+            account_id: None,
+            group_id: None,
+            group_name: Some("webinar attendees 2026".to_string()),
+            new_group_name: None,
+        }))
+        .await
+        .unwrap();
+    assert!(inline.contains("now 3 member(s)"), "{inline}");
+
+    let missing_column = server
+        .whatsapp_import_contacts(Parameters(ImportContactsParams {
+            file_path: Some(csv_path.to_string_lossy().to_string()),
+            contacts: None,
+            phone_column: Some("msisdn".to_string()),
+            name_column: None,
+            default_country_code: None,
+            account_id: None,
+            group_id: None,
+            group_name: None,
+            new_group_name: None,
+        }))
+        .await;
+    assert!(
+        missing_column
+            .unwrap_err()
+            .contains("Phone column 'msisdn' not found")
+    );
+}
+
+#[tokio::test]
+async fn test_mcp_import_campaign_recipients_from_csv_file() {
+    let (server, archive, dir) = setup_server_with_archive().await;
+    let csv_path = dir.path().join("invoices.csv");
+    std::fs::write(&csv_path, LEADS_CSV).unwrap();
+    let campaign_id = archive
+        .create_campaign(
+            "default",
+            "Invoices",
+            "Hi {{name}}, invoice {{Invoice No}} for {company}",
+            None,
+            10,
+            20,
+            None,
+            1,
+        )
+        .unwrap();
+
+    let res = server
+        .whatsapp_import_campaign_recipients(Parameters(ImportCampaignRecipientsParams {
+            campaign_id,
+            file_path: csv_path.to_string_lossy().to_string(),
+            phone_column: None,
+            name_column: None,
+            default_country_code: Some("+62".to_string()),
+        }))
+        .await
+        .unwrap();
+    assert!(res.contains("Added 2 recipient(s)"), "{res}");
+    assert!(res.contains("2 new contact(s)"), "{res}");
+    assert!(res.contains("{{invoice_no}}, {{company}}"), "{res}");
+    assert!(res.contains("line 4"), "{res}");
+
+    let recipients = archive
+        .list_recipients_for_campaign(campaign_id, None, None, 10, 0)
+        .unwrap();
+    assert_eq!(recipients.len(), 2);
+    let budi = recipients
+        .iter()
+        .find(|r| r.phone_number == "+628123456789")
+        .unwrap();
+    let rendered = wasche::interpolate_template(
+        "Hi {{name}}, invoice {{Invoice No}} for {company}",
+        budi.display_name.as_deref(),
+        &budi.phone_number,
+        &budi.jid,
+        budi.custom_fields_json.as_deref(),
+    );
+    assert_eq!(rendered, "Hi Budi, invoice INV-002 for Toko Budi");
+    assert_eq!(
+        archive.campaign_custom_field_keys(campaign_id).unwrap(),
+        vec!["company", "invoice_no"]
+    );
+    // Seeded into the contacts archive.
+    assert!(archive.get_contact("+14155552671").unwrap().is_some());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn test_mcp_bridge_mode_groups_and_import() {
+    let dir = tempdir().unwrap();
+    let archive = Archive::open(dir.path().join("archive.db")).unwrap();
+    let account_manager = AccountManager::init(dir.path().to_path_buf(), archive.clone())
+        .await
+        .unwrap();
+    let (sidecar_handle, _worker) = SidecarHandle::new(archive.clone(), account_manager.clone());
+    let web = Arc::new(wasche::web::WebDashboard::new(
+        account_manager,
+        Arc::new(sidecar_handle),
+        13950,
+        dir.path().to_path_buf(),
+    ));
+    let port = web.start().await.unwrap();
+    let bridge = WascheMcpServer::new_bridge(port);
+
+    bridge
+        .whatsapp_create_contact_group(Parameters(CreateContactGroupParams {
+            name: "Resellers".to_string(),
+            description: None,
+        }))
+        .await
+        .unwrap();
+    let added = bridge
+        .whatsapp_add_contacts_to_group(Parameters(members("resellers", &["+447911123456"])))
+        .await
+        .unwrap();
+    assert!(added.contains("Added 1 contact(s)"), "{added}");
+
+    let csv_path = dir.path().join("leads.csv");
+    std::fs::write(&csv_path, LEADS_CSV).unwrap();
+    let imported = bridge
+        .whatsapp_import_contacts(Parameters(ImportContactsParams {
+            file_path: Some(csv_path.to_string_lossy().to_string()),
+            contacts: None,
+            phone_column: None,
+            name_column: None,
+            default_country_code: Some("62".to_string()),
+            account_id: None,
+            group_id: None,
+            group_name: Some("Resellers".to_string()),
+            new_group_name: None,
+        }))
+        .await
+        .unwrap();
+    assert!(imported.contains("Imported 2 contact(s)"), "{imported}");
+    assert!(imported.contains("now 3 member(s)"), "{imported}");
+    assert!(imported.contains("line 4"), "{imported}");
+
+    let listed = bridge
+        .whatsapp_list_contacts(Parameters(ListContactsParams {
+            query: Some("Doe, Jane".to_string()),
+            account_id: None,
+            limit: Some(5),
+            group_id: None,
+            group_name: Some("Resellers".to_string()),
+        }))
+        .await
+        .unwrap();
+    assert!(listed.contains("14155552671@s.whatsapp.net"), "{listed}");
+
+    let campaign_id = archive
+        .create_campaign("default", "Bridge", "Hi {{company}}", None, 10, 20, None, 1)
+        .unwrap();
+    let queued = bridge
+        .whatsapp_import_campaign_recipients(Parameters(ImportCampaignRecipientsParams {
+            campaign_id,
+            file_path: csv_path.to_string_lossy().to_string(),
+            phone_column: None,
+            name_column: None,
+            default_country_code: Some("62".to_string()),
+        }))
+        .await
+        .unwrap();
+    assert!(queued.contains("Added 2 recipient(s)"), "{queued}");
+    assert!(queued.contains("line 4"), "{queued}");
+    assert_eq!(
+        archive.campaign_custom_field_keys(campaign_id).unwrap(),
+        vec!["company", "invoice_no"]
+    );
+
+    let by_group = bridge
+        .whatsapp_add_campaign_recipients(Parameters(AddCampaignRecipientsParams {
+            campaign_id,
+            recipients: None,
+            group_id: None,
+            group_name: Some("Resellers".to_string()),
+            default_country_code: None,
+        }))
+        .await
+        .unwrap();
+    assert!(by_group.contains("Added 1 recipient(s)"), "{by_group}");
+
+    bridge
+        .whatsapp_update_contact_group(Parameters(UpdateContactGroupParams {
+            group_id: None,
+            group_name: Some("Resellers".to_string()),
+            new_name: Some("Partners".to_string()),
+            description: Some("Channel partners".to_string()),
+        }))
+        .await
+        .unwrap();
+    let removed = bridge
+        .whatsapp_remove_contacts_from_group(Parameters(members("partners", &["+447911123456"])))
+        .await
+        .unwrap();
+    assert!(removed.contains("Removed 1 contact(s)"), "{removed}");
+    bridge
+        .whatsapp_delete_contact_group(Parameters(group_ref("Partners")))
+        .await
+        .unwrap();
+    assert!(archive.list_contact_groups().unwrap().is_empty());
+    let missing = bridge
+        .whatsapp_delete_contact_group(Parameters(ContactGroupRefParams {
+            group_id: Some(9999),
+            group_name: None,
+        }))
+        .await;
+    assert!(missing.unwrap_err().contains("not found"));
 }

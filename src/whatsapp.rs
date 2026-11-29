@@ -290,6 +290,7 @@ impl WhatsAppEngine {
                     phone_number: phone_opt,
                     avatar_url: None,
                     updated_at: now,
+                    groups: Vec::new(),
                 };
                 let _ = self.archive.upsert_contact(&contact);
             }
@@ -314,6 +315,7 @@ impl WhatsAppEngine {
                                 phone_number: phone_opt,
                                 avatar_url: None,
                                 updated_at: now,
+                                groups: Vec::new(),
                             };
                             let _ = self.archive.upsert_contact(&contact);
                         }
