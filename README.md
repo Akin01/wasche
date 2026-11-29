@@ -24,7 +24,8 @@
 
 ### Key Capabilities
 
-- **34 Native MCP Tools Across 7 Domains**: Full programmatic control over multi-account lifecycles, 1:1 direct messaging, uncompressed document/media attachments, address book contact sync, anti-ban campaign automation, recipient queue manipulation, multi-sender account pooling, and historical run auditing.
+- **45 Native MCP Tools Across 8 Domains**: Full programmatic control over multi-account lifecycles, 1:1 direct messaging, uncompressed document/media attachments, address book contact sync, contact groups and CSV/Excel import, anti-ban campaign automation, recipient queue manipulation, multi-sender account pooling, and historical run auditing.
+- **Contact Groups & Spreadsheet Import**: Segment contacts into named groups (`"VIP Clients"`, `"October Leads"`), queue a whole group into a campaign in one call, and import `.csv` / `.xlsx` / `.xls` files with international phone normalization (`+1` to `+999`, optional default country code for local `0…` numbers). Extra spreadsheet columns become per-recipient template variables (`{{invoice_no}}`), and imported campaign recipients are saved to the contacts archive.
 - **Primary Daemon & Lightweight MCP Bridge Architecture**: Zero port or database lock collisions across multiple agent sessions or subagents. The first process initializes the primary daemon; concurrent sessions automatically detect the daemon and bridge commands via HTTP REST.
 - **Multi-Sender Account Pooling & Load Balancing**: Pool multiple WhatsApp numbers into a single campaign (`account_id: "Grlossy, sales"` or `"all"`) with parallel workers and strict per-account typing mutual exclusion.
 - **Anti-Ban Heuristics**: Proportional typing presence (`Chatstate::Composing`), configurable randomized inter-recipient jitter (e.g. 5–15s or 20–45s), single-flight transaction locks, pre-persisted idempotency stanza IDs, and 3-strike circuit breakers with operator-action auto-quarantine reset.
@@ -43,7 +44,7 @@ flowchart TB
     subgraph MCPLayer["2. MCP Protocol Server (rmcp)"]
         Transport["Transport Layer\n(stdio / JSON-RPC)"]
         Router["Tool Router\n(#[tool_router])"]
-        Tools["34 Native MCP Tools\n• Account Lifecycle (9) • Messaging (3)\n• Contacts (3) • Campaigns & Pacing (8)\n• Queues & Media (7) • Runs & Logs (3) • Dashboard (1)"]
+        Tools["45 Native MCP Tools\n• Account Lifecycle (9) • Messaging (3)\n• Contacts (4) • Groups & Import (8)\n• Campaigns & Pacing (8) • Queues & Media (9)\n• Runs & Logs (3) • Dashboard (1)"]
         Bridge["Lightweight MCP Bridge\n(Auto-proxies to primary daemon if port 3030 bound)"]
     end
 
@@ -123,9 +124,9 @@ The web dashboard will be available at **`http://127.0.0.1:3030`**.
 
 ---
 
-## MCP Tools Catalog (34 Tools)
+## MCP Tools Catalog (45 Tools)
 
-Wasche provides an official [Model Context Protocol (MCP)](https://modelcontextprotocol.io) interface containing **34 declarative tools** across 7 functional categories:
+Wasche provides an official [Model Context Protocol (MCP)](https://modelcontextprotocol.io) interface containing **45 declarative tools** across 8 functional categories:
 
 ### 1. Account & Connection Lifecycle (9 Tools)
 | Tool Name | Parameters | Description |
@@ -150,7 +151,7 @@ Wasche provides an official [Model Context Protocol (MCP)](https://modelcontextp
 ### 3. Contacts & Address Book (4 Tools)
 | Tool Name | Parameters | Description |
 | :--- | :--- | :--- |
-| `whatsapp_list_contacts` | `query?`, `limit?`, `account_id?` | Searches and lists contacts in the WhatsApp archive by name or phone number. |
+| `whatsapp_list_contacts` | `query?`, `limit?`, `account_id?`, `group_id?`, `group_name?` | Searches and lists contacts in the WhatsApp archive by name or phone number, optionally filtered by contact group. Each contact lists the groups it belongs to. |
 | `whatsapp_sync_contacts` | `account_id?` | Triggers a Peer AppState contact synchronization (`CriticalUnblockLow`) to fetch address book names from WhatsApp. |
 | `whatsapp_get_contact_avatar` | `jid`, `account_id?` | Fetches the high-resolution profile avatar picture URL for a contact JID. |
 | `whatsapp_update_contact` | `jid_or_phone`, `name` | Sets or updates custom display name for a contact in the archive (auto-deriving first name and propagating to template variables). |
@@ -171,7 +172,7 @@ Wasche provides an official [Model Context Protocol (MCP)](https://modelcontextp
 | Tool Name | Parameters | Description |
 | :--- | :--- | :--- |
 | `whatsapp_list_campaign_recipients` | `campaign_id`, `query?`, `status?`, `limit?`, `offset?` | Lists target recipient contacts of a campaign with optional search by name/number and status filter (`queued`, `sent`, `failed`, `aborted`). |
-| `whatsapp_add_campaign_recipients` | `campaign_id`, `recipients` | Adds target recipient contacts with optional custom variable fields to an existing campaign. |
+| `whatsapp_add_campaign_recipients` | `campaign_id`, `recipients?`, `group_id?`, `group_name?`, `default_country_code?` | Adds target recipients (with optional custom variable fields) and/or every member of a contact group. Invalid numbers are reported and skipped; valid recipients are saved to the contacts archive. |
 | `whatsapp_delete_campaign_recipients` | `campaign_id`, `recipient_ids` | Removes target recipient contacts from an existing broadcast campaign queue. |
 | `whatsapp_resend_recipient` | `campaign_id`, `recipient_id` | Requeues an individual recipient that previously failed or was aborted. |
 | `whatsapp_attach_campaign_media` | `campaign_id`, `file_path`, `send_as?` | Attaches a photo, video, or document to an existing campaign. |
@@ -191,6 +192,18 @@ Wasche provides an official [Model Context Protocol (MCP)](https://modelcontextp
 | Tool Name | Parameters | Description |
 | :--- | :--- | :--- |
 | `whatsapp_open_dashboard` | _none_ | Opens the live web dashboard in the default browser (`http://127.0.0.1:3030`). |
+
+### 8. Contact Groups & Spreadsheet Import (8 Tools)
+| Tool Name | Parameters | Description |
+| :--- | :--- | :--- |
+| `whatsapp_list_contact_groups` | _none_ | Lists all contact groups with their member counts. |
+| `whatsapp_create_contact_group` | `name`, `description?` | Creates a named contact group (names are unique, case-insensitive). |
+| `whatsapp_update_contact_group` | `group_id?` \| `group_name?`, `new_name?`, `description?` | Renames a contact group and/or changes its description. |
+| `whatsapp_delete_contact_group` | `group_id?` \| `group_name?` | Deletes a group and its memberships; the contacts are kept. |
+| `whatsapp_add_contacts_to_group` | `group_id?` \| `group_name?`, `contacts` | Assigns contacts (JIDs, contact IDs, or phone numbers) to a group. |
+| `whatsapp_remove_contacts_from_group` | `group_id?` \| `group_name?`, `contacts` | Removes contacts from a group. |
+| `whatsapp_import_contacts` | `file_path?` \| `contacts?`, `phone_column?`, `name_column?`, `default_country_code?`, `account_id?`, `group_id?` \| `group_name?` \| `new_group_name?` | Imports contacts from a `.csv` / `.xlsx` / `.xls` file or an inline list, optionally linking them to an account and adding them to an existing or new group. |
+| `whatsapp_import_campaign_recipients` | `campaign_id`, `file_path`, `phone_column?`, `name_column?`, `default_country_code?` | Imports campaign recipients from a spreadsheet. Extra columns become template variables using their snake_case header (`Invoice No` → `{{invoice_no}}`). |
 ---
 
 ## Anti-Abuse Threat Model & Pacing Mechanics

@@ -14,6 +14,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - REST API `PUT /api/contacts/:jid` (and PATCH/POST) to set custom contact display names.
   - MCP Tool `whatsapp_update_contact`: Allows AI agents to set or edit contact display names using JID or phone number.
   - Dashboard Contacts View: Interactive inline name editing and edit pencil action in the contact table with instant reactive update.
+- **Contact Groups & Segmentation** ([#1](https://github.com/Akin01/wasche/issues/1)):
+  - SQLite tables `contact_groups` and `contact_group_members` with cascade deletes; group names are unique ignoring case. Every contact now carries a `groups` list.
+  - REST API `GET`/`POST /api/contact-groups`, `GET`/`PUT`/`DELETE /api/contact-groups/:id`, `POST`/`DELETE /api/contact-groups/:id/members`, and a `group_id` filter on `GET /api/contacts`.
+  - MCP Tools `whatsapp_list_contact_groups`, `whatsapp_create_contact_group`, `whatsapp_update_contact_group`, `whatsapp_delete_contact_group`, `whatsapp_add_contacts_to_group`, `whatsapp_remove_contacts_from_group`. `whatsapp_list_contacts` accepts `group_id`/`group_name`; `whatsapp_add_campaign_recipients` can queue every member of a group.
+  - Dashboard Contacts View: group filter pills, a Manage Groups dialog, multi-select bulk Assign/Remove from Group, and colored group badges. The campaign recipient picker filters by group and has **Select All in Group**.
+- **CSV / Excel Import** ([#2](https://github.com/Akin01/wasche/issues/2)):
+  - International phone normalizer `normalize_phone_number_with_default` (country codes `+1`–`+999`, optional default country code for local `0…` numbers).
+  - `POST /api/contacts/import` and MCP Tool `whatsapp_import_contacts` (`.csv`, `.xlsx`, `.xls`, or inline list) with optional account link and assignment to an existing or new group.
+  - Campaign recipient import from spreadsheets (dashboard **Import CSV / Excel** and MCP Tool `whatsapp_import_campaign_recipients`). Extra columns are stored as template variables under their snake_case header (`Invoice No` → `{{invoice_no}}`). `GET /api/campaigns/:id/custom-fields` feeds clickable variable pills in the Template tab.
+  - Campaign recipients (added manually, by group, or by import) are saved to `contacts` and `account_contacts` for the campaign's sender accounts, without overwriting existing names.
+
+### Changed
+- `whatsapp_add_campaign_recipients` and `POST /api/campaigns/:id/recipients` skip and report invalid phone numbers instead of rejecting the whole batch. The response reports `added`, `seeded`, and `invalid`.
+- Phone numbers now need 8–15 digits (was 7–15) and are rejected if they contain letters.
+
+### Fixed
+- MCP bridge mode lost per-recipient `custom_fields` when adding campaign recipients, because the REST endpoint only read `custom_fields_json`.
 
 ---
 
