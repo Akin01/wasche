@@ -2,7 +2,7 @@ import { createSignal, createMemo, Show, For } from 'solid-js';
 import { Checkbox } from '@kobalte/core/checkbox';
 import { deleteRecipients, setActiveModal } from '../store';
 import type { Recipient } from '../types';
-import { Search, Plus, Trash2, Check, Filter, X, RotateCw } from '../../icons';
+import { Search, Plus, Trash2, Check, Filter, X, RotateCw, FileUp } from '../../icons';
 
 export default function CampaignContactsTab(props: {
   campaignId: number;
@@ -126,13 +126,27 @@ export default function CampaignContactsTab(props: {
         <Show
           when={selectedRecipientIds().length > 0}
           fallback={
-            <button
-              class="btn-accent h-8 px-3 text-xs font-medium rounded-lg flex items-center gap-1.5 cursor-pointer"
-              onClick={() => setActiveModal({ type: 'add_contacts', campaignId: props.campaignId })}
-            >
-              <Plus size={13} />
-              <span>Add</span>
-            </button>
+            <div class="flex items-center gap-2">
+              <button
+                class="btn-secondary h-8 px-3 text-xs font-medium rounded-lg flex items-center gap-1.5 cursor-pointer"
+                onClick={() =>
+                  setActiveModal({ type: 'import_recipients', campaignId: props.campaignId })
+                }
+                title="Import target contacts with custom template columns"
+              >
+                <FileUp size={13} />
+                <span>Import CSV / Excel</span>
+              </button>
+              <button
+                class="btn-accent h-8 px-3 text-xs font-medium rounded-lg flex items-center gap-1.5 cursor-pointer"
+                onClick={() =>
+                  setActiveModal({ type: 'add_contacts', campaignId: props.campaignId })
+                }
+              >
+                <Plus size={13} />
+                <span>Add</span>
+              </button>
+            </div>
           }
         >
           <button

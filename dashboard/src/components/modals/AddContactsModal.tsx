@@ -8,24 +8,30 @@ import {
   contactsTotal,
   contactsLoading,
   contactsHasMore,
+  contactGroups,
+  fetchContactGroups,
   fetchContacts,
   selectedCampaignDetails,
-  addRecipients
+  addRecipients,
+  addGroupToCampaign
 } from '../store';
-import { Search, Users, Smartphone, ChevronDown, Check, RefreshCw } from '../../icons';
+import { groupColor, groupChipStyle } from '../groups';
+import { Search, Users, Smartphone, ChevronDown, Check, RefreshCw, Layers } from '../../icons';
 
 export default function AddContactsModal(props: { campaignId: number; onClose: () => void }) {
   const [selectedContactsMap, setSelectedContactsMap] = createSignal<Record<string, Contact>>({});
   const [contactSearchFilter, setContactSearchFilter] = createSignal('');
   const [selectedAccountFilter, setSelectedAccountFilter] = createSignal('all');
+  const [selectedGroupFilter, setSelectedGroupFilter] = createSignal<number | null>(null);
+  const [queueingGroup, setQueueingGroup] = createSignal(false);
   const [accountDropdownOpen, setAccountDropdownOpen] = createSignal(false);
   let dropdownWrapRef: HTMLDivElement | undefined;
   let searchTimer: any;
 
   onSettled(() => {
-    if (contacts().length === 0) {
-      fetchContacts('', 'all', false);
-    }
+    // The contacts list is shared with the Contacts page, so always load with this picker's filters.
+    fetchContacts('', 'all', false, null);
+    fetchContactGroups();
     const handleOutsideClick = (e: MouseEvent) => {
       const target = e.target as Node;
       if (dropdownWrapRef && !dropdownWrapRef.contains(target)) {
@@ -42,20 +48,35 @@ export default function AddContactsModal(props: { campaignId: number; onClose: (
     setContactSearchFilter(val);
     if (searchTimer) clearTimeout(searchTimer);
     searchTimer = setTimeout(() => {
-      fetchContacts(val, selectedAccountFilter(), false);
+      fetchContacts(val, selectedAccountFilter(), false, selectedGroupFilter());
     }, 250);
   };
 
   const onAccountSelect = (acc: string) => {
     setSelectedAccountFilter(acc);
-    fetchContacts(contactSearchFilter(), acc, false);
+    fetchContacts(contactSearchFilter(), acc, false, selectedGroupFilter());
+  };
+
+  const onGroupSelect = (groupId: number | null) => {
+    setSelectedGroupFilter(groupId);
+    fetchContacts(contactSearchFilter(), selectedAccountFilter(), false, groupId);
+  };
+
+  const activeGroup = () => contactGroups().find((g) => g.id === selectedGroupFilter()) || null;
+
+  const handleQueueGroup = async () => {
+    const group = activeGroup();
+    if (!group || queueingGroup()) return;
+    setQueueingGroup(true);
+    await addGroupToCampaign(props.campaignId, group);
+    setQueueingGroup(false);
   };
 
   const handleScroll = (e: Event) => {
     const target = e.currentTarget as HTMLElement;
     if (target.scrollHeight - target.scrollTop - target.clientHeight < 120) {
       if (!contactsLoading() && contactsHasMore()) {
-        fetchContacts(contactSearchFilter(), selectedAccountFilter(), true);
+        fetchContacts(contactSearchFilter(), selectedAccountFilter(), true, selectedGroupFilter());
       }
     }
   };
@@ -199,6 +220,52 @@ export default function AddContactsModal(props: { campaignId: number; onClose: (
         </div>
       </div>
 
+      {/* Group Filter Pills */}
+      <Show when={contactGroups().length > 0}>
+        <div class="flex flex-wrap items-center gap-1.5">
+          <span class="text-xs text-[#8696a0] mr-1 flex items-center gap-1 shrink-0">
+            <Layers size={11} />
+            <span>Group:</span>
+          </span>
+          <button
+            type="button"
+            style={{
+              background: selectedGroupFilter() === null ? 'rgba(0,168,132,0.15)' : 'transparent',
+              border:
+                selectedGroupFilter() === null
+                  ? '1px solid rgba(0,168,132,0.45)'
+                  : '1px solid #2a3942',
+              color: selectedGroupFilter() === null ? '#00a884' : '#8696a0'
+            }}
+            class="h-7 px-2.5 rounded-lg text-xs font-medium cursor-pointer transition-all hover:text-[#e9edef] shrink-0"
+            onClick={() => onGroupSelect(null)}
+          >
+            All Contacts
+          </button>
+          <For each={contactGroups()}>
+            {(g) => (
+              <button
+                type="button"
+                style={
+                  selectedGroupFilter() === g.id
+                    ? groupChipStyle(g.id)
+                    : { background: 'transparent', border: '1px solid #2a3942', color: '#8696a0' }
+                }
+                class="h-7 px-2.5 rounded-lg text-xs font-medium cursor-pointer transition-all hover:text-[#e9edef] flex items-center gap-1.5 shrink-0"
+                onClick={() => onGroupSelect(g.id)}
+              >
+                <span
+                  class="w-2 h-2 rounded-full shrink-0"
+                  style={{ background: groupColor(g.id) }}
+                />
+                <span>{g.name}</span>
+                <span class="text-[10px] font-mono opacity-80">({g.member_count})</span>
+              </button>
+            )}
+          </For>
+        </div>
+      </Show>
+
       {/* Quick Action & Count Strip */}
       <div class="flex items-center justify-between text-xs px-1 text-[#8696a0]">
         <div class="flex items-center gap-2">
@@ -212,6 +279,24 @@ export default function AddContactsModal(props: { campaignId: number; onClose: (
           </Show>
         </div>
         <div class="flex items-center gap-2">
+          <Show when={activeGroup()}>
+            {(group) => (
+              <button
+                type="button"
+                class="btn-accent h-7 px-2.5 text-xs font-medium rounded-lg flex items-center gap-1.5 cursor-pointer"
+                disabled={queueingGroup() || group().member_count === 0}
+                title={`Queue every member of "${group().name}" into this campaign`}
+                onClick={handleQueueGroup}
+              >
+                <Layers size={12} />
+                <span>
+                  {queueingGroup()
+                    ? 'Queueing...'
+                    : `Select All in Group (${group().member_count})`}
+                </span>
+              </button>
+            )}
+          </Show>
           <button
             type="button"
             style={{ border: '1px solid #2a3942', background: '#182229' }}
@@ -339,6 +424,20 @@ export default function AddContactsModal(props: { campaignId: number; onClose: (
                           &bull; {c.jid}
                         </span>
                       </div>
+                      <Show when={(c.groups || []).length > 0}>
+                        <div class="flex items-center gap-1 flex-wrap mt-1">
+                          <For each={c.groups || []}>
+                            {(g) => (
+                              <span
+                                class="h-4.5 px-1.5 rounded-full text-[10px] font-medium flex items-center"
+                                style={groupChipStyle(g.id)}
+                              >
+                                {g.name}
+                              </span>
+                            )}
+                          </For>
+                        </div>
+                      </Show>
                     </div>
                   </div>
                 </div>

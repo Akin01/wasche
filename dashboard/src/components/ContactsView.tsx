@@ -1,4 +1,5 @@
 import { createSignal, onSettled, Show, For } from 'solid-js';
+import { Checkbox } from '@kobalte/core/checkbox';
 import {
   contacts,
   contactsTotal,
@@ -8,6 +9,13 @@ import {
   setContactsSearchQuery,
   selectedAccountForContacts,
   setSelectedAccountForContacts,
+  selectedGroupForContacts,
+  setSelectedGroupForContacts,
+  contactGroups,
+  fetchContactGroups,
+  refreshContactsView,
+  addContactsToGroup,
+  removeContactsFromGroup,
   accounts,
   fetchContacts,
   syncContacts,
@@ -15,7 +23,26 @@ import {
   updateContactName
 } from './store';
 import { getAccountStatusState } from './types';
-import { Users, Search, RefreshCw, Send, Smartphone, ChevronDown, Check, Pencil, X } from 'lucide-solid';
+import type { Contact, GroupTag } from './types';
+import { groupChipStyle, groupColor } from './groups';
+import {
+  Users,
+  Search,
+  RefreshCw,
+  Send,
+  Smartphone,
+  ChevronDown,
+  Check,
+  Pencil,
+  X,
+  FileUp,
+  Layers,
+  Plus,
+  Trash2
+} from 'lucide-solid';
+
+const contactKey = (c: Contact) => c.jid || c.id || '';
+
 export default function ContactsView() {
   let searchTimer: any;
   const handleSearch = (e: InputEvent & { currentTarget: HTMLInputElement }) => {
@@ -23,7 +50,7 @@ export default function ContactsView() {
     setContactsSearchQuery(q);
     clearTimeout(searchTimer);
     searchTimer = setTimeout(() => {
-      fetchContacts(q, selectedAccountForContacts());
+      fetchContacts(q, selectedAccountForContacts(), false, selectedGroupForContacts());
     }, 250);
   };
   const [editingJid, setEditingJid] = createSignal<string | null>(null);
@@ -50,7 +77,12 @@ export default function ContactsView() {
     const el = e.currentTarget as HTMLElement;
     if (el.scrollHeight - el.scrollTop - el.clientHeight < 140) {
       if (!contactsLoading() && contactsHasMore()) {
-        fetchContacts(contactsSearchQuery(), selectedAccountForContacts(), true);
+        fetchContacts(
+          contactsSearchQuery(),
+          selectedAccountForContacts(),
+          true,
+          selectedGroupForContacts()
+        );
       }
     }
   };
@@ -58,10 +90,20 @@ export default function ContactsView() {
   const [accountDropdownOpen, setAccountDropdownOpen] = createSignal(false);
   let dropdownWrapRef: HTMLDivElement | undefined;
 
+  const [selectedIds, setSelectedIds] = createSignal<string[]>([]);
+  const [bulkMenu, setBulkMenu] = createSignal<'assign' | 'remove' | null>(null);
+  let bulkMenuRef: HTMLDivElement | undefined;
+
   onSettled(() => {
+    // The contacts list is shared with the campaign picker, so reload with this page's filters.
+    fetchContactGroups();
+    refreshContactsView();
     const handleOutsideClick = (e: MouseEvent) => {
       if (dropdownWrapRef && !dropdownWrapRef.contains(e.target as Node)) {
         setAccountDropdownOpen(false);
+      }
+      if (bulkMenuRef && !bulkMenuRef.contains(e.target as Node)) {
+        setBulkMenu(null);
       }
     };
     document.addEventListener('mousedown', handleOutsideClick);
@@ -92,8 +134,44 @@ export default function ContactsView() {
 
   const handleAccountChange = (acc: string) => {
     setSelectedAccountForContacts(acc);
-    fetchContacts(contactsSearchQuery(), acc);
+    setSelectedIds([]);
+    fetchContacts(contactsSearchQuery(), acc, false, selectedGroupForContacts());
   };
+
+  const handleGroupFilter = (groupId: number | null) => {
+    setSelectedGroupForContacts(groupId);
+    setSelectedIds([]);
+    fetchContacts(contactsSearchQuery(), selectedAccountForContacts(), false, groupId);
+  };
+
+  const isAllSelected = () =>
+    contacts().length > 0 && contacts().every((c) => selectedIds().includes(contactKey(c)));
+
+  const toggleSelect = (id: string, checked: boolean) => {
+    setSelectedIds((prev) => (checked ? [...prev, id] : prev.filter((x) => x !== id)));
+  };
+
+  /** Groups that at least one selected contact belongs to. */
+  const removableGroups = (): GroupTag[] => {
+    const ids = new Set(selectedIds());
+    const found = new Map<number, GroupTag>();
+    for (const c of contacts()) {
+      if (!ids.has(contactKey(c))) continue;
+      for (const g of c.groups || []) found.set(g.id, g);
+    }
+    return [...found.values()].sort((a, b) => a.name.localeCompare(b.name));
+  };
+
+  const handleBulkAssign = async (groupId: number) => {
+    setBulkMenu(null);
+    if (await addContactsToGroup(groupId, selectedIds())) setSelectedIds([]);
+  };
+
+  const handleBulkRemove = async (groupId: number) => {
+    setBulkMenu(null);
+    if (await removeContactsFromGroup(groupId, selectedIds())) setSelectedIds([]);
+  };
+
   return (
     <div class="space-y-6">
       {/* Header and Controls Card */}
@@ -217,15 +295,171 @@ export default function ContactsView() {
             <RefreshCw size={13} />
             <span>Sync</span>
           </button>
+          {/* Import Button */}
+          <button
+            class="btn-accent h-8 px-3 text-xs font-medium rounded-lg flex items-center gap-1.5 cursor-pointer"
+            onClick={() => setActiveModal({ type: 'import_contacts' })}
+            title="Import contacts from CSV / Excel or pasted numbers"
+          >
+            <FileUp size={13} />
+            <span>Import Contacts</span>
+          </button>
         </div>
+      </div>
+
+      {/* Group Filter Pills */}
+      <div class="card p-3 px-5 flex items-center gap-3">
+        <div class="flex flex-wrap items-center gap-1.5 flex-1 min-w-0">
+          <span class="text-xs text-text-muted mr-1 flex items-center gap-1 shrink-0">
+            <Layers size={12} />
+            <span>Groups:</span>
+          </span>
+          <button
+            type="button"
+            style={{
+              background:
+                selectedGroupForContacts() === null ? 'rgba(0,168,132,0.15)' : 'transparent',
+              border:
+                selectedGroupForContacts() === null
+                  ? '1px solid rgba(0,168,132,0.45)'
+                  : '1px solid #2a3942',
+              color: selectedGroupForContacts() === null ? '#00a884' : '#8696a0'
+            }}
+            class="h-7 px-2.5 rounded-lg text-xs font-medium cursor-pointer transition-all hover:text-text-main shrink-0"
+            onClick={() => handleGroupFilter(null)}
+          >
+            All Contacts
+          </button>
+          <For each={contactGroups()}>
+            {(g) => {
+              const isSelected = () => selectedGroupForContacts() === g.id;
+              return (
+                <button
+                  type="button"
+                  style={
+                    isSelected()
+                      ? groupChipStyle(g.id)
+                      : { background: 'transparent', border: '1px solid #2a3942', color: '#8696a0' }
+                  }
+                  class="h-7 px-2.5 rounded-lg text-xs font-medium cursor-pointer transition-all hover:text-text-main flex items-center gap-1.5 shrink-0"
+                  onClick={() => handleGroupFilter(g.id)}
+                >
+                  <span
+                    class="w-2 h-2 rounded-full shrink-0"
+                    style={{ background: groupColor(g.id) }}
+                  />
+                  <span>{g.name}</span>
+                  <span class="text-[10px] font-mono opacity-80">({g.member_count})</span>
+                </button>
+              );
+            }}
+          </For>
+        </div>
+        <button
+          class="btn-secondary h-8 px-3 text-xs font-medium rounded-lg flex items-center gap-1.5 cursor-pointer shrink-0"
+          onClick={() => setActiveModal({ type: 'manage_groups' })}
+        >
+          <Layers size={13} />
+          <span>Manage Groups</span>
+        </button>
       </div>
 
       {/* Contacts Table */}
       <div class="card p-0 overflow-hidden">
-        <div class="p-3 px-5 border-b border-border flex items-center justify-between text-xs text-text-muted">
-          <span>
-            Showing {contacts().length} of {contactsTotal()} contacts
-          </span>
+        <div class="p-3 px-5 border-b border-border flex items-center justify-between gap-3 flex-wrap text-xs text-text-muted min-h-14">
+          <Show
+            when={selectedIds().length > 0}
+            fallback={
+              <span>
+                Showing {contacts().length} of {contactsTotal()} contacts
+              </span>
+            }
+          >
+            <div class="flex items-center gap-2 flex-wrap" ref={bulkMenuRef}>
+              <span class="font-medium text-text-main">{selectedIds().length} selected</span>
+              <div class="relative">
+                <button
+                  class="btn-accent h-7 px-2.5 text-xs font-medium rounded-lg flex items-center gap-1.5 cursor-pointer"
+                  onClick={() => setBulkMenu(bulkMenu() === 'assign' ? null : 'assign')}
+                >
+                  <Plus size={12} />
+                  <span>Assign to Group</span>
+                  <ChevronDown size={12} />
+                </button>
+                <Show when={bulkMenu() === 'assign'}>
+                  <div class="absolute left-0 top-full mt-1.5 bg-card border border-border-light rounded-xl shadow-dropdown p-1.5 z-50 min-w-52 max-h-60 overflow-y-auto space-y-0.5 animate-popover">
+                    <Show
+                      when={contactGroups().length > 0}
+                      fallback={
+                        <div
+                          class="px-2.5 py-2 text-xs rounded-lg cursor-pointer text-accent hover:bg-[#202c33]"
+                          onClick={() => {
+                            setBulkMenu(null);
+                            setActiveModal({ type: 'manage_groups' });
+                          }}
+                        >
+                          No groups yet. Create one…
+                        </div>
+                      }
+                    >
+                      <For each={contactGroups()}>
+                        {(g) => (
+                          <div
+                            class="px-2.5 py-2 text-xs rounded-lg cursor-pointer flex items-center gap-2 text-text-main hover:bg-[#202c33]"
+                            onClick={() => handleBulkAssign(g.id)}
+                          >
+                            <span
+                              class="w-2 h-2 rounded-full shrink-0"
+                              style={{ background: groupColor(g.id) }}
+                            />
+                            <span class="truncate">{g.name}</span>
+                          </div>
+                        )}
+                      </For>
+                    </Show>
+                  </div>
+                </Show>
+              </div>
+              <Show when={removableGroups().length > 0}>
+                <div class="relative">
+                  <button
+                    class="btn-secondary h-7 px-2.5 text-xs font-medium rounded-lg flex items-center gap-1.5 cursor-pointer"
+                    onClick={() => setBulkMenu(bulkMenu() === 'remove' ? null : 'remove')}
+                  >
+                    <Trash2 size={12} />
+                    <span>Remove from Group</span>
+                    <ChevronDown size={12} />
+                  </button>
+                  <Show when={bulkMenu() === 'remove'}>
+                    <div class="absolute left-0 top-full mt-1.5 bg-card border border-border-light rounded-xl shadow-dropdown p-1.5 z-50 min-w-52 max-h-60 overflow-y-auto space-y-0.5 animate-popover">
+                      <For each={removableGroups()}>
+                        {(g) => (
+                          <div
+                            class="px-2.5 py-2 text-xs rounded-lg cursor-pointer flex items-center gap-2 text-text-main hover:bg-[#202c33]"
+                            onClick={() => handleBulkRemove(g.id)}
+                          >
+                            <span
+                              class="w-2 h-2 rounded-full shrink-0"
+                              style={{ background: groupColor(g.id) }}
+                            />
+                            <span class="truncate">{g.name}</span>
+                          </div>
+                        )}
+                      </For>
+                    </div>
+                  </Show>
+                </div>
+              </Show>
+              <button
+                type="button"
+                style={{ border: 'none', background: 'transparent' }}
+                class="h-7 px-2 text-[11px] font-medium text-text-muted hover:text-danger cursor-pointer"
+                onClick={() => setSelectedIds([])}
+              >
+                Clear selection
+              </button>
+            </div>
+          </Show>
           <Show when={contactsLoading()}>
             <span class="text-accent flex items-center gap-1">
               <RefreshCw size={12} class="animate-spin" /> Loading contacts...
@@ -240,6 +474,21 @@ export default function ContactsView() {
           <table class="data-table">
             <thead class="sticky top-0 bg-[#111b21] z-10 shadow-xs">
               <tr>
+                <th style={{ width: '40px', 'text-align': 'center' }}>
+                  <Checkbox
+                    checked={isAllSelected()}
+                    onChange={(checked) =>
+                      setSelectedIds(checked ? contacts().map(contactKey) : [])
+                    }
+                  >
+                    <Checkbox.Input class="sr-only" />
+                    <Checkbox.Control class="w-4 h-4 rounded border border-border-light bg-card flex items-center justify-center cursor-pointer">
+                      <Checkbox.Indicator>
+                        <Check size={11} class="text-accent" />
+                      </Checkbox.Indicator>
+                    </Checkbox.Control>
+                  </Checkbox>
+                </th>
                 <th style={{ width: '50px' }}>#</th>
                 <th>Contact Name</th>
                 <th>Phone Number</th>
@@ -252,7 +501,7 @@ export default function ContactsView() {
                 when={contacts().length > 0}
                 fallback={
                   <tr>
-                    <td colspan="5" class="text-center py-12 text-text-muted">
+                    <td colspan="6" class="text-center py-12 text-text-muted">
                       {contactsLoading() ? 'Loading contacts...' : 'No contacts found.'}
                     </td>
                   </tr>
@@ -260,7 +509,20 @@ export default function ContactsView() {
               >
                 <For each={contacts()}>
                   {(c, idx) => (
-                    <tr>
+                    <tr class={selectedIds().includes(contactKey(c)) ? 'bg-[#202c33]/40' : ''}>
+                      <td style={{ 'text-align': 'center' }}>
+                        <Checkbox
+                          checked={selectedIds().includes(contactKey(c))}
+                          onChange={(checked) => toggleSelect(contactKey(c), checked)}
+                        >
+                          <Checkbox.Input class="sr-only" />
+                          <Checkbox.Control class="w-4 h-4 rounded border border-border-light bg-card flex items-center justify-center cursor-pointer">
+                            <Checkbox.Indicator>
+                              <Check size={11} class="text-accent" />
+                            </Checkbox.Indicator>
+                          </Checkbox.Control>
+                        </Checkbox>
+                      </td>
                       <td>
                         <span class="text-xs text-text-muted font-mono">{idx() + 1}</span>
                       </td>
@@ -358,7 +620,23 @@ export default function ContactsView() {
                               </div>
                             </Show>
                             <Show when={c.business_name}>
-                              <span class="text-[10px] text-text-muted block truncate">{c.business_name}</span>
+                              <span class="text-[10px] text-text-muted block truncate">
+                                {c.business_name}
+                              </span>
+                            </Show>
+                            <Show when={(c.groups || []).length > 0}>
+                              <div class="flex items-center gap-1 flex-wrap mt-1">
+                                <For each={c.groups || []}>
+                                  {(g) => (
+                                    <span
+                                      class="h-4.5 px-1.5 rounded-full text-[10px] font-medium flex items-center"
+                                      style={groupChipStyle(g.id)}
+                                    >
+                                      {g.name}
+                                    </span>
+                                  )}
+                                </For>
+                              </div>
                             </Show>
                           </div>
                         </div>

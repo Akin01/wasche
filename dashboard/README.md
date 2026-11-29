@@ -25,12 +25,16 @@ dashboard/
 │   │   ├── Sidebar.tsx              # Navigation rail and account indicators
 │   │   ├── CampaignsView.tsx        # Broadcast campaigns grid, live search bar, and status pills
 │   │   ├── CampaignDetailView.tsx   # Lightweight orchestrator for campaign tabs
-│   │   ├── ContactsView.tsx         # Address book search and quick direct messaging
+│   │   ├── ContactsView.tsx         # Address book search, group filters/badges, bulk group assignment, import
 │   │   ├── DevicesView.tsx          # Multi-account pairing and connection manager
 │   │   ├── Modals.tsx               # Lightweight dialog orchestrator
 │   │   ├── ToastContainer.tsx       # Reactive toast notification alerts
 │   │   ├── store.ts                 # Central SolidJS reactive signals & API actions
 │   │   ├── types.ts                 # Shared TypeScript interfaces and enums
+│   │   ├── groups.ts                # Deterministic contact-group badge colors
+│   │   ├── import/                  # Shared spreadsheet import helpers
+│   │   │   ├── spreadsheet.ts       # Lazy SheetJS parsing, header normalization, column auto-detection
+│   │   │   └── ImportFields.tsx     # Shared file/paste, column mapping, and preview controls
 │   │   ├── campaign-detail/         # Decomposed campaign detail views
 │   │   │   ├── CampaignMacroCards.tsx
 │   │   │   ├── CampaignContactsTab.tsx
@@ -42,6 +46,9 @@ dashboard/
 │   │       ├── PairPhoneModal.tsx
 │   │       ├── DirectMessageModal.tsx
 │   │       ├── AddContactsModal.tsx
+│   │       ├── ManageGroupsModal.tsx
+│   │       ├── ImportContactsModal.tsx
+│   │       ├── ImportRecipientsModal.tsx
 │   │       ├── CreateCampaignModal.tsx
 │   │       ├── RenameModal.tsx
 │   │       ├── ConfirmModal.tsx
@@ -85,6 +92,8 @@ All commands are run from the `dashboard/` directory:
 4. **Automated Live Run Logs Focusing**: Re-running or launching a campaign automatically shifts tabs to **Run Logs** and locks onto the active `running` execution run.
 5. **WhatsApp Photo Studio**: Interactive in-browser canvas editor supporting cropping, rotating, doodling with color palette, and text caption stamps.
 6. **Video Trimmer Studio**: Filmstrip scrubber with millisecond precision, keyframe capture, audio mute toggle, and automated WhatsApp 16 MB rate control enforcement.
+7. **Contact Groups**: Group filter pills with member counts, a Manage Groups dialog (create, rename, delete), multi-select rows with bulk Assign/Remove from Group, and colored group badges on each contact. The campaign recipient picker filters by group and can queue an entire group server-side with **Select All in Group**.
+8. **CSV / Excel Import**: Import contacts from `.csv`, `.xlsx`, `.xls`, or pasted numbers with column mapping, preview, an optional default country code, and auto-grouping into an existing or new group. Campaigns import recipients the same way; extra columns become template variables shown as clickable `{{key}}` pills in the Template tab. SheetJS is code-split and loads only when a file is opened.
 
 ## License
 

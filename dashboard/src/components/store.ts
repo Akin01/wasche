@@ -4,6 +4,8 @@ import type {
   Campaign,
   CampaignDetails,
   Contact,
+  ContactGroup,
+  ImportInvalidRow,
   ToastItem,
   ActiveModal,
   AttachmentInfo
@@ -53,6 +55,10 @@ export const [contactsHasMore, setContactsHasMore] = createSignal(true);
 export const [selectedAccountForContacts, setSelectedAccountForContacts] =
   createSignal<string>('all');
 export const [contactsSearchQuery, setContactsSearchQuery] = createSignal<string>('');
+export const [contactGroups, setContactGroups] = createSignal<ContactGroup[]>([]);
+export const [selectedGroupForContacts, setSelectedGroupForContacts] = createSignal<number | null>(
+  null
+);
 
 export const [selectedRunId, setSelectedRunId] = createSignal<number | null>(null);
 export const [selectedCampaignDetails, setSelectedCampaignDetails] =
@@ -205,11 +211,17 @@ export async function fetchCampaignDetails(campaignId: number) {
   }
 }
 
-export async function fetchContacts(query = '', account = 'all', append = false) {
+export async function fetchContacts(
+  query = '',
+  account = 'all',
+  append = false,
+  groupId: number | null = null
+) {
   setContactsLoading(true);
   try {
     const offset = append ? contacts().length : 0;
-    const url = `/api/contacts?limit=50&offset=${offset}&q=${encodeURIComponent(query)}&account_id=${encodeURIComponent(account)}&account=${encodeURIComponent(account)}`;
+    const groupParam = groupId !== null ? `&group_id=${groupId}` : '';
+    const url = `/api/contacts?limit=50&offset=${offset}&q=${encodeURIComponent(query)}&account_id=${encodeURIComponent(account)}&account=${encodeURIComponent(account)}${groupParam}`;
     const res = await fetch(url);
     if (res.ok) {
       const data = await res.json();
@@ -227,6 +239,174 @@ export async function fetchContacts(query = '', account = 'all', append = false)
   } finally {
     setContactsLoading(false);
   }
+}
+
+/** Reloads the Contacts page list with its current search, account and group filters. */
+export function refreshContactsView(groupId: number | null = selectedGroupForContacts()) {
+  return fetchContacts(contactsSearchQuery(), selectedAccountForContacts(), false, groupId);
+}
+
+export async function fetchContactGroups() {
+  try {
+    const res = await fetch('/api/contact-groups');
+    if (res.ok) {
+      const data = await res.json();
+      setContactGroups(data.groups || []);
+    }
+  } catch (e: unknown) {
+    console.error('Error fetching contact groups', e);
+  }
+}
+
+export async function createContactGroup(
+  name: string,
+  description?: string
+): Promise<ContactGroup | null> {
+  try {
+    const res = await fetch('/api/contact-groups', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name, description: description || undefined })
+    });
+    const data = await res.json();
+    if (res.ok && data.success) {
+      showToast(`Group "${data.group?.name ?? name}" created`, 'success');
+      await fetchContactGroups();
+      return data.group ?? null;
+    }
+    showToast(data.error || 'Failed to create group', 'error');
+  } catch (e: unknown) {
+    const msg = e instanceof Error ? e.message : String(e);
+    showToast(`Error creating group: ${msg}`, 'error');
+  }
+  return null;
+}
+
+export async function renameContactGroup(id: number, name: string): Promise<boolean> {
+  try {
+    const res = await fetch(`/api/contact-groups/${id}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name })
+    });
+    const data = await res.json();
+    if (res.ok && data.success) {
+      showToast('Group renamed', 'success');
+      await Promise.all([fetchContactGroups(), refreshContactsView()]);
+      return true;
+    }
+    showToast(data.error || 'Failed to rename group', 'error');
+  } catch (e: unknown) {
+    const msg = e instanceof Error ? e.message : String(e);
+    showToast(`Error renaming group: ${msg}`, 'error');
+  }
+  return false;
+}
+
+export async function deleteContactGroup(id: number): Promise<boolean> {
+  try {
+    const res = await fetch(`/api/contact-groups/${id}`, { method: 'DELETE' });
+    const data = await res.json();
+    if (res.ok && data.success) {
+      showToast('Group deleted (contacts kept)', 'success');
+      const wasSelected = selectedGroupForContacts() === id;
+      if (wasSelected) setSelectedGroupForContacts(null);
+      await Promise.all([
+        fetchContactGroups(),
+        refreshContactsView(wasSelected ? null : selectedGroupForContacts())
+      ]);
+      return true;
+    }
+    showToast(data.error || 'Failed to delete group', 'error');
+  } catch (e: unknown) {
+    const msg = e instanceof Error ? e.message : String(e);
+    showToast(`Error deleting group: ${msg}`, 'error');
+  }
+  return false;
+}
+
+export async function addContactsToGroup(groupId: number, contactIds: string[]): Promise<boolean> {
+  if (contactIds.length === 0) return false;
+  try {
+    const res = await fetch(`/api/contact-groups/${groupId}/members`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ contact_ids: contactIds })
+    });
+    const data = await res.json();
+    if (res.ok && data.success) {
+      showToast(`Added ${data.added ?? contactIds.length} contact(s) to group`, 'success');
+      await Promise.all([fetchContactGroups(), refreshContactsView()]);
+      return true;
+    }
+    showToast(data.error || 'Failed to assign contacts to group', 'error');
+  } catch (e: unknown) {
+    const msg = e instanceof Error ? e.message : String(e);
+    showToast(`Error assigning contacts: ${msg}`, 'error');
+  }
+  return false;
+}
+
+export async function removeContactsFromGroup(
+  groupId: number,
+  contactIds: string[]
+): Promise<boolean> {
+  if (contactIds.length === 0) return false;
+  try {
+    const res = await fetch(`/api/contact-groups/${groupId}/members/delete`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ contact_ids: contactIds })
+    });
+    const data = await res.json();
+    if (res.ok && data.success) {
+      showToast(`Removed ${data.removed ?? contactIds.length} contact(s) from group`, 'success');
+      await Promise.all([fetchContactGroups(), refreshContactsView()]);
+      return true;
+    }
+    showToast(data.error || 'Failed to remove contacts from group', 'error');
+  } catch (e: unknown) {
+    const msg = e instanceof Error ? e.message : String(e);
+    showToast(`Error removing contacts from group: ${msg}`, 'error');
+  }
+  return false;
+}
+
+export interface ContactImportResult {
+  imported: number;
+  invalid: ImportInvalidRow[];
+  group: ContactGroup | null;
+}
+
+export async function importContacts(payload: {
+  contacts: Array<{ phone_number: string; name?: string }>;
+  default_country_code?: string;
+  account_id?: string;
+  group_id?: number;
+  new_group_name?: string;
+}): Promise<ContactImportResult | null> {
+  try {
+    const res = await fetch('/api/contacts/import', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
+    });
+    const data = await res.json();
+    if (res.ok && data.success) {
+      showToast(`Imported ${data.imported ?? 0} contact(s)`, 'success');
+      await Promise.all([fetchContactGroups(), refreshContactsView()]);
+      return {
+        imported: data.imported ?? 0,
+        invalid: data.invalid || [],
+        group: data.group ?? null
+      };
+    }
+    showToast(data.error || 'Failed to import contacts', 'error');
+  } catch (e: unknown) {
+    const msg = e instanceof Error ? e.message : String(e);
+    showToast(`Error importing contacts: ${msg}`, 'error');
+  }
+  return null;
 }
 
 export async function pollData() {
@@ -483,6 +663,79 @@ export async function addRecipients(
     const msg = e instanceof Error ? e.message : String(e);
     showToast(`Error adding recipients: ${msg}`, 'error');
   }
+}
+
+/** Queues every member of a contact group server-side. */
+export async function addGroupToCampaign(campaignId: number, group: ContactGroup) {
+  try {
+    const res = await fetch(`/api/campaigns/${campaignId}/recipients`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ group_id: group.id })
+    });
+    const data = await res.json();
+    if (res.ok && data.success) {
+      showToast(`Queued ${data.added ?? 0} contact(s) from "${group.name}"`, 'success');
+      await fetchCampaignDetails(campaignId);
+      setActiveModal(null);
+    } else {
+      showToast(data.error || 'Failed to add group to campaign', 'error');
+    }
+  } catch (e: unknown) {
+    const msg = e instanceof Error ? e.message : String(e);
+    showToast(`Error adding group: ${msg}`, 'error');
+  }
+}
+
+export interface RecipientImportResult {
+  added: number;
+  invalid: ImportInvalidRow[];
+  seeded: number;
+}
+
+export async function importCampaignRecipients(
+  campaignId: number,
+  recipients: Array<{
+    phone_number: string;
+    display_name?: string;
+    custom_fields?: Record<string, string>;
+  }>,
+  defaultCountryCode?: string
+): Promise<RecipientImportResult | null> {
+  try {
+    const res = await fetch(`/api/campaigns/${campaignId}/recipients`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        recipients,
+        default_country_code: defaultCountryCode || undefined
+      })
+    });
+    const data = await res.json();
+    if (res.ok && data.success) {
+      showToast(`Imported ${data.added ?? 0} target contact(s)`, 'success');
+      await fetchCampaignDetails(campaignId);
+      return { added: data.added ?? 0, invalid: data.invalid || [], seeded: data.seeded ?? 0 };
+    }
+    showToast(data.error || 'Failed to import recipients', 'error');
+  } catch (e: unknown) {
+    const msg = e instanceof Error ? e.message : String(e);
+    showToast(`Error importing recipients: ${msg}`, 'error');
+  }
+  return null;
+}
+
+export async function fetchCampaignCustomFields(campaignId: number): Promise<string[]> {
+  try {
+    const res = await fetch(`/api/campaigns/${campaignId}/custom-fields`);
+    if (res.ok) {
+      const data = await res.json();
+      return Array.isArray(data.fields) ? data.fields : [];
+    }
+  } catch (e: unknown) {
+    console.error(`Error fetching custom fields for campaign ${campaignId}`, e);
+  }
+  return [];
 }
 
 export async function deleteRecipient(campaignId: number, recipientId: number) {
@@ -889,7 +1142,7 @@ export async function syncContacts() {
     const data = await res.json();
     if (data.success) {
       showToast('Syncing contacts...', 'success');
-      setTimeout(() => fetchContacts(contactsSearchQuery(), selectedAccountForContacts()), 1200);
+      setTimeout(() => refreshContactsView(), 1200);
     } else {
       showToast(data.error || 'Failed to sync contacts', 'error');
     }

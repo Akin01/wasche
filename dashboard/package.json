@@ -15,7 +15,8 @@
     "@kobalte/core": "2.0.0-alpha.4",
     "@solidjs/web": "2.0.0-rc.21",
     "lucide-solid": "^1.65.0",
-    "solid-js": "2.0.0-rc.21"
+    "solid-js": "2.0.0-rc.21",
+    "xlsx": "https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz"
   },
   "devDependencies": {
     "@solidjs/compiler-win32-x64-msvc": "2.0.0-rc.21",

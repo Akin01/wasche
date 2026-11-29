@@ -13,6 +13,9 @@ import RenameModal from './modals/RenameModal';
 import ConfirmModal from './modals/ConfirmModal';
 import VideoTrimmerModal from './modals/VideoTrimmerModal';
 import PhotoStudioModal from './modals/PhotoStudioModal';
+import ManageGroupsModal from './modals/ManageGroupsModal';
+import ImportContactsModal from './modals/ImportContactsModal';
+import ImportRecipientsModal from './modals/ImportRecipientsModal';
 
 export default function Modals() {
   const modal = () => activeModal();
@@ -36,6 +39,12 @@ export default function Modals() {
         return m.name ? `Direct Message • ${m.name}` : 'Direct Message';
       case 'add_contacts':
         return 'Add Target Contacts to Campaign';
+      case 'import_recipients':
+        return 'Import Target Contacts from CSV / Excel';
+      case 'import_contacts':
+        return 'Import Contacts';
+      case 'manage_groups':
+        return 'Manage Contact Groups';
       case 'create_campaign':
         return 'Create Broadcast Campaign';
       case 'rename_campaign':
@@ -62,7 +71,11 @@ export default function Modals() {
       case 'direct_message':
       case 'create_campaign':
       case 'add_contacts':
+      case 'manage_groups':
         return 'max-w-xl';
+      case 'import_contacts':
+      case 'import_recipients':
+        return 'max-w-2xl';
       case 'cut_video':
         return 'max-w-lg';
       case 'edit_photo':
@@ -142,6 +155,24 @@ export default function Modals() {
                   campaignId={(modal() as any)?.campaignId || 0}
                   onClose={handleClose}
                 />
+              </Show>
+
+              <Show when={modal()?.type === 'import_recipients'}>
+                <ImportRecipientsModal
+                  campaignId={(() => {
+                    const m = modal();
+                    return m?.type === 'import_recipients' ? m.campaignId : 0;
+                  })()}
+                  onClose={handleClose}
+                />
+              </Show>
+
+              <Show when={modal()?.type === 'import_contacts'}>
+                <ImportContactsModal onClose={handleClose} />
+              </Show>
+
+              <Show when={modal()?.type === 'manage_groups'}>
+                <ManageGroupsModal onClose={handleClose} />
               </Show>
 
               <Show when={modal()?.type === 'create_campaign'}>

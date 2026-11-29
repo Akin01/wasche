@@ -1,14 +1,16 @@
-import { createSignal, onSettled, Show, For } from 'solid-js';
+import { createSignal, createEffect, onSettled, Show, For } from 'solid-js';
 import {
   campaignAttachments,
   uploadCampaignAttachments,
   deleteCampaignAttachment,
   updateAttachmentMode,
   updateCampaignTemplate,
+  fetchCampaignCustomFields,
   showToast,
   setActiveModal
 } from '../store';
 import type { Recipient } from '../types';
+import { normalizeHeaderKey } from '../import/spreadsheet';
 import {
   FileText,
   Paperclip,
@@ -45,6 +47,34 @@ export default function CampaignTemplateTab(props: {
 
   const currentTemplate = () =>
     templateText() !== null ? templateText()! : props.initialTemplate || '';
+
+  const [customFields, setCustomFields] = createSignal<string[]>([]);
+  // Refetch when the campaign or its recipient list changes (e.g. after a spreadsheet import).
+  createEffect(
+    () => `${props.campaignId}:${props.recipients.length}`,
+    () => {
+      const id = props.campaignId;
+      if (id <= 0) return;
+      fetchCampaignCustomFields(id).then((fields) => {
+        if (props.campaignId === id) setCustomFields(fields);
+      });
+    }
+  );
+
+  /** Custom field values of the first recipient, used to render the preview. */
+  const sampleFields = (): Record<string, string> => {
+    const raw = props.recipients[0]?.custom_fields_json;
+    if (!raw) return {};
+    try {
+      const parsed: unknown = JSON.parse(raw);
+      if (!parsed || typeof parsed !== 'object') return {};
+      return Object.fromEntries(
+        Object.entries(parsed).map(([k, v]) => [normalizeHeaderKey(k), String(v ?? '')])
+      );
+    } catch {
+      return {};
+    }
+  };
 
   const mediaCount = () => campaignAttachments().filter((a) => a.send_as !== 'document').length;
   const docCount = () => campaignAttachments().filter((a) => a.send_as === 'document').length;
@@ -178,7 +208,8 @@ export default function CampaignTemplateTab(props: {
   const formatWhatsAppText = (
     raw: string,
     sampleName = 'Zhidan',
-    samplePhone = '+62 853-8922-9489'
+    samplePhone = '+62 853-8922-9489',
+    fields: Record<string, string> = {}
   ) => {
     if (!raw) {
       return '<span style="color:#8696a0; font-style:italic;">Type your broadcast message...</span>';
@@ -191,6 +222,10 @@ export default function CampaignTemplateTab(props: {
       /\{\{jid\}\}|\{jid\}/gi,
       `${samplePhone.replace(/\D/g, '')}@s.whatsapp.net`
     );
+    text = text.replace(/\{\{\s*([^{}]+?)\s*\}\}|\{\s*([^{}]+?)\s*\}/g, (match, a, b) => {
+      const value = fields[normalizeHeaderKey(String(a ?? b))];
+      return value === undefined ? match : value;
+    });
     text = text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
     text = text.replace(
       /```([\s\S]*?)```/g,
@@ -301,6 +336,25 @@ export default function CampaignTemplateTab(props: {
             </button>
           </div>
         </div>
+
+        <Show when={customFields().length > 0}>
+          <div class="flex items-center gap-1.5 flex-wrap">
+            <span class="text-[11px] text-[#8696a0] mr-0.5">Imported columns:</span>
+            <For each={customFields()}>
+              {(key) => (
+                <button
+                  type="button"
+                  style={{ border: '1px solid #2a3942', background: '#182229' }}
+                  class="h-6 px-2 rounded-md text-[11px] font-mono text-[#00a884] hover:bg-[#202c33] hover:border-[#00a884] cursor-pointer transition-colors"
+                  onClick={() => insertToken(`{{${key}}}`)}
+                  title={`Insert {{${key}}}`}
+                >
+                  {`{{${key}}}`}
+                </button>
+              )}
+            </For>
+          </div>
+        </Show>
 
         {/* Hidden inputs: one for Photos & Videos (Media) and one for Documents/Raw Attachments */}
         <input
@@ -862,7 +916,8 @@ export default function CampaignTemplateTab(props: {
                   innerHTML={formatWhatsAppText(
                     currentTemplate(),
                     props.recipients[0]?.display_name || 'Zhidan',
-                    props.recipients[0]?.phone_number || '+62 853-8922-9489'
+                    props.recipients[0]?.phone_number || '+62 853-8922-9489',
+                    sampleFields()
                   )}
                 />
                 <div class="flex items-center justify-end gap-1.5 mt-1 text-[10px] text-white/60">
