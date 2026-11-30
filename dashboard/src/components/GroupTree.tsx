@@ -633,28 +633,48 @@ export default function GroupTree(props: {
                                         </>
                                       }
                                     >
-                                      <p class="text-xs text-text-main leading-snug m-0">
-                                        Delete <strong class="font-semibold">{g.name}</strong>?{' '}
-                                        {g.member_count === 0
-                                          ? 'It has no members.'
-                                          : `Its ${g.member_count} contact${g.member_count === 1 ? '' : 's'} stay in the archive.`}
-                                      </p>
-                                      <div class="flex justify-end gap-1.5">
+                                      <div class="flex gap-2.5">
+                                        <span
+                                          aria-hidden="true"
+                                          class="w-8 h-8 rounded-lg bg-[#f15c6d]/12 border border-[#f15c6d]/30 text-[#f15c6d] flex items-center justify-center shrink-0"
+                                        >
+                                          <Trash2 size={14} />
+                                        </span>
+                                        <div class="min-w-0 space-y-1">
+                                          {/* Wraps rather than truncates: the full name confirms what is deleted. */}
+                                          <p class="text-xs font-semibold text-text-main m-0 leading-snug break-words">
+                                            Delete{' '}
+                                            <span
+                                              aria-hidden="true"
+                                              class="inline-block w-2 h-2 mx-0.5 rounded-[3px] align-middle ring-1 ring-inset ring-white/15"
+                                              style={{ background: groupColor(g) }}
+                                            />{' '}
+                                            {g.name}?
+                                          </p>
+                                          <p class="text-[11px] text-text-muted leading-snug m-0">
+                                            {g.member_count === 0
+                                              ? 'The group is empty.'
+                                              : `${g.member_count} contact${g.member_count === 1 ? ' leaves' : 's leave'} the group but stay${g.member_count === 1 ? 's' : ''} in the archive.`}
+                                          </p>
+                                        </div>
+                                      </div>
+                                      <div class="flex justify-end gap-1.5 pt-2.5 -mx-3 px-3 border-t border-[#2a3942]">
                                         <button
                                           type="button"
                                           data-autofocus=""
-                                          class="btn-cancel h-7! px-2.5! text-[11px] font-medium rounded-md cursor-pointer"
+                                          class="h-7 px-2.5 rounded-md! text-xs! font-medium! border! border-[#2a3942]! bg-[#202c33]! text-[#d1d7db]! hover:text-[#e9edef]! hover:bg-[#2a3942]! cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-accent/70"
                                           onClick={() => closePopovers()}
                                         >
                                           Keep
                                         </button>
                                         <button
                                           type="button"
-                                          class="btn-danger h-7! px-2.5! text-[11px] font-medium rounded-md cursor-pointer"
+                                          class="h-7 px-2.5 rounded-md! text-xs! font-semibold! flex items-center gap-1.5 border! border-[#f15c6d]! bg-[#f15c6d]! text-[#0b141a]! hover:bg-[#e0475a]! cursor-pointer disabled:opacity-50 disabled:cursor-default outline-none focus-visible:ring-2 focus-visible:ring-white/70"
                                           disabled={busy()}
                                           onClick={() => submitDelete(g)}
                                         >
-                                          Delete group
+                                          <Trash2 size={12} />
+                                          {busy() ? 'Deleting…' : 'Delete group'}
                                         </button>
                                       </div>
                                     </Show>
