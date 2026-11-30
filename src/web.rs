@@ -11,6 +11,11 @@ use tracing::{error, info};
 use crate::account::AccountManager;
 use crate::sidecar::SidecarHandle;
 
+/// ffmpeg filter for standard-quality (non-HD) video trims: the short side is capped at
+/// WhatsApp's 480p, keeping the aspect ratio and even dimensions; smaller videos are untouched.
+const SD_VIDEO_SCALE: &str =
+    "scale='if(lte(iw,ih),min(480,iw),-2)':'if(lte(iw,ih),-2,min(480,ih))'";
+
 #[derive(rust_embed::RustEmbed)]
 #[folder = "dashboard/dist/"]
 pub struct DashboardAssets;
@@ -2002,6 +2007,8 @@ impl WebDashboard {
                                         encode_cmd
                                             .arg("-r")
                                             .arg("30")
+                                            .arg("-vf")
+                                            .arg(SD_VIDEO_SCALE)
                                             .arg("-c:v")
                                             .arg("libx264")
                                             .arg("-preset")
@@ -2242,6 +2249,8 @@ impl WebDashboard {
                                     encode_cmd
                                         .arg("-r")
                                         .arg("30")
+                                        .arg("-vf")
+                                        .arg(SD_VIDEO_SCALE)
                                         .arg("-c:v")
                                         .arg("libx264")
                                         .arg("-preset")
