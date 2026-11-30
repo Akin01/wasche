@@ -11,6 +11,7 @@ import {
 } from '../store';
 import type { Recipient } from '../types';
 import { normalizeHeaderKey } from '../import/spreadsheet';
+import { GHOST_BTN, ICON_BTN, SEG_BTN, SEG_GROUP, segState } from '../modals/shared';
 import {
   FileText,
   Paperclip,
@@ -444,146 +445,154 @@ export default function CampaignTemplateTab(props: {
           onChange={(e) => handleFileSelect(e, 'document')}
         />
 
-        {/* Multi-Media / Document Attachment Gallery Card in Composer */}
+        {/* Attachments: one compact row per file, delivery mode as a two-way choice */}
         <Show when={campaignAttachments().length > 0}>
-          <div class="p-3 bg-[#182229] border border-[#2a3942] rounded-xl space-y-2.5 animate-fade">
-            <div class="flex items-center justify-between text-xs pb-2 border-b border-[#222d34] flex-wrap gap-2">
-              <span class="font-bold text-[#e9edef] flex items-center gap-2 text-xs">
-                <Paperclip size={14} class="text-[#00a884]" />
-                <span>Attached Files</span>
-                <span class="px-2 py-0.5 rounded-full text-[10.5px] font-mono font-bold bg-[#00a884]/20 text-[#00a884] border border-[#00a884]/35">
+          <div class="p-3 bg-[#182229] border border-[#2a3942] rounded-xl space-y-2 animate-fade">
+            <div class="flex items-center justify-between gap-2 flex-wrap">
+              <span class="text-xs font-semibold text-[#e9edef] flex items-center gap-2">
+                <Paperclip size={13} class="text-[#00a884]" />
+                Attachments
+                <span class="px-1.5 min-w-5 h-5 rounded-full text-[10.5px] font-mono font-bold bg-[#00a884]/15 text-[#00a884] flex items-center justify-center tabular-nums">
                   {campaignAttachments().length}
                 </span>
               </span>
-              <div class="flex items-center gap-2">
+              <div class="flex items-center gap-1.5">
                 <button
                   type="button"
-                  class="px-2.5 py-1 rounded-lg text-xs font-medium bg-[#00a884]/15 hover:bg-[#00a884]/25 text-[#00a884] border border-[#00a884]/35 flex items-center gap-1.5 transition-all shadow-xs cursor-pointer active:scale-95"
+                  class={GHOST_BTN}
                   onClick={() => fileInputMediaRef?.click()}
-                  title="Attach photos and videos to send as inline media"
+                  title="Add photos or videos, sent with a WhatsApp preview"
                 >
-                  <Camera size={12} class="text-[#00a884]" />
-                  <span>+ Media</span>
+                  <Camera size={13} class="text-[#00a884]" />
+                  <span>Photo or video</span>
                 </button>
                 <button
                   type="button"
-                  class="px-2.5 py-1 rounded-lg text-xs font-medium bg-[#53bdeb]/15 hover:bg-[#53bdeb]/25 text-[#53bdeb] border border-[#53bdeb]/35 flex items-center gap-1.5 transition-all shadow-xs cursor-pointer active:scale-95"
+                  class={GHOST_BTN}
                   onClick={() => fileInputDocRef?.click()}
-                  title="Attach any raw document file (PDF, docx, zip, etc.)"
+                  title="Add any file (PDF, DOCX, ZIP, ...), sent as a document"
                 >
-                  <Paperclip size={12} class="text-[#53bdeb]" />
-                  <span>+ Attachment</span>
+                  <Paperclip size={13} class="text-[#53bdeb]" />
+                  <span>File</span>
                 </button>
                 <button
                   type="button"
-                  class="px-2 py-1 rounded-lg text-xs font-medium bg-[#202c33] hover:bg-[#ef4444]/15 border border-[#2a3942] hover:border-[#ef4444]/40 text-[#8696a0] hover:text-[#ef4444] flex items-center gap-1 transition-all cursor-pointer active:scale-95"
-                  onClick={() => deleteCampaignAttachment(props.campaignId)}
-                  title="Remove all attached files"
+                  class={`${ICON_BTN} w-7! h-7! hover:text-[#f15c6d]! hover:border-[#f15c6d]/40!`}
+                  aria-label="Remove all attachments"
+                  title="Remove all attachments"
+                  onClick={() =>
+                    setActiveModal({
+                      type: 'confirm',
+                      title: 'Remove all attachments',
+                      message: `Remove all ${campaignAttachments().length} files from this campaign?`,
+                      onConfirm: () => deleteCampaignAttachment(props.campaignId)
+                    })
+                  }
                 >
-                  <Trash2 size={12} />
-                  <span>Clear All</span>
+                  <Trash2 size={13} />
                 </button>
               </div>
             </div>
 
-            <div class="space-y-2 max-h-60 overflow-y-auto p-0.5 pr-1">
+            <ul class="space-y-1.5 max-h-64 overflow-y-auto m-0 p-0 list-none">
               <For each={campaignAttachments()}>
                 {(att) => {
                   const isImg = () => att.mime_type.startsWith('image/');
                   const isVid = () => att.mime_type.startsWith('video/');
                   const isDocMode = () => att.send_as === 'document';
+                  const ext = () => att.file_name.split('.').pop()?.toUpperCase() || 'FILE';
+                  const setMode = (mode: 'media' | 'document') => {
+                    if ((mode === 'document') !== isDocMode())
+                      updateAttachmentMode(props.campaignId, att.file_name, mode);
+                  };
                   return (
-                    <div class="p-2.5 px-3 bg-[#141f26] hover:bg-[#18262f] border border-[#2a3942] hover:border-[#00a884]/40 rounded-xl flex items-center justify-between gap-3 text-xs transition-all shadow-xs group">
-                      <div class="flex items-center gap-3 min-w-0 flex-1">
-                        {/* Media Thumbnail */}
-                        <div class="w-11 h-11 rounded-lg bg-[#202c33] border border-[#2a3942] overflow-hidden flex items-center justify-center shrink-0 shadow-xs">
-                          <Show
-                            when={isImg()}
-                            fallback={
-                              <Show
-                                when={isVid()}
-                                fallback={
-                                  <div class="text-[#53bdeb] font-bold uppercase text-[10px] flex items-center justify-center">
-                                    <FileText size={18} />
-                                  </div>
-                                }
-                              >
-                                <div class="relative w-full h-full flex items-center justify-center">
-                                  <Show
-                                    when={att.thumbnail_url}
-                                    fallback={<Video size={16} class="text-[#53bdeb]" />}
-                                  >
-                                    <img
-                                      src={`${att.thumbnail_url}&t=${props.campaignId || ''}`}
-                                      alt="Video"
-                                      class="w-full h-full object-cover"
-                                    />
-                                    <div class="absolute inset-0 bg-black/40 flex items-center justify-center">
-                                      <Play
-                                        size={11}
-                                        fill="currentColor"
-                                        class="text-white ml-0.5"
-                                      />
-                                    </div>
-                                  </Show>
-                                </div>
-                              </Show>
-                            }
-                          >
-                            <img src={att.url} alt="Attached" class="w-full h-full object-cover" />
-                          </Show>
-                        </div>
-
-                        {/* File Name & Delivery Details */}
-                        <div class="min-w-0 flex-1">
-                          <strong
-                            class="text-xs font-semibold text-[#e9edef] block truncate max-w-[240px] sm:max-w-[340px] tracking-tight leading-snug"
-                            title={att.file_name}
-                          >
-                            {att.file_name}
-                          </strong>
-                          <div class="flex items-center gap-2 mt-1 flex-wrap">
-                            <span class="text-[11px] text-[#8696a0] font-mono">
-                              {formatBytes(att.file_size)}
-                            </span>
-                            <span class="text-[#2a3942]">&bull;</span>
-                            {/* Delivery Mode Toggle Pill */}
-                            <button
-                              type="button"
-                              class={`px-2 py-0.5 rounded-full text-[10px] font-semibold flex items-center gap-1 transition-colors cursor-pointer border ${
-                                isDocMode()
-                                  ? 'bg-[#53bdeb]/15 text-[#53bdeb] border-[#53bdeb]/40 hover:bg-[#53bdeb]/30'
-                                  : 'bg-[#00a884]/15 text-[#00a884] border-[#00a884]/40 hover:bg-[#00a884]/30'
-                              }`}
-                              title={
-                                isDocMode()
-                                  ? 'Sending as Document (preserves original quality, up to 100MB). Click to switch to Media.'
-                                  : 'Sending as Media (WhatsApp preview, max 16MB). Click to switch to Document.'
-                              }
-                              onClick={() =>
-                                updateAttachmentMode(
-                                  props.campaignId,
-                                  att.file_name,
-                                  isDocMode() ? 'media' : 'document'
-                                )
+                    <li class="p-2 pr-2.5 bg-[#111b21] border border-[#2a3942] rounded-lg flex items-center gap-3 text-xs">
+                      <div class="w-10 h-10 rounded-md bg-[#202c33] border border-[#2a3942] overflow-hidden flex items-center justify-center shrink-0">
+                        <Show
+                          when={isImg()}
+                          fallback={
+                            <Show
+                              when={isVid() && att.thumbnail_url}
+                              fallback={
+                                <Show
+                                  when={isVid()}
+                                  fallback={<FileText size={17} class="text-[#53bdeb]" />}
+                                >
+                                  <Video size={16} class="text-[#53bdeb]" />
+                                </Show>
                               }
                             >
-                              <Show when={isDocMode()} fallback={<Video size={10} />}>
-                                <FileText size={10} />
-                              </Show>
-                              <span>{isDocMode() ? 'Document' : 'Media'}</span>
-                            </button>
-                          </div>
+                              <div class="relative w-full h-full">
+                                <img
+                                  src={`${att.thumbnail_url}&t=${props.campaignId || ''}`}
+                                  alt=""
+                                  class="w-full h-full object-cover"
+                                />
+                                <div class="absolute inset-0 bg-black/35 flex items-center justify-center">
+                                  <Play size={11} fill="currentColor" class="text-white ml-0.5" />
+                                </div>
+                              </div>
+                            </Show>
+                          }
+                        >
+                          <img src={att.url} alt="" class="w-full h-full object-cover" />
+                        </Show>
+                      </div>
+
+                      <div class="min-w-0 flex-1 space-y-1">
+                        <strong
+                          class="text-xs font-medium text-[#e9edef] block truncate"
+                          title={att.file_name}
+                        >
+                          {att.file_name}
+                        </strong>
+                        <div class="flex items-center gap-2 flex-wrap">
+                          <span class="text-[11px] text-[#8696a0] tabular-nums">
+                            {ext()} &middot; {formatBytes(att.file_size)}
+                          </span>
+                          {/* Photos and videos can go out with a preview or as the raw file */}
+                          <Show
+                            when={isImg() || isVid()}
+                            fallback={
+                              <span class="text-[11px] text-[#8696a0]">
+                                &middot; Sent as document
+                              </span>
+                            }
+                          >
+                            <div
+                              role="group"
+                              aria-label={`Send ${att.file_name} as`}
+                              class={`${SEG_GROUP} p-px!`}
+                            >
+                              <button
+                                type="button"
+                                aria-pressed={isDocMode() ? 'false' : 'true'}
+                                class={`${SEG_BTN} h-5! px-1.5! text-[10.5px]! ${segState(!isDocMode())}`}
+                                title="Sent with a WhatsApp preview (up to 16 MB)"
+                                onClick={() => setMode('media')}
+                              >
+                                Media
+                              </button>
+                              <button
+                                type="button"
+                                aria-pressed={isDocMode() ? 'true' : 'false'}
+                                class={`${SEG_BTN} h-5! px-1.5! text-[10.5px]! ${segState(isDocMode())}`}
+                                title="Sent as the original file, no recompression (up to 100 MB)"
+                                onClick={() => setMode('document')}
+                              >
+                                Document
+                              </button>
+                            </div>
+                          </Show>
                         </div>
                       </div>
 
-                      {/* Actions: Edit Photo, Cut/Trim, Delete */}
-                      <div class="flex items-center gap-2 shrink-0">
+                      <div class="flex items-center gap-1 shrink-0">
                         <Show when={isImg()}>
                           <button
                             type="button"
-                            class="h-7 px-2.5 rounded-lg bg-[#202c33] hover:bg-[#00a884]/20 border border-[#2a3942] hover:border-[#00a884] text-[#00a884] flex items-center gap-1.5 text-xs font-medium transition-all shadow-xs cursor-pointer active:scale-95"
-                            title="Open WhatsApp Photo Studio (Crop, Doodle, Text, Filters)"
+                            class={`${GHOST_BTN} h-7!`}
+                            title="Crop, draw, add text or filters"
                             onClick={() =>
                               setActiveModal({
                                 type: 'edit_photo',
@@ -593,15 +602,15 @@ export default function CampaignTemplateTab(props: {
                               })
                             }
                           >
-                            <Crop size={12} />
-                            <span>Edit Photo</span>
+                            <Crop size={13} />
+                            <span>Edit</span>
                           </button>
                         </Show>
                         <Show when={isVid()}>
                           <button
                             type="button"
-                            class="h-7 px-2.5 rounded-lg bg-[#202c33] hover:bg-[#00a884]/20 border border-[#2a3942] hover:border-[#00a884] text-[#00a884] flex items-center gap-1.5 text-xs font-medium transition-all shadow-xs cursor-pointer active:scale-95"
-                            title="Open Video Trimmer"
+                            class={`${GHOST_BTN} h-7!`}
+                            title="Trim the video or grab a frame"
                             onClick={() =>
                               setActiveModal({
                                 type: 'cut_video',
@@ -612,13 +621,13 @@ export default function CampaignTemplateTab(props: {
                               })
                             }
                           >
-                            <Scissors size={12} />
-                            <span>Cut / Trim</span>
+                            <Scissors size={13} />
+                            <span>Trim</span>
                           </button>
                         </Show>
                         <button
                           type="button"
-                          class="w-7 h-7 rounded-lg bg-[#202c33] hover:bg-[#ef4444]/20 border border-[#2a3942] hover:border-[#ef4444]/40 text-[#8696a0] hover:text-[#ef4444] flex items-center justify-center p-0 transition-colors cursor-pointer"
+                          class={`${ICON_BTN} w-7! h-7! hover:text-[#f15c6d]! hover:border-[#f15c6d]/40!`}
                           title={`Remove ${att.file_name}`}
                           aria-label={`Remove ${att.file_name}`}
                           onClick={() => deleteCampaignAttachment(props.campaignId, att.file_name)}
@@ -626,11 +635,11 @@ export default function CampaignTemplateTab(props: {
                           <X size={13} />
                         </button>
                       </div>
-                    </div>
+                    </li>
                   );
                 }}
               </For>
-            </div>
+            </ul>
           </div>
         </Show>
 
