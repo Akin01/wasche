@@ -117,89 +117,12 @@ Adopted directly from [[Safe WhatsApp Broadcast]]:
 
 ---
 
-## 4. MCP Tools Catalog (48 Tools)
+## 4. MCP Tools Catalog
 
-Wasche exposes **48 declarative tools** across 8 functional categories:
+Wasche exposes **48 tools** across 8 categories: account lifecycle (9), direct messaging (3), contacts (5), broadcast campaigns (8), campaign queue, attachments and sender pooling (10), runs and delivery logs (3), dashboard (1), and contact groups and spreadsheet import (9). Each tool answers the same way as a primary daemon and in bridge mode.
 
-### 1. Account & Connection Lifecycle (9 Tools)
-| Tool Name | Key Parameters | Operational Description |
-| :--- | :--- | :--- |
-| `whatsapp_list_accounts` | _none_ | Lists all configured accounts, their connection state, phone number, and active flag. |
-| `whatsapp_add_account` | `account_id: string` | Registers a new account connection and immediately begins pairing. |
-| `whatsapp_set_active_account` | `account_id: string` | Switches the default active account for subsequent tool invocations. |
-| `whatsapp_remove_account` | `account_id: string` | Shuts down the engine, drops the BotHandle, removes managed account records, and purges workspace files. |
-| `whatsapp_rename_account` | `old_id: string`, `new_id: string` | Renames an account identifier across databases, directories, and campaigns. |
-| `whatsapp_get_status` | `account_id?: string` | Returns connection status (`Connected`, `PairingQr`, `Disconnected`) for an account. |
-| `whatsapp_get_qr_code` | `account_id?: string` | Generates QR code (raw, deep link, ASCII art, HTML preview) for an account. |
-| `whatsapp_pair_with_phone` | `phone_number: string`, `account_id?: string` | Requests an 8-character pairing code to link by phone number instead of QR. |
-| `whatsapp_reset_account_pairing` | `account_id: string` | Clears local pairing session and keys, preparing for fresh QR/code generation. |
+The full list, with every parameter, is in the **[MCP Tools Reference](mcp-tools.md)**.
 
-### 2. Direct Messaging & Media (3 Tools)
-| Tool Name | Key Parameters | Operational Description |
-| :--- | :--- | :--- |
-| `whatsapp_send_direct` | `recipient: string`, `message?: string`, `attachment_path?: string`, `send_as?: "media" \| "document"`, `account_id?: string` | Sends an immediate 1:1 message, photo/video media, or raw document attachment. |
-| `whatsapp_send_media` | `recipient: string`, `file_path: string`, `caption?: string`, `account_id?: string` | Sends an immediate inline photo, video, or audio file (max 16MB) with optional caption. |
-| `whatsapp_send_document` | `recipient: string`, `file_path: string`, `caption?: string`, `file_name?: string`, `account_id?: string` | Sends an immediate document or raw uncompressed file (up to 100MB) with optional caption. |
-
-### 3. Contacts & Address Book (5 Tools)
-| Tool Name | Key Parameters | Operational Description |
-| :--- | :--- | :--- |
-| `whatsapp_list_contacts` | `query?: string`, `account_id?: string`, `limit?: u32`, `offset?: u32`, `group_id?: i64`, `group_name?: string` | Searches local archive contacts by name or phone with account and contact-group filtering; returns `{ contacts, total, account_id }` in both direct and bridge mode, and each contact carries its `groups`. |
-| `whatsapp_sync_contacts` | `account_id?: string` | Triggers Peer AppState Sync (`CriticalUnblockLow` snapshot replay) to fetch address book names. |
-| `whatsapp_get_contact_avatar` | `jid: string`, `account_id?: string` | Fetches the high-resolution profile avatar picture URL for a contact JID. |
-| `whatsapp_update_contact` | `jid_or_phone: string`, `name: string` | Sets or updates custom display name for a contact in the archive. |
-| `whatsapp_list_contact_accounts` | _none_ | Contact counts per linked account (`GET /api/contacts/accounts`). |
-
-### 4. Broadcast Campaigns & Anti-Ban Pacing (8 Tools)
-| Tool Name | Key Parameters | Operational Description |
-| :--- | :--- | :--- |
-| `whatsapp_schedule_broadcast` | `name`, `template`, `recipients`, `attachment_path?`, `send_as?`, `account_id?`, `account_ids?`, `scheduled_at?`, `min_delay_secs?`, `max_delay_secs?` | Queues an anti-ban broadcast campaign with multi-sender pooling and customizable jitter. |
-| `whatsapp_list_broadcasts` | `status?: string`, `account_id?: string` | Lists campaigns filtered by status and/or account. |
-| `whatsapp_get_broadcast_status` | `campaign_id: i64` | Queries real-time delivery metrics, execution runs, and recent logs. |
-| `whatsapp_control_broadcast` | `campaign_id: i64`, `action: string` | Controls an active campaign (`pause`, `resume`, `abort`, `delete`, `rerun`, `retry_failed`). |
-| `whatsapp_delete_broadcast` | `campaign_id: i64` | Permanently deletes a campaign and its recipient queue from SQLite. |
-| `whatsapp_rename_campaign` | `campaign_id: i64`, `name: string` | Renames an existing broadcast campaign. |
-| `whatsapp_update_campaign_template` | `campaign_id: i64`, `template: string` | Updates the message template of an existing campaign. |
-| `whatsapp_update_campaign_delay_range` | `campaign_id: i64`, `min_delay_secs: u32`, `max_delay_secs: u32` | Updates anti-ban jitter delay range between consecutive messages. |
-
-### 5. Campaign Queue, Attachments & Sender Pooling (10 Tools)
-| Tool Name | Key Parameters | Operational Description |
-| :--- | :--- | :--- |
-| `whatsapp_list_campaign_recipients` | `campaign_id: i64`, `query?: string`, `status?: string`, `limit?: u32`, `offset?: u32` | Lists campaign target recipients with search and status filtering (`queued`, `sent`, `failed`). |
-| `whatsapp_list_campaign_variables` | `campaign_id: i64` | Built-in template tokens plus the campaign's imported column keys (`GET /api/campaigns/:id/custom-fields`). |
-| `whatsapp_add_campaign_recipients` | `campaign_id: i64`, `recipients?: Vec<RecipientInput>`, `group_id?: i64`, `group_name?: string`, `default_country_code?: string` | Adds target contacts (with optional custom variable values) and/or every member of a contact group. Invalid numbers are skipped and reported; valid recipients are seeded into `contacts` and `account_contacts`. |
-| `whatsapp_delete_campaign_recipients` | `campaign_id: i64`, `recipient_ids: Vec<i64>` | Removes recipient contacts from an existing broadcast campaign queue. |
-| `whatsapp_resend_recipient` | `campaign_id: i64`, `recipient_id: i64` | Requeues an individual recipient that previously failed or was aborted. |
-| `whatsapp_attach_campaign_media` | `campaign_id: i64`, `file_path: string`, `send_as?: string` | Attaches a media or document file to an existing campaign. |
-| `whatsapp_remove_campaign_attachments` | `campaign_id: i64`, `file_name?: string` | Removes specific or all attachments from an existing broadcast campaign. |
-| `whatsapp_set_campaign_attachment_mode` | `campaign_id: i64`, `file_name: string`, `send_as: string` | Toggles delivery mode (`media` vs `document`). |
-| `whatsapp_add_campaign_sender` | `campaign_id: i64`, `account_id: string` | Adds a sender WhatsApp account to an existing campaign for multi-account pooling. |
-| `whatsapp_remove_campaign_sender` | `campaign_id: i64`, `account_id: string` | Removes a sender WhatsApp account from a campaign pool. |
-
-### 6. Execution Runs & Delivery Logs (3 Tools)
-| Tool Name | Key Parameters | Operational Description |
-| :--- | :--- | :--- |
-| `whatsapp_list_campaign_runs` | `campaign_id: i64`, `limit?: u32` | Lists all execution runs (Run #1, Run #2, etc.) with sent/failed counts, status, and duration. |
-| `whatsapp_get_campaign_logs` | `campaign_id: i64`, `query?: string`, `status?: string`, `limit?: u32` | Retrieves delivery logs across all runs with search and status filtering. |
-| `whatsapp_get_run_logs` | `campaign_id: i64`, `run_id?: i64`, `query?: string`, `status?: string`, `limit?: u32` | Retrieves detailed delivery logs for a specific run with search and status filtering. |
-
-### 7. Dashboard & UI (1 Tool)
-| Tool Name | Key Parameters | Operational Description |
-| :--- | :--- | :--- |
-| `whatsapp_open_dashboard` | _none_ | Launches the live web dashboard in the default browser (`http://127.0.0.1:3030`). |
-
-### 8. Contact Groups & Spreadsheet Import (9 Tools)
-| Tool Name | Key Parameters | Operational Description |
-| :--- | :--- | :--- |
-| `whatsapp_list_contact_groups` | _none_ | Lists all contact groups with member counts. |
-| `whatsapp_create_contact_group` | `name: string`, `description?: string`, `color?: string` | Creates a named group (unique, case-insensitive); `color` is `#rrggbb`. |
-| `whatsapp_update_contact_group` | `group_id?: i64` \| `group_name?: string`, `new_name?: string`, `description?: string`, `color?: string` | Renames a group, changes its description, and/or sets its color (`""` clears it to the automatic color). |
-| `whatsapp_delete_contact_group` | `group_id?: i64` \| `group_name?: string` | Deletes a group; `ON DELETE CASCADE` drops memberships, contacts are kept. |
-| `whatsapp_add_contacts_to_group` | `group_id?` \| `group_name?`, `contacts: Vec<string>` | Assigns contacts by JID, contact ID, or phone number. |
-| `whatsapp_remove_contacts_from_group` | `group_id?` \| `group_name?`, `contacts: Vec<string>` | Removes contacts from a group. |
-| `whatsapp_delete_contacts` | `contacts: Vec<string>` | Deletes contacts from `contacts` and `account_contacts`; memberships cascade. `broadcast_recipients` rows are kept. |
-| `whatsapp_import_contacts` | `file_path?` \| `contacts?`, `phone_column?`, `name_column?`, `default_country_code?`, `account_id?`, `group_id?` \| `group_name?` \| `new_group_name?` | Imports `.csv` / `.xlsx` / `.xls` files or inline lists into the contacts archive with optional account link and group assignment. |
-| `whatsapp_import_campaign_recipients` | `campaign_id: i64`, `file_path: string`, `phone_column?`, `name_column?`, `default_country_code?` | Imports campaign recipients from a spreadsheet; extra columns are stored in `custom_fields_json` as template variables. |
 ---
 
 ## 5. Campaign Execution Run Tracking & Delivery Logs
