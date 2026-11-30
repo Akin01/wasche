@@ -58,6 +58,10 @@ export const [contactsSearchQuery, setContactsSearchQuery] = createSignal<string
 export const [contactGroups, setContactGroups] = createSignal<ContactGroup[]>([]);
 /** Unfiltered size of the contacts archive (sidebar badge and the group tree root). */
 export const [contactsArchiveTotal, setContactsArchiveTotal] = createSignal(0);
+/** Contacts linked to each account id (the device tree). */
+export const [accountContactCounts, setAccountContactCounts] = createSignal<Record<string, number>>(
+  {}
+);
 export const [selectedGroupForContacts, setSelectedGroupForContacts] = createSignal<number | null>(
   null
 );
@@ -248,12 +252,13 @@ export function refreshContactsView(groupId: number | null = selectedGroupForCon
   return fetchContacts(contactsSearchQuery(), selectedAccountForContacts(), false, groupId);
 }
 
-/** Reloads the group list and the unfiltered archive size shown by the group tree. */
+/** Reloads the group list, the unfiltered archive size and the per-account contact counts. */
 export async function fetchContactGroups() {
   try {
-    const [groupsRes, totalRes] = await Promise.all([
+    const [groupsRes, totalRes, accountsRes] = await Promise.all([
       fetch('/api/contact-groups'),
-      fetch('/api/contacts?limit=1')
+      fetch('/api/contacts?limit=1'),
+      fetch('/api/contacts/accounts')
     ]);
     if (groupsRes.ok) {
       const data = await groupsRes.json();
@@ -262,6 +267,13 @@ export async function fetchContactGroups() {
     if (totalRes.ok) {
       const data = await totalRes.json();
       setContactsArchiveTotal(data.total || 0);
+    }
+    if (accountsRes.ok) {
+      const data: { accounts?: { account_id: string; contact_count: number }[] } =
+        await accountsRes.json();
+      setAccountContactCounts(
+        Object.fromEntries((data.accounts || []).map((a) => [a.account_id, a.contact_count]))
+      );
     }
   } catch (e: unknown) {
     console.error('Error fetching contact groups', e);

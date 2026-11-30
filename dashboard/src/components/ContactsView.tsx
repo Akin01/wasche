@@ -23,12 +23,14 @@ import {
   fetchContacts,
   syncContacts,
   setActiveModal,
-  updateContactName
+  updateContactName,
+  accountContactCounts
 } from './store';
 import { getAccountStatusState } from './types';
 import type { Contact, GroupTag } from './types';
 import { groupChipStyle, groupColor } from './groups';
 import GroupTree from './GroupTree';
+import DeviceTree, { type DeviceItem } from './DeviceTree';
 import {
   Users,
   Search,
@@ -154,9 +156,30 @@ export default function ContactsView() {
   ];
 
   const handleAccountChange = (acc: string) => {
+    if (acc === selectedAccountForContacts()) return;
     setSelectedAccountForContacts(acc);
     setSelectedIds([]);
+    setBulkMenu(null);
     fetchContacts(contactsSearchQuery(), acc, false, selectedGroupForContacts());
+  };
+
+  /** Linked accounts plus any account that still has contacts but is no longer linked. */
+  const devices = (): DeviceItem[] => {
+    const counts = accountContactCounts();
+    const linked = accounts().map((a) => {
+      const status = getAccountStatusState(a.status);
+      return {
+        id: a.account_id,
+        count: counts[a.account_id] ?? 0,
+        online: status === 'Connected',
+        status
+      };
+    });
+    const known = new Set(linked.map((d) => d.id));
+    const unlinked = Object.keys(counts)
+      .filter((id) => !known.has(id))
+      .map((id) => ({ id, count: counts[id], online: false, status: 'Not linked' }));
+    return [...linked, ...unlinked];
   };
 
   const handleGroupFilter = (groupId: number | null) => {
@@ -417,16 +440,21 @@ export default function ContactsView() {
                     />
                   )}
                 </Show>
-                <span class="truncate lg:max-h-60">{activeGroup()?.name ?? 'All contacts'}</span>
+                <span class="truncate lg:max-h-60">
+                  {activeGroup()?.name ?? 'All contacts'}
+                  {selectedAccountForContacts() !== 'all'
+                    ? ` · ${selectedAccountForContacts()}`
+                    : ''}
+                </span>
               </span>
             </div>
           }
         >
-          {/* Group tree */}
+          {/* Group and device trees */}
           <aside
             id="contacts-group-panel"
-            aria-label="Contact groups"
-            class="card p-2.5 flex flex-col max-h-72 lg:max-h-[calc(100vh-210px)] lg:sticky lg:top-4 lg:shrink-0 lg:w-(--panel-w)"
+            aria-label="Contact groups and devices"
+            class="card p-2.5 flex flex-col max-h-96 overflow-y-auto lg:max-h-[calc(100vh-210px)] lg:sticky lg:top-4 lg:shrink-0 lg:w-(--panel-w)"
             style={{ '--panel-w': `${clampPanel(panelWidth())}px` }}
           >
             <GroupTree
@@ -437,6 +465,14 @@ export default function ContactsView() {
               manageable
               onCollapse={() => setPanelCollapsed(true)}
             />
+            <div class="border-t border-[#2a3942] mt-2.5 pt-2.5 -mx-2.5 px-2.5">
+              <DeviceTree
+                devices={devices()}
+                selected={selectedAccountForContacts()}
+                onSelect={handleAccountChange}
+                totalCount={contactsArchiveTotal()}
+              />
+            </div>
           </aside>
 
           {/* Resize handle: drag, or focus it and use arrow keys (Shift for bigger steps). */}
@@ -490,6 +526,21 @@ export default function ContactsView() {
                   <h3 class="text-sm font-semibold text-text-main truncate">
                     {activeGroup()?.name ?? 'All contacts'}
                   </h3>
+                  <Show when={selectedAccountForContacts() !== 'all'}>
+                    <span class="h-6 pl-2 pr-0.5 rounded-md bg-[#202c33] border border-border-light text-[11px] text-text-main flex items-center gap-1.5 shrink-0 max-w-40">
+                      <Smartphone size={11} class="text-text-muted shrink-0" />
+                      <span class="truncate">{selectedAccountForContacts()}</span>
+                      <button
+                        type="button"
+                        aria-label="Show contacts from all devices"
+                        title="All devices"
+                        class="w-5 h-5 p-0! rounded! flex items-center justify-center text-text-muted hover:text-text-main bg-transparent! hover:bg-[#2a3942]! border-none! cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-accent/70"
+                        onClick={() => handleAccountChange('all')}
+                      >
+                        <X size={11} />
+                      </button>
+                    </span>
+                  </Show>
                   <span class="tabular-nums shrink-0">
                     {contacts().length < contactsTotal()
                       ? `${contacts().length} of ${contactsTotal()} shown`
@@ -673,94 +724,100 @@ export default function ContactsView() {
                   />
                 </div>
 
-                {/* Account Filter Dropdown */}
-                <div class="relative basis-full sm:basis-auto sm:shrink-0" ref={dropdownWrapRef}>
-                  <button
-                    type="button"
-                    aria-haspopup="listbox"
-                    aria-expanded={accountDropdownOpen() ? 'true' : 'false'}
-                    aria-label="Filter by account"
-                    style={{ border: '1px solid #2a3942', background: '#182229' }}
-                    class="h-8 px-3 rounded-lg text-xs text-text-main flex items-center justify-between gap-2.5 cursor-pointer hover:border-accent transition-colors focus:outline-none focus-visible:border-accent min-w-38.75"
-                    onClick={() => setAccountDropdownOpen(!accountDropdownOpen())}
-                  >
-                    <div class="flex items-center gap-2 truncate">
-                      {selectedAccountForContacts() === 'all' ? (
-                        <Users size={13} class="text-accent shrink-0" />
-                      ) : (
-                        <Smartphone size={13} class="text-accent shrink-0" />
-                      )}
-                      <span class="font-medium text-text-main truncate">
-                        {selectedAccountForContacts() === 'all'
-                          ? 'All Accounts'
-                          : selectedAccountForContacts()}
-                      </span>
-                    </div>
-                    <ChevronDown
-                      size={14}
-                      class={`text-text-muted shrink-0 transition-transform duration-200 ${
-                        accountDropdownOpen() ? 'rotate-180 text-accent' : ''
-                      }`}
-                    />
-                  </button>
-
-                  <Show when={accountDropdownOpen()}>
-                    <div
-                      role="listbox"
-                      aria-label="Accounts"
-                      class="absolute right-0 top-full mt-1.5 bg-card border border-border-light rounded-xl shadow-dropdown p-1.5 z-50 min-w-57.5 max-h-60 overflow-y-auto space-y-1 animate-popover"
+                {/* Account filter: the device tree does this while the side panel is open. */}
+                <Show when={panelCollapsed()}>
+                  <div class="relative basis-full sm:basis-auto sm:shrink-0" ref={dropdownWrapRef}>
+                    <button
+                      type="button"
+                      aria-haspopup="listbox"
+                      aria-expanded={accountDropdownOpen() ? 'true' : 'false'}
+                      aria-label="Filter by account"
+                      style={{ border: '1px solid #2a3942', background: '#182229' }}
+                      class="h-8 px-3 rounded-lg text-xs text-text-main flex items-center justify-between gap-2.5 cursor-pointer hover:border-accent transition-colors focus:outline-none focus-visible:border-accent min-w-38.75"
+                      onClick={() => setAccountDropdownOpen(!accountDropdownOpen())}
                     >
-                      <For each={accountOptions()}>
-                        {(opt) => {
-                          const isSelected = () => opt.value === selectedAccountForContacts();
-                          const isAll = opt.value === 'all';
-                          return (
-                            <button
-                              type="button"
-                              role="option"
-                              aria-selected={isSelected() ? 'true' : 'false'}
-                              class={`w-full px-2.5 py-2 text-xs! font-normal! rounded-lg! cursor-pointer flex items-center justify-between transition-colors border-none! outline-none focus-visible:bg-[#202c33]! ${
-                                isSelected()
-                                  ? 'bg-[#202c33]! text-accent'
-                                  : 'bg-transparent! text-text-main hover:bg-[#202c33]!'
-                              }`}
-                              onClick={() => {
-                                handleAccountChange(opt.value);
-                                setAccountDropdownOpen(false);
-                              }}
-                            >
-                              <div class="flex items-center gap-2.5 min-w-0 text-left">
-                                <div class="w-6 h-6 rounded-full bg-[#202c33] border border-border-light flex items-center justify-center text-[10.5px] font-bold text-accent shrink-0">
-                                  {isAll ? <Users size={12} /> : opt.label.charAt(0).toUpperCase()}
+                      <div class="flex items-center gap-2 truncate">
+                        {selectedAccountForContacts() === 'all' ? (
+                          <Users size={13} class="text-accent shrink-0" />
+                        ) : (
+                          <Smartphone size={13} class="text-accent shrink-0" />
+                        )}
+                        <span class="font-medium text-text-main truncate">
+                          {selectedAccountForContacts() === 'all'
+                            ? 'All Accounts'
+                            : selectedAccountForContacts()}
+                        </span>
+                      </div>
+                      <ChevronDown
+                        size={14}
+                        class={`text-text-muted shrink-0 transition-transform duration-200 ${
+                          accountDropdownOpen() ? 'rotate-180 text-accent' : ''
+                        }`}
+                      />
+                    </button>
+
+                    <Show when={accountDropdownOpen()}>
+                      <div
+                        role="listbox"
+                        aria-label="Accounts"
+                        class="absolute right-0 top-full mt-1.5 bg-card border border-border-light rounded-xl shadow-dropdown p-1.5 z-50 min-w-57.5 max-h-60 overflow-y-auto space-y-1 animate-popover"
+                      >
+                        <For each={accountOptions()}>
+                          {(opt) => {
+                            const isSelected = () => opt.value === selectedAccountForContacts();
+                            const isAll = opt.value === 'all';
+                            return (
+                              <button
+                                type="button"
+                                role="option"
+                                aria-selected={isSelected() ? 'true' : 'false'}
+                                class={`w-full px-2.5 py-2 text-xs! font-normal! rounded-lg! cursor-pointer flex items-center justify-between transition-colors border-none! outline-none focus-visible:bg-[#202c33]! ${
+                                  isSelected()
+                                    ? 'bg-[#202c33]! text-accent'
+                                    : 'bg-transparent! text-text-main hover:bg-[#202c33]!'
+                                }`}
+                                onClick={() => {
+                                  handleAccountChange(opt.value);
+                                  setAccountDropdownOpen(false);
+                                }}
+                              >
+                                <div class="flex items-center gap-2.5 min-w-0 text-left">
+                                  <div class="w-6 h-6 rounded-full bg-[#202c33] border border-border-light flex items-center justify-center text-[10.5px] font-bold text-accent shrink-0">
+                                    {isAll ? (
+                                      <Users size={12} />
+                                    ) : (
+                                      opt.label.charAt(0).toUpperCase()
+                                    )}
+                                  </div>
+                                  <div class="min-w-0">
+                                    <strong class="font-medium text-text-main block truncate">
+                                      {opt.label}
+                                    </strong>
+                                    <span class="block text-[10px] text-text-muted font-mono truncate">
+                                      {(opt.phone && phoneText(opt.phone)) ||
+                                        (isAll ? 'All synced contacts' : 'WhatsApp Account')}
+                                    </span>
+                                  </div>
                                 </div>
-                                <div class="min-w-0">
-                                  <strong class="font-medium text-text-main block truncate">
-                                    {opt.label}
-                                  </strong>
-                                  <span class="block text-[10px] text-text-muted font-mono truncate">
-                                    {(opt.phone && phoneText(opt.phone)) ||
-                                      (isAll ? 'All synced contacts' : 'WhatsApp Account')}
-                                  </span>
+                                <div class="flex items-center gap-2 shrink-0">
+                                  {!isAll && (
+                                    <span
+                                      class={`w-1.5 h-1.5 rounded-full ${
+                                        opt.isOnline ? 'bg-accent' : 'bg-danger'
+                                      }`}
+                                      title={opt.isOnline ? 'Connected' : 'Disconnected'}
+                                    />
+                                  )}
+                                  {isSelected() && <Check size={13} class="text-accent" />}
                                 </div>
-                              </div>
-                              <div class="flex items-center gap-2 shrink-0">
-                                {!isAll && (
-                                  <span
-                                    class={`w-1.5 h-1.5 rounded-full ${
-                                      opt.isOnline ? 'bg-accent' : 'bg-danger'
-                                    }`}
-                                    title={opt.isOnline ? 'Connected' : 'Disconnected'}
-                                  />
-                                )}
-                                {isSelected() && <Check size={13} class="text-accent" />}
-                              </div>
-                            </button>
-                          );
-                        }}
-                      </For>
-                    </div>
-                  </Show>
-                </div>
+                              </button>
+                            );
+                          }}
+                        </For>
+                      </div>
+                    </Show>
+                  </div>
+                </Show>
               </Show>
             </div>
           </div>
