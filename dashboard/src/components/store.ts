@@ -217,6 +217,18 @@ export async function fetchCampaignDetails(campaignId: number) {
   }
 }
 
+const contactsUrl = (
+  limit: number,
+  offset: number,
+  query: string,
+  account: string,
+  groupId: number | null
+) =>
+  `/api/contacts?limit=${limit}&offset=${offset}&q=${encodeURIComponent(query)}&account_id=${encodeURIComponent(account)}&account=${encodeURIComponent(account)}${groupId !== null ? `&group_id=${groupId}` : ''}`;
+
+/** Older rows may only carry `id`; the dashboard keys contacts by `jid`. */
+const toContact = (c: Contact): Contact => ({ ...c, jid: c.jid || c.id || '' });
+
 export async function fetchContacts(
   query = '',
   account = 'all',
@@ -226,16 +238,10 @@ export async function fetchContacts(
   setContactsLoading(true);
   try {
     const offset = append ? contacts().length : 0;
-    const groupParam = groupId !== null ? `&group_id=${groupId}` : '';
-    const url = `/api/contacts?limit=50&offset=${offset}&q=${encodeURIComponent(query)}&account_id=${encodeURIComponent(account)}&account=${encodeURIComponent(account)}${groupParam}`;
-    const res = await fetch(url);
+    const res = await fetch(contactsUrl(50, offset, query, account, groupId));
     if (res.ok) {
       const data = await res.json();
-      const rawList = data.contacts || [];
-      const list: Contact[] = rawList.map((c: any) => ({
-        ...c,
-        jid: c.jid || c.id
-      }));
+      const list: Contact[] = (data.contacts || []).map(toContact);
       setContacts((prev) => (append ? [...prev, ...list] : list));
       setContactsTotal(data.total || 0);
       setContactsHasMore(list.length >= 50);
@@ -244,6 +250,27 @@ export async function fetchContacts(
     console.error('Error fetching contacts', e);
   } finally {
     setContactsLoading(false);
+  }
+}
+
+/**
+ * Every contact matching the filters, in pages of 1000, without touching the shared list
+ * (for "Select all" in pickers).
+ */
+export async function fetchAllContacts(
+  query: string,
+  account: string,
+  groupId: number | null
+): Promise<Contact[]> {
+  const PAGE = 1000;
+  const all: Contact[] = [];
+  for (;;) {
+    const res = await fetch(contactsUrl(PAGE, all.length, query, account, groupId));
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const data = await res.json();
+    const list: Contact[] = (data.contacts || []).map(toContact);
+    all.push(...list);
+    if (list.length < PAGE) return all;
   }
 }
 
