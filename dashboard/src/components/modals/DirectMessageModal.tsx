@@ -18,7 +18,9 @@ import {
   setDmTab,
   wrapText,
   insertToken,
-  processAttachmentFile
+  processAttachmentFile,
+  composerBtn,
+  COMPOSER_BADGE
 } from './shared';
 import {
   X,
@@ -39,7 +41,7 @@ import {
   FileText,
   Play,
   Crop,
-  HelpCircle,
+  Bold,
   RefreshCw
 } from '../../icons';
 import { phoneText } from '../MaskedPhone';
@@ -549,52 +551,26 @@ export default function DirectMessageModal(props: {
               {/* 1. Floating Media Picker Button */}
               <button
                 type="button"
-                style={{
-                  border: dmMediaCount() > 0 ? '1px solid #00a884' : '1px solid #2a3942',
-                  background: dmMediaCount() > 0 ? '#202c33' : '#111b21'
-                }}
-                class={`w-7 h-7 rounded-lg flex items-center justify-center p-0 transition-colors cursor-pointer relative ${
-                  dmMediaCount() > 0
-                    ? 'text-[#00a884]'
-                    : 'text-[#8696a0] hover:text-[#00a884] hover:border-[#00a884]'
-                }`}
+                class={composerBtn(dmMediaCount() > 0)}
                 title="Attach photos or videos"
                 onClick={() => dmFileInputMediaRef?.click()}
               >
-                <Camera
-                  size={14}
-                  class={dmMediaCount() > 0 ? 'text-[#00a884]' : 'text-[#8696a0]'}
-                />
+                <Camera size={14} />
                 <Show when={dmMediaCount() > 0}>
-                  <span class="absolute -top-1.5 -right-1.5 min-w-[15px] h-[15px] px-1 bg-[#00a884] text-[#111b21] text-[11px] leading-none font-bold tabular-nums rounded-full flex items-center justify-center ring-2 ring-[#111b21]">
-                    {dmMediaCount()}
-                  </span>
+                  <span class={COMPOSER_BADGE}>{dmMediaCount()}</span>
                 </Show>
               </button>
 
               {/* 2. Floating Document Picker Button */}
               <button
                 type="button"
-                style={{
-                  border: dmDocCount() > 0 ? '1px solid #53bdeb' : '1px solid #2a3942',
-                  background: dmDocCount() > 0 ? '#202c33' : '#111b21'
-                }}
-                class={`w-7 h-7 rounded-lg flex items-center justify-center p-0 transition-colors cursor-pointer relative ${
-                  dmDocCount() > 0
-                    ? 'text-[#53bdeb]'
-                    : 'text-[#8696a0] hover:text-[#53bdeb] hover:border-[#53bdeb]'
-                }`}
+                class={composerBtn(dmDocCount() > 0)}
                 title="Attach documents"
                 onClick={() => dmFileInputDocRef?.click()}
               >
-                <Paperclip
-                  size={14}
-                  class={dmDocCount() > 0 ? 'text-[#53bdeb]' : 'text-[#8696a0]'}
-                />
+                <Paperclip size={14} />
                 <Show when={dmDocCount() > 0}>
-                  <span class="absolute -top-1.5 -right-1.5 min-w-[15px] h-[15px] px-1 bg-[#53bdeb] text-[#111b21] text-[11px] leading-none font-bold tabular-nums rounded-full flex items-center justify-center ring-2 ring-[#111b21]">
-                    {dmDocCount()}
-                  </span>
+                  <span class={COMPOSER_BADGE}>{dmDocCount()}</span>
                 </Show>
               </button>
 
@@ -604,18 +580,15 @@ export default function DirectMessageModal(props: {
               <div class="relative" ref={dmEmojiWrapRef}>
                 <button
                   type="button"
-                  style={{
-                    border: '1px solid #2a3942',
-                    background: dmEmojiOpen() ? '#202c33' : '#111b21'
-                  }}
-                  class="w-7 h-7 rounded-lg text-[#8696a0] hover:text-[#ffbc38] hover:border-[#ffbc38] flex items-center justify-center p-0 transition-colors cursor-pointer"
+                  class={composerBtn(dmEmojiOpen())}
                   title="Emoji"
+                  aria-expanded={dmEmojiOpen() ? 'true' : 'false'}
                   onClick={() => {
                     setDmEmojiOpen(!dmEmojiOpen());
                     setDmFormatOpen(false);
                   }}
                 >
-                  <Smile size={14} class="text-[#ffbc38]" />
+                  <Smile size={14} />
                 </button>
 
                 <Show when={dmEmojiOpen()}>
@@ -629,7 +602,7 @@ export default function DirectMessageModal(props: {
                           <button
                             type="button"
                             style={{ border: 'none', background: 'transparent' }}
-                            class="w-7 h-7 flex items-center justify-center text-base rounded-lg hover:bg-[#202c33] cursor-pointer transition-transform hover:scale-125 p-0"
+                            class="w-7 h-7 flex items-center justify-center text-base rounded-lg hover:bg-[#202c33] cursor-pointer p-0"
                             onClick={() => {
                               insertToken('dmMessageTextarea', dmMessage, setDmMessage, em);
                               setDmEmojiOpen(false);
@@ -648,18 +621,15 @@ export default function DirectMessageModal(props: {
               <div class="relative" ref={dmFormatWrapRef}>
                 <button
                   type="button"
-                  style={{
-                    border: '1px solid #2a3942',
-                    background: dmFormatOpen() ? '#202c33' : '#111b21'
-                  }}
-                  class="w-7 h-7 rounded-lg text-[#8696a0] hover:text-[#53bdeb] hover:border-[#53bdeb] flex items-center justify-center p-0 transition-colors cursor-pointer"
+                  class={composerBtn(dmFormatOpen())}
                   title="Formatting"
+                  aria-expanded={dmFormatOpen() ? 'true' : 'false'}
                   onClick={() => {
                     setDmFormatOpen(!dmFormatOpen());
                     setDmEmojiOpen(false);
                   }}
                 >
-                  <HelpCircle size={14} class="text-[#53bdeb]" />
+                  <Bold size={14} />
                 </button>
 
                 <Show when={dmFormatOpen()}>

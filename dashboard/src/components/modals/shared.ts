@@ -78,6 +78,16 @@ export const GHOST_BTN =
   'h-7 px-2.5 rounded-md! text-xs! font-medium! flex items-center gap-1.5 cursor-pointer border! border-[#2a3942]! bg-[#202c33]! text-[#d1d7db]! hover:text-[#e9edef]! hover:bg-[#2a3942]! disabled:opacity-40 disabled:cursor-default outline-none focus-visible:ring-2 focus-visible:ring-accent/70';
 export const PRIMARY_BTN =
   'h-7 px-3 rounded-md! text-xs! font-semibold! flex items-center gap-1.5 cursor-pointer border! border-[#00a884]! bg-[#00a884]! text-[#0b141a]! hover:bg-[#02906f]! disabled:opacity-40 disabled:cursor-default outline-none focus-visible:ring-2 focus-visible:ring-white/70';
+/** Message composer tool (attach, emoji, formatting); `on` while files are attached or its popover is open. */
+export const composerBtn = (on: boolean) =>
+  `relative w-7 h-7 p-0! rounded-lg! flex items-center justify-center border! cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-accent/70 ${
+    on
+      ? 'border-[#00a884]/60! bg-[#202c33]! text-[#00a884]!'
+      : 'border-[#2a3942]! bg-[#111b21]! text-[#8696a0]! hover:text-[#e9edef]! hover:bg-[#202c33]!'
+  }`;
+/** Count badge on a composer tool. */
+export const COMPOSER_BADGE =
+  'absolute -top-1.5 -right-1.5 min-w-4 h-4 px-1 bg-[#00a884] text-[#111b21] text-[11px] leading-none font-bold tabular-nums rounded-full flex items-center justify-center ring-2 ring-[#111b21]';
 /** Pressed-state toggle such as HD. */
 export const toggleState = (on: boolean) =>
   on

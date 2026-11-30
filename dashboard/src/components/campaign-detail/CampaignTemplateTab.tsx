@@ -11,13 +11,20 @@ import {
 } from '../store';
 import type { Recipient } from '../types';
 import { normalizeHeaderKey } from '../import/spreadsheet';
-import { GHOST_BTN, ICON_BTN, isHdPhoto, isHdVideo } from '../modals/shared';
+import {
+  COMPOSER_BADGE,
+  GHOST_BTN,
+  ICON_BTN,
+  composerBtn,
+  isHdPhoto,
+  isHdVideo
+} from '../modals/shared';
 import Segmented from '../Segmented';
 import {
   FileText,
   Paperclip,
   Smile,
-  HelpCircle,
+  Bold,
   Mic,
   MoreVertical,
   Scissors,
@@ -690,15 +697,7 @@ export default function CampaignTemplateTab(props: {
             {/* 1. Media Floating Button */}
             <button
               type="button"
-              style={{
-                border: mediaCount() > 0 ? '1px solid #00a884' : '1px solid #2a3942',
-                background: mediaCount() > 0 ? '#202c33' : '#111b21'
-              }}
-              class={`w-7 h-7 rounded-lg flex items-center justify-center p-0 transition-colors cursor-pointer relative ${
-                mediaCount() > 0
-                  ? 'text-[#00a884]'
-                  : 'text-[#8696a0] hover:text-[#00a884] hover:border-[#00a884]'
-              }`}
+              class={composerBtn(mediaCount() > 0)}
               title={
                 mediaCount() > 0
                   ? `${mediaCount()} photo${mediaCount() === 1 ? '' : 's'} or video${mediaCount() === 1 ? '' : 's'} attached. Add more`
@@ -706,26 +705,16 @@ export default function CampaignTemplateTab(props: {
               }
               onClick={() => fileInputMediaRef?.click()}
             >
-              <Camera size={14} class={mediaCount() > 0 ? 'text-[#00a884]' : ''} />
+              <Camera size={14} />
               <Show when={mediaCount() > 0}>
-                <span class="absolute -top-1.5 -right-1.5 min-w-4 h-4 px-1 bg-[#00a884] text-[#111b21] text-[11px] font-bold rounded-full flex items-center justify-center tabular-nums ring-2 ring-[#111b21]">
-                  {mediaCount()}
-                </span>
+                <span class={COMPOSER_BADGE}>{mediaCount()}</span>
               </Show>
             </button>
 
             {/* 2. Document / Raw Attachment Floating Button */}
             <button
               type="button"
-              style={{
-                border: docCount() > 0 ? '1px solid #53bdeb' : '1px solid #2a3942',
-                background: docCount() > 0 ? '#202c33' : '#111b21'
-              }}
-              class={`w-7 h-7 rounded-lg flex items-center justify-center p-0 transition-colors cursor-pointer relative ${
-                docCount() > 0
-                  ? 'text-[#53bdeb]'
-                  : 'text-[#8696a0] hover:text-[#53bdeb] hover:border-[#53bdeb]'
-              }`}
+              class={composerBtn(docCount() > 0)}
               title={
                 docCount() > 0
                   ? `${docCount()} document${docCount() === 1 ? '' : 's'} attached. Add more`
@@ -733,11 +722,9 @@ export default function CampaignTemplateTab(props: {
               }
               onClick={() => fileInputDocRef?.click()}
             >
-              <Paperclip size={14} class={docCount() > 0 ? 'text-[#53bdeb]' : ''} />
+              <Paperclip size={14} />
               <Show when={docCount() > 0}>
-                <span class="absolute -top-1.5 -right-1.5 min-w-4 h-4 px-1 bg-[#53bdeb] text-[#111b21] text-[11px] font-bold rounded-full flex items-center justify-center tabular-nums ring-2 ring-[#111b21]">
-                  {docCount()}
-                </span>
+                <span class={COMPOSER_BADGE}>{docCount()}</span>
               </Show>
             </button>
 
@@ -746,18 +733,15 @@ export default function CampaignTemplateTab(props: {
             <div class="relative" ref={emojiWrapRef}>
               <button
                 type="button"
-                style={{
-                  border: '1px solid #2a3942',
-                  background: emojiPickerOpen() ? '#202c33' : '#111b21'
-                }}
-                class="w-7 h-7 rounded-lg text-[#8696a0] hover:text-[#ffbc38] hover:border-[#ffbc38] flex items-center justify-center p-0 transition-colors cursor-pointer"
+                class={composerBtn(emojiPickerOpen())}
                 title="Insert emoji"
+                aria-expanded={emojiPickerOpen() ? 'true' : 'false'}
                 onClick={() => {
                   setEmojiPickerOpen(!emojiPickerOpen());
                   setFormatHelperOpen(false);
                 }}
               >
-                <Smile size={14} class="text-[#ffbc38]" />
+                <Smile size={14} />
               </button>
 
               <Show when={emojiPickerOpen()}>
@@ -771,7 +755,7 @@ export default function CampaignTemplateTab(props: {
                         <button
                           type="button"
                           style={{ border: 'none', background: 'transparent' }}
-                          class="w-7 h-7 flex items-center justify-center text-base rounded-lg hover:bg-[#202c33] cursor-pointer transition-transform hover:scale-125 p-0"
+                          class="w-7 h-7 flex items-center justify-center text-base rounded-lg hover:bg-[#202c33] cursor-pointer p-0"
                           onClick={() => {
                             insertToken(em);
                             setEmojiPickerOpen(false);
@@ -790,18 +774,15 @@ export default function CampaignTemplateTab(props: {
             <div class="relative" ref={formatWrapRef}>
               <button
                 type="button"
-                style={{
-                  border: '1px solid #2a3942',
-                  background: formatHelperOpen() ? '#202c33' : '#111b21'
-                }}
-                class="w-7 h-7 rounded-lg text-[#8696a0] hover:text-[#53bdeb] hover:border-[#53bdeb] flex items-center justify-center p-0 transition-colors cursor-pointer"
+                class={composerBtn(formatHelperOpen())}
                 title="Formatting"
+                aria-expanded={formatHelperOpen() ? 'true' : 'false'}
                 onClick={() => {
                   setFormatHelperOpen(!formatHelperOpen());
                   setEmojiPickerOpen(false);
                 }}
               >
-                <HelpCircle size={14} class="text-[#53bdeb]" />
+                <Bold size={14} />
               </button>
 
               <Show when={formatHelperOpen()}>

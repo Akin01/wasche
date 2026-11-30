@@ -20,17 +20,18 @@ import {
   setCampTab,
   wrapText,
   insertToken,
-  processAttachmentFile
+  processAttachmentFile,
+  composerBtn,
+  COMPOSER_BADGE
 } from './shared';
 import {
   Users,
   ChevronDown,
   Check,
   CheckCheck,
-  Clock,
+  Bold,
   Paperclip,
   Smile,
-  HelpCircle,
   Image as ImageIcon,
   Video,
   Scissors,
@@ -738,52 +739,26 @@ export default function CreateCampaignModal(props: {
               {/* 1. Floating Media Picker Button */}
               <button
                 type="button"
-                style={{
-                  border: campMediaCount() > 0 ? '1px solid #00a884' : '1px solid #2a3942',
-                  background: campMediaCount() > 0 ? '#202c33' : '#111b21'
-                }}
-                class={`w-7 h-7 rounded-lg flex items-center justify-center p-0 transition-colors cursor-pointer relative ${
-                  campMediaCount() > 0
-                    ? 'text-[#00a884]'
-                    : 'text-[#8696a0] hover:text-[#00a884] hover:border-[#00a884]'
-                }`}
+                class={composerBtn(campMediaCount() > 0)}
                 title="Attach photos or videos"
                 onClick={() => campFileInputMediaRef?.click()}
               >
-                <Camera
-                  size={14}
-                  class={campMediaCount() > 0 ? 'text-[#00a884]' : 'text-[#8696a0]'}
-                />
+                <Camera size={14} />
                 <Show when={campMediaCount() > 0}>
-                  <span class="absolute -top-1.5 -right-1.5 min-w-[15px] h-[15px] px-1 bg-[#00a884] text-[#111b21] text-[11px] leading-none font-bold tabular-nums rounded-full flex items-center justify-center ring-2 ring-[#111b21]">
-                    {campMediaCount()}
-                  </span>
+                  <span class={COMPOSER_BADGE}>{campMediaCount()}</span>
                 </Show>
               </button>
 
               {/* 2. Floating Document Picker Button */}
               <button
                 type="button"
-                style={{
-                  border: campDocCount() > 0 ? '1px solid #53bdeb' : '1px solid #2a3942',
-                  background: campDocCount() > 0 ? '#202c33' : '#111b21'
-                }}
-                class={`w-7 h-7 rounded-lg flex items-center justify-center p-0 transition-colors cursor-pointer relative ${
-                  campDocCount() > 0
-                    ? 'text-[#53bdeb]'
-                    : 'text-[#8696a0] hover:text-[#53bdeb] hover:border-[#53bdeb]'
-                }`}
+                class={composerBtn(campDocCount() > 0)}
                 title="Attach documents"
                 onClick={() => campFileInputDocRef?.click()}
               >
-                <Paperclip
-                  size={14}
-                  class={campDocCount() > 0 ? 'text-[#53bdeb]' : 'text-[#8696a0]'}
-                />
+                <Paperclip size={14} />
                 <Show when={campDocCount() > 0}>
-                  <span class="absolute -top-1.5 -right-1.5 min-w-[15px] h-[15px] px-1 bg-[#53bdeb] text-[#111b21] text-[11px] leading-none font-bold tabular-nums rounded-full flex items-center justify-center ring-2 ring-[#111b21]">
-                    {campDocCount()}
-                  </span>
+                  <span class={COMPOSER_BADGE}>{campDocCount()}</span>
                 </Show>
               </button>
 
@@ -793,18 +768,15 @@ export default function CreateCampaignModal(props: {
               <div class="relative" ref={campEmojiWrapRef}>
                 <button
                   type="button"
-                  style={{
-                    border: '1px solid #2a3942',
-                    background: campEmojiOpen() ? '#202c33' : '#111b21'
-                  }}
-                  class="w-7 h-7 rounded-lg text-[#8696a0] hover:text-[#ffbc38] hover:border-[#ffbc38] flex items-center justify-center p-0 transition-colors cursor-pointer"
+                  class={composerBtn(campEmojiOpen())}
                   title="Emoji"
+                  aria-expanded={campEmojiOpen() ? 'true' : 'false'}
                   onClick={() => {
                     setCampEmojiOpen(!campEmojiOpen());
                     setCampFormatOpen(false);
                   }}
                 >
-                  <Smile size={14} class="text-[#ffbc38]" />
+                  <Smile size={14} />
                 </button>
 
                 <Show when={campEmojiOpen()}>
@@ -818,7 +790,7 @@ export default function CreateCampaignModal(props: {
                           <button
                             type="button"
                             style={{ border: 'none', background: 'transparent' }}
-                            class="w-7 h-7 flex items-center justify-center text-base rounded-lg hover:bg-[#202c33] cursor-pointer transition-transform hover:scale-125 p-0"
+                            class="w-7 h-7 flex items-center justify-center text-base rounded-lg hover:bg-[#202c33] cursor-pointer p-0"
                             onClick={() => {
                               insertToken(
                                 'createCampTemplateTextarea',
@@ -842,18 +814,15 @@ export default function CreateCampaignModal(props: {
               <div class="relative" ref={campFormatWrapRef}>
                 <button
                   type="button"
-                  style={{
-                    border: '1px solid #2a3942',
-                    background: campFormatOpen() ? '#202c33' : '#111b21'
-                  }}
-                  class="w-7 h-7 rounded-lg text-[#8696a0] hover:text-[#53bdeb] hover:border-[#53bdeb] flex items-center justify-center p-0 transition-colors cursor-pointer"
+                  class={composerBtn(campFormatOpen())}
                   title="Formatting"
+                  aria-expanded={campFormatOpen() ? 'true' : 'false'}
                   onClick={() => {
                     setCampFormatOpen(!campFormatOpen());
                     setCampEmojiOpen(false);
                   }}
                 >
-                  <HelpCircle size={14} class="text-[#53bdeb]" />
+                  <Bold size={14} />
                 </button>
 
                 <Show when={campFormatOpen()}>
@@ -1059,22 +1028,18 @@ export default function CreateCampaignModal(props: {
       </div>
 
       {/* 4. Delay between messages */}
-      <div class="bg-[#111b21] border border-[#2a3942] p-3.5 rounded-xl space-y-3">
-        <div class="flex items-start justify-between gap-3">
-          <div>
-            <span class={`${LABEL_CLASS} flex items-center gap-1.5`}>
-              <Clock size={13} class="text-[#00a884]" /> Delay between messages
-            </span>
-            <p class="text-[11px] text-[#8696a0] m-0 mt-1 leading-snug">
-              Each message waits a random time in this range.
-            </p>
-          </div>
+      <div>
+        <div class="flex items-center justify-between mb-1.5">
+          <span class={LABEL_CLASS}>Delay between messages</span>
           <Show when={!delayRangeError(minDelay(), maxDelay())}>
             <span class="text-[11px] text-[#8696a0] tabular-nums whitespace-nowrap">
               about {(minDelay() + maxDelay()) / 2}s each
             </span>
           </Show>
         </div>
+        <p class="text-[11px] text-[#8696a0] m-0 mb-2.5 leading-snug">
+          Each message waits a random time in this range.
+        </p>
         <DelayRangeFields
           min={minDelay()}
           max={maxDelay()}
@@ -1084,22 +1049,22 @@ export default function CreateCampaignModal(props: {
           }}
         />
       </div>
-      <div class="flex items-center gap-2.5 pt-4 border-t border-[#222d34]">
+      <div class="modal-footer">
         <span
           aria-live="polite"
           class={`text-xs ${blocker() ? 'text-[#8696a0]' : 'text-[#e9edef]'}`}
         >
           {blocker() || 'Ready to create as a draft'}
         </span>
-        <div class="ml-auto flex items-center gap-2.5">
+        <div class="ml-auto flex items-center gap-2">
           <button
-            class="btn-cancel h-8 px-3.5 text-xs font-medium rounded-lg cursor-pointer"
+            class="btn-cancel h-8 px-3.5 text-xs font-medium rounded-lg cursor-pointer focus-ring"
             onClick={props.onClose}
           >
             Cancel
           </button>
           <button
-            class="btn-accent h-8 px-3.5 text-xs font-medium rounded-lg flex items-center gap-1.5 cursor-pointer"
+            class="btn-accent h-8 px-3.5 text-xs font-medium rounded-lg flex items-center gap-1.5 cursor-pointer focus-ring"
             disabled={!!blocker()}
             onClick={async () => {
               const name = campName().trim();
