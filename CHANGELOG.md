@@ -40,10 +40,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Dashboard: phone numbers and JIDs are masked with an animated ASCII dot field (`+··•●•··•●••`, in the style of ascii.rest) in contact tables, campaign recipients, account cards, the header and account pickers. Click a masked number (or press Enter on it) to reveal it, with a short left-to-right decode, and click again to hide it; revealing a number shows it everywhere until the page reloads. The animation stops with `prefers-reduced-motion`. Import previews still show the file as it is.
 - Template variables are written with single braces everywhere: `{name}`, `{first_name}`, `{phone}` and imported columns such as `{invoice_no}`. The dashboard's tag buttons, imported-column pills, recipient table headers, MCP tool descriptions and the import summary all use this form. Templates with `{{name}}` still render the same, so existing campaigns keep working.
 - Dashboard campaign recipients table: each imported column (template variable) gets its own column, labeled with its `{key}`; search also matches those values.
+- Dashboard Photo Studio: one toolbar with Draw, Crop, Text and Filters as a segmented control that shows the active tool, icon-only Undo and Reset that are disabled until there is something to undo, and an HD toggle. Each tool's options sit in one bar below with visible selected states (round color swatches, brush sizes with a dot preview, aspect ratios, presets). Text gets its own color picker, the footer shows the image size in pixels, and Ctrl/Cmd+Z undoes.
 
 ### Fixed
 - MCP bridge mode lost per-recipient `custom_fields` when adding campaign recipients, because the REST endpoint only read `custom_fields_json`.
 - Address-book syncs linked every contact to a phantom `default` account as well as the real one: each WhatsApp engine synced on connect and on Sync without knowing its account. Engines now sync under their own account id (kept across renames), and on startup links to accounts that are not managed are removed, so the device tree lists only real accounts. Contacts, groups and campaigns are untouched.
+- Photo Studio Undo restored the snapshot before the previous change, so one Undo removed the last two strokes, and the brush started at a size none of the size buttons showed as selected.
 
 ---
 
