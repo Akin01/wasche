@@ -28,7 +28,7 @@ export default function PhotoStudioModal(props: {
   const [photoOriginalImg, setPhotoOriginalImg] = createSignal<HTMLImageElement | null>(null);
   const [photoTool, setPhotoTool] = createSignal<'brush' | 'crop' | 'filter' | 'text'>('brush');
   const [brushColor, setBrushColor] = createSignal('#25d366');
-  const [brushSize, setBrushSize] = createSignal(6);
+  const [brushSize, setBrushSize] = createSignal(7);
   const [cropRatio, setCropRatio] = createSignal<'free' | '1:1' | '4:5' | '16:9'>('free');
   const [cropBox, setCropBox] = createSignal({ x: 5, y: 5, w: 90, h: 90 });
   const [photoFilter, setPhotoFilter] = createSignal<'normal' | 'vivid' | 'bw' | 'warm' | 'cool'>(
@@ -39,7 +39,15 @@ export default function PhotoStudioModal(props: {
   const [photoPreserveHd, setPhotoPreserveHd] = createSignal(true);
   const [photoHistory, setPhotoHistory] = createSignal<ImageData[]>([]);
   const [isDrawing, setIsDrawing] = createSignal(false);
+  const [dims, setDims] = createSignal<{ w: number; h: number } | null>(null);
   let currentLoadedImg: HTMLImageElement | null = null;
+
+  const syncDims = () => {
+    const c = photoCanvasRef();
+    if (c) setDims({ w: c.width, h: c.height });
+  };
+  /** The first snapshot is the loaded photo; anything after it can be undone. */
+  const canUndo = () => photoHistory().length > 1;
 
   const pushPhotoHistory = () => {
     const canvas = photoCanvasRef();
@@ -52,6 +60,7 @@ export default function PhotoStudioModal(props: {
     } catch {}
   };
 
+  /** Restores the snapshot taken right before the last change. */
   const undoPhoto = () => {
     const hist = photoHistory();
     if (hist.length <= 1) return;
@@ -59,14 +68,12 @@ export default function PhotoStudioModal(props: {
     if (!canvas) return;
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
-    const nextHist = hist.slice(0, -1);
-    const prev = nextHist[nextHist.length - 1];
-    if (prev) {
-      canvas.width = prev.width;
-      canvas.height = prev.height;
-      ctx.putImageData(prev, 0, 0);
-      setPhotoHistory(nextHist);
-    }
+    const prev = hist[hist.length - 1];
+    canvas.width = prev.width;
+    canvas.height = prev.height;
+    ctx.putImageData(prev, 0, 0);
+    setPhotoHistory(hist.slice(0, -1));
+    syncDims();
   };
 
   const renderImageToCanvas = (img: HTMLImageElement, canvasEl?: HTMLCanvasElement | null) => {
@@ -97,6 +104,7 @@ export default function PhotoStudioModal(props: {
     } catch (e) {
       console.warn('Initial photo snapshot warning', e);
     }
+    setDims({ w, h });
   };
 
   const resetPhoto = () => {
@@ -150,6 +158,7 @@ export default function PhotoStudioModal(props: {
     ctx.rotate((90 * Math.PI) / 180);
     ctx.drawImage(offscreen, -oldW / 2, -oldH / 2);
     ctx.setTransform(1, 0, 0, 1, 0, 0);
+    syncDims();
   };
 
   const snapCropRatio = (ratio: 'free' | '1:1' | '4:5' | '16:9') => {
@@ -210,7 +219,8 @@ export default function PhotoStudioModal(props: {
     ctx.putImageData(croppedData, 0, 0);
 
     setCropBox({ x: 5, y: 5, w: 90, h: 90 });
-    showToast('Crop applied successfully', 'success');
+    syncDims();
+    showToast('Crop applied', 'success');
   };
 
   const handleCornerResize = (e: PointerEvent, corner: 'tl' | 'tr' | 'bl' | 'br') => {
@@ -343,336 +353,272 @@ export default function PhotoStudioModal(props: {
     requestAnimationFrame(() => {
       initPhotoCanvas(props.data.imageUrl, photoCanvasRef());
     });
+    // Ctrl/Cmd+Z undoes, except while typing a caption.
+    const onKey = (e: KeyboardEvent) => {
+      if (!(e.ctrlKey || e.metaKey) || e.key.toLowerCase() !== 'z' || e.shiftKey) return;
+      const t = e.target as HTMLElement | null;
+      if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA')) return;
+      e.preventDefault();
+      undoPhoto();
+    };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
   });
+
+  const TOOLS = [
+    { id: 'brush', label: 'Draw', icon: Paintbrush, hint: 'Draw on the photo' },
+    { id: 'crop', label: 'Crop', icon: Crop, hint: 'Crop and rotate' },
+    { id: 'text', label: 'Text', icon: Type, hint: 'Stamp a caption' },
+    { id: 'filter', label: 'Filters', icon: Sparkles, hint: 'Color presets' }
+  ] as const;
+  const COLORS = [
+    { value: '#ffffff', name: 'White' },
+    { value: '#25d366', name: 'Green' },
+    { value: '#ffd700', name: 'Yellow' },
+    { value: '#ff9800', name: 'Orange' },
+    { value: '#ff3b30', name: 'Red' },
+    { value: '#00bcd4', name: 'Cyan' },
+    { value: '#9c27b0', name: 'Purple' }
+  ];
+  const SIZES = [
+    { value: 3, label: 'Fine', dot: 4 },
+    { value: 7, label: 'Medium', dot: 8 },
+    { value: 15, label: 'Bold', dot: 12 }
+  ];
+  const RATIOS = [
+    { value: 'free', label: 'Free' },
+    { value: '1:1', label: '1:1' },
+    { value: '4:5', label: '4:5' },
+    { value: '16:9', label: '16:9' }
+  ] as const;
+  const FILTERS = [
+    { value: 'normal', label: 'Original' },
+    { value: 'vivid', label: 'Vivid' },
+    { value: 'bw', label: 'Mono' },
+    { value: 'warm', label: 'Warm' },
+    { value: 'cool', label: 'Cool' }
+  ] as const;
+
+  const SEG =
+    'h-7 px-2.5 rounded-md! text-xs! font-medium! flex items-center gap-1.5 cursor-pointer border! transition-colors outline-none focus-visible:ring-2 focus-visible:ring-accent/70';
+  const segState = (on: boolean) =>
+    on
+      ? 'bg-[#00a884]/15! border-[#00a884]/50! text-[#00a884]!'
+      : 'bg-transparent! border-transparent! text-[#8696a0]! hover:text-[#e9edef]! hover:bg-[#202c33]!';
+  const ICON_BTN =
+    'w-8 h-8 p-0! rounded-lg! flex items-center justify-center border! border-[#2a3942]! bg-[#202c33]! text-[#d1d7db]! hover:text-[#e9edef]! hover:bg-[#2a3942]! disabled:opacity-40 disabled:cursor-default disabled:hover:bg-[#202c33]! cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-accent/70';
+  const PRIMARY_BTN =
+    'h-7 px-3 rounded-md! text-xs! font-semibold! flex items-center gap-1.5 cursor-pointer border! border-[#00a884]! bg-[#00a884]! text-[#0b141a]! hover:bg-[#02906f]! disabled:opacity-40 disabled:cursor-default outline-none focus-visible:ring-2 focus-visible:ring-white/70';
+  const GROUP = 'flex items-center gap-0.5 p-0.5 rounded-lg bg-[#0b141a] border border-[#2a3942]';
+  const LABEL = 'text-[11px] text-[#8696a0] font-medium';
+
+  /** Color picker shared by Draw and Text: both paint with `brushColor`. */
+  const colorSwatches = (label: string) => (
+    <div role="group" aria-label={label} class="flex items-center gap-2">
+      <span class={LABEL}>Color</span>
+      <For each={COLORS}>
+        {(c) => (
+          <button
+            type="button"
+            aria-label={c.name}
+            aria-pressed={brushColor() === c.value ? 'true' : 'false'}
+            title={c.name}
+            class={`w-6 h-6 p-0! rounded-full! border! border-black/30! cursor-pointer transition-transform outline-none focus-visible:ring-2 focus-visible:ring-accent/70 ${
+              brushColor() === c.value
+                ? 'ring-2 ring-white ring-offset-2 ring-offset-[#111b21]'
+                : 'hover:scale-110'
+            }`}
+            style={{ background: c.value }}
+            onClick={() => setBrushColor(c.value)}
+          />
+        )}
+      </For>
+    </div>
+  );
 
   return (
     <div class="space-y-3.5">
-      {/* Top Studio Toolbar */}
-      <div class="bg-[#111b21] border border-[#2a3942] rounded-xl p-2.5 flex items-center justify-between flex-wrap gap-2 text-xs">
-        {/* Tool Selector Tabs */}
-        <div class="flex items-center gap-1">
-          <button
-            type="button"
-            class={`px-2.5 py-1 rounded-lg font-medium flex items-center gap-1.5 transition-colors cursor-pointer text-xs ${
-              photoTool() === 'brush'
-                ? 'bg-[#00a884] text-white shadow-xs'
-                : 'bg-[#202c33] text-[#8696a0] hover:text-[#e9edef]'
-            }`}
-            onClick={() => setPhotoTool('brush')}
-          >
-            <Paintbrush size={13} />
-            <span>Doodle / Brush</span>
-          </button>
-          <button
-            type="button"
-            class={`px-2.5 py-1 rounded-lg font-medium flex items-center gap-1.5 transition-colors cursor-pointer text-xs ${
-              photoTool() === 'crop'
-                ? 'bg-[#00a884] text-white shadow-xs'
-                : 'bg-[#202c33] text-[#8696a0] hover:text-[#e9edef]'
-            }`}
-            onClick={() => setPhotoTool('crop')}
-          >
-            <Crop size={13} />
-            <span>Crop & Rotate</span>
-          </button>
-          <button
-            type="button"
-            class={`px-2.5 py-1 rounded-lg font-medium flex items-center gap-1.5 transition-colors cursor-pointer text-xs ${
-              photoTool() === 'text'
-                ? 'bg-[#00a884] text-white shadow-xs'
-                : 'bg-[#202c33] text-[#8696a0] hover:text-[#e9edef]'
-            }`}
-            onClick={() => setPhotoTool('text')}
-          >
-            <Type size={13} />
-            <span>Caption</span>
-          </button>
-          <button
-            type="button"
-            class={`px-2.5 py-1 rounded-lg font-medium flex items-center gap-1.5 transition-colors cursor-pointer text-xs ${
-              photoTool() === 'filter'
-                ? 'bg-[#00a884] text-white shadow-xs'
-                : 'bg-[#202c33] text-[#8696a0] hover:text-[#e9edef]'
-            }`}
-            onClick={() => setPhotoTool('filter')}
-          >
-            <Sparkles size={13} />
-            <span>Filters</span>
-          </button>
+      {/* Toolbar: tools on the left, history and resolution on the right */}
+      <div class="flex items-center justify-between flex-wrap gap-2">
+        <div role="group" aria-label="Editing tool" class={GROUP}>
+          <For each={TOOLS}>
+            {(tool) => (
+              <button
+                type="button"
+                aria-pressed={photoTool() === tool.id ? 'true' : 'false'}
+                title={tool.hint}
+                class={`${SEG} ${segState(photoTool() === tool.id)}`}
+                onClick={() => setPhotoTool(tool.id)}
+              >
+                <tool.icon size={13} />
+                <span>{tool.label}</span>
+              </button>
+            )}
+          </For>
         </div>
 
-        {/* Undo & Reset Action Buttons */}
         <div class="flex items-center gap-1.5">
           <button
             type="button"
-            class="px-2 py-1 rounded-lg bg-[#202c33] hover:bg-[#2a3942] text-[#8696a0] hover:text-[#e9edef] border border-[#2a3942] flex items-center gap-1 text-[11px] cursor-pointer transition-colors"
-            title="Undo last action"
+            class={ICON_BTN}
+            aria-label="Undo"
+            title="Undo (Ctrl+Z)"
+            disabled={!canUndo()}
             onClick={undoPhoto}
           >
-            <Undo2 size={12} />
-            <span>Undo</span>
+            <Undo2 size={14} />
           </button>
           <button
             type="button"
-            class="px-2 py-1 rounded-lg bg-[#202c33] hover:bg-[#2a3942] text-[#8696a0] hover:text-[#e9edef] border border-[#2a3942] flex items-center gap-1 text-[11px] cursor-pointer transition-colors"
-            title="Reset to original photo"
+            class={ICON_BTN}
+            aria-label="Reset to the original photo"
+            title="Reset to the original photo"
+            disabled={!canUndo()}
             onClick={resetPhoto}
           >
-            <RotateCcw size={12} />
-            <span>Reset</span>
+            <RotateCcw size={14} />
           </button>
           <button
             type="button"
-            class={`px-2.5 py-1 rounded-lg border text-xs font-bold transition-all flex items-center gap-1 cursor-pointer select-none ${
+            aria-pressed={photoPreserveHd() ? 'true' : 'false'}
+            class={`h-8 px-2.5 rounded-lg! text-[11px]! font-bold! flex items-center gap-1 cursor-pointer border! transition-colors outline-none focus-visible:ring-2 focus-visible:ring-accent/70 ${
               photoPreserveHd()
-                ? 'bg-[#00a884]/20 border-[#00a884] text-[#00a884] shadow-xs'
-                : 'bg-[#202c33] border-[#2a3942] text-[#8696a0] hover:text-[#e9edef]'
+                ? 'bg-[#00a884]/15! border-[#00a884]/50! text-[#00a884]!'
+                : 'bg-[#202c33]! border-[#2a3942]! text-[#8696a0]! hover:text-[#e9edef]!'
             }`}
-            onClick={() => {
-              const next = !photoPreserveHd();
-              setPhotoPreserveHd(next);
-              resetPhoto();
-              showToast(
-                next
-                  ? 'HD Resolution Enabled (Original Quality)'
-                  : 'Standard Resolution (800px max)',
-                'info'
-              );
-            }}
             title={
               photoPreserveHd()
-                ? 'Preserve Full HD Photo Resolution (Click to toggle Standard)'
-                : 'Standard Resolution (Click to toggle HD)'
+                ? 'Full resolution (up to 4096 px). Click for standard 800 px; this resets edits.'
+                : 'Standard resolution (800 px). Click for full resolution; this resets edits.'
             }
+            onClick={() => {
+              setPhotoPreserveHd(!photoPreserveHd());
+              resetPhoto();
+            }}
           >
-            <span>HD</span>
             <Show when={photoPreserveHd()}>
               <Check size={11} stroke-width={3} />
             </Show>
+            <span>HD</span>
           </button>
         </div>
       </div>
 
-      {/* Secondary Tool Controls Bar */}
-      <div class="bg-[#111b21] border border-[#2a3942] rounded-xl p-2.5 text-xs">
-        {/* BRUSH OPTIONS */}
+      {/* Options for the selected tool */}
+      <div class="min-h-11 bg-[#111b21] border border-[#2a3942] rounded-xl px-3 py-2 text-xs flex items-center">
         <Show when={photoTool() === 'brush'}>
-          <div class="flex items-center justify-between flex-wrap gap-2">
-            <div class="flex items-center gap-1.5">
-              <span class="text-[11px] text-[#8696a0] font-medium mr-1">Colors:</span>
-              <For
-                each={['#ffffff', '#25d366', '#ffd700', '#ff9800', '#ff3b30', '#00bcd4', '#9c27b0']}
-              >
-                {(color) => (
-                  <button
-                    type="button"
-                    class={`w-5 h-5 rounded-full transition-transform cursor-pointer ${
-                      brushColor() === color
-                        ? 'scale-125 ring-2 ring-white shadow-md'
-                        : 'hover:scale-110'
-                    }`}
-                    style={{ background: color }}
-                    onClick={() => setBrushColor(color)}
-                  />
-                )}
-              </For>
-            </div>
-
+          <div class="w-full flex items-center justify-between flex-wrap gap-x-4 gap-y-2">
+            {colorSwatches('Brush color')}
             <div class="flex items-center gap-2">
-              <span class="text-[11px] text-[#8696a0] font-medium">Size:</span>
-              <div class="flex items-center gap-1">
-                <button
-                  type="button"
-                  class={`px-2 py-0.5 rounded text-[10px] font-medium cursor-pointer border ${
-                    brushSize() === 3
-                      ? 'bg-[#00a884] text-white border-[#00a884]'
-                      : 'bg-[#202c33] text-[#8696a0] border-[#2a3942]'
-                  }`}
-                  onClick={() => setBrushSize(3)}
-                >
-                  Fine
-                </button>
-                <button
-                  type="button"
-                  class={`px-2 py-0.5 rounded text-[10px] font-medium cursor-pointer border ${
-                    brushSize() === 7
-                      ? 'bg-[#00a884] text-white border-[#00a884]'
-                      : 'bg-[#202c33] text-[#8696a0] border-[#2a3942]'
-                  }`}
-                  onClick={() => setBrushSize(7)}
-                >
-                  Medium
-                </button>
-                <button
-                  type="button"
-                  class={`px-2 py-0.5 rounded text-[10px] font-medium cursor-pointer border ${
-                    brushSize() === 15
-                      ? 'bg-[#00a884] text-white border-[#00a884]'
-                      : 'bg-[#202c33] text-[#8696a0] border-[#2a3942]'
-                  }`}
-                  onClick={() => setBrushSize(15)}
-                >
-                  Bold
-                </button>
+              <span class={LABEL}>Size</span>
+              <div role="group" aria-label="Brush size" class={GROUP}>
+                <For each={SIZES}>
+                  {(s) => (
+                    <button
+                      type="button"
+                      aria-pressed={brushSize() === s.value ? 'true' : 'false'}
+                      class={`${SEG} ${segState(brushSize() === s.value)}`}
+                      onClick={() => setBrushSize(s.value)}
+                    >
+                      <span
+                        aria-hidden="true"
+                        class="rounded-full shrink-0"
+                        style={{
+                          width: `${s.dot}px`,
+                          height: `${s.dot}px`,
+                          background: brushColor()
+                        }}
+                      />
+                      <span>{s.label}</span>
+                    </button>
+                  )}
+                </For>
               </div>
             </div>
           </div>
         </Show>
 
-        {/* CROP & ROTATE OPTIONS */}
         <Show when={photoTool() === 'crop'}>
-          <div class="flex items-center justify-between flex-wrap gap-2">
-            <div class="flex items-center gap-1.5">
-              <span class="text-[11px] text-[#8696a0] font-medium mr-1">Aspect Ratio:</span>
-              <button
-                type="button"
-                class={`px-2.5 py-1 rounded-lg text-xs font-medium cursor-pointer border transition-colors ${
-                  cropRatio() === 'free'
-                    ? 'bg-[#00a884] text-white border-[#00a884]'
-                    : 'bg-[#202c33] text-[#8696a0] border-[#2a3942]'
-                }`}
-                onClick={() => snapCropRatio('free')}
-              >
-                Free
-              </button>
-              <button
-                type="button"
-                class={`px-2.5 py-1 rounded-lg text-xs font-medium cursor-pointer border transition-colors ${
-                  cropRatio() === '1:1'
-                    ? 'bg-[#00a884] text-white border-[#00a884]'
-                    : 'bg-[#202c33] text-[#8696a0] border-[#2a3942]'
-                }`}
-                onClick={() => snapCropRatio('1:1')}
-              >
-                1:1 Square
-              </button>
-              <button
-                type="button"
-                class={`px-2.5 py-1 rounded-lg text-xs font-medium cursor-pointer border transition-colors ${
-                  cropRatio() === '4:5'
-                    ? 'bg-[#00a884] text-white border-[#00a884]'
-                    : 'bg-[#202c33] text-[#8696a0] border-[#2a3942]'
-                }`}
-                onClick={() => snapCropRatio('4:5')}
-              >
-                4:5 Portrait
-              </button>
-              <button
-                type="button"
-                class={`px-2.5 py-1 rounded-lg text-xs font-medium cursor-pointer border transition-colors ${
-                  cropRatio() === '16:9'
-                    ? 'bg-[#00a884] text-white border-[#00a884]'
-                    : 'bg-[#202c33] text-[#8696a0] border-[#2a3942]'
-                }`}
-                onClick={() => snapCropRatio('16:9')}
-              >
-                16:9 Wide
-              </button>
-            </div>
-
+          <div class="w-full flex items-center justify-between flex-wrap gap-x-4 gap-y-2">
             <div class="flex items-center gap-2">
+              <span class={LABEL}>Aspect</span>
+              <div role="group" aria-label="Crop aspect ratio" class={GROUP}>
+                <For each={RATIOS}>
+                  {(r) => (
+                    <button
+                      type="button"
+                      aria-pressed={cropRatio() === r.value ? 'true' : 'false'}
+                      class={`${SEG} ${segState(cropRatio() === r.value)}`}
+                      onClick={() => snapCropRatio(r.value)}
+                    >
+                      {r.label}
+                    </button>
+                  )}
+                </For>
+              </div>
+            </div>
+            <div class="flex items-center gap-1.5">
               <button
                 type="button"
-                class="px-2.5 py-1 rounded-lg bg-[#202c33] hover:bg-[#2a3942] text-[#e9edef] hover:text-[#00a884] border border-[#2a3942] flex items-center gap-1.5 text-xs font-medium transition-colors cursor-pointer"
+                class={`${SEG} ${segState(false)} border-[#2a3942]!`}
                 onClick={rotatePhoto90}
               >
                 <RotateCw size={13} />
                 <span>Rotate 90&deg;</span>
               </button>
-              <button
-                type="button"
-                class="px-3 py-1 rounded-lg bg-[#00a884] hover:bg-[#02906f] text-white flex items-center gap-1.5 text-xs font-semibold shadow-xs transition-colors cursor-pointer"
-                onClick={applyCropNow}
-              >
+              <button type="button" class={PRIMARY_BTN} onClick={applyCropNow}>
                 <Check size={13} stroke-width={2.5} />
-                <span>Apply Crop</span>
+                <span>Apply crop</span>
               </button>
             </div>
           </div>
         </Show>
 
-        {/* TEXT CAPTION OPTIONS */}
         <Show when={photoTool() === 'text'}>
-          <div class="flex items-center gap-2">
-            <input
-              type="text"
-              placeholder="Type caption to stamp on photo..."
-              class="flex-1 bg-[#182229] border border-[#2a3942] focus:border-[#00a884] rounded-lg px-3 py-1.5 text-xs text-[#e9edef]"
-              value={textCaption()}
-              onInput={(e) => setTextCaption(e.currentTarget.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter') stampText();
-              }}
-            />
-            <button
-              type="button"
-              class="px-3 py-1.5 rounded-lg bg-[#00a884] hover:bg-[#02906f] text-white text-xs font-medium cursor-pointer transition-colors"
-              onClick={stampText}
-            >
-              Stamp Text
-            </button>
+          <div class="w-full flex items-center gap-x-4 gap-y-2 flex-wrap">
+            <div class="flex-1 min-w-56 flex items-center gap-2">
+              <input
+                type="text"
+                aria-label="Caption text"
+                placeholder="Caption to stamp at the bottom of the photo"
+                class="flex-1 min-w-0 h-7 bg-[#182229] border border-[#2a3942] focus:border-[#00a884] rounded-md px-2.5 text-xs text-[#e9edef] outline-none"
+                value={textCaption()}
+                onInput={(e) => setTextCaption(e.currentTarget.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') stampText();
+                }}
+              />
+              <button
+                type="button"
+                class={PRIMARY_BTN}
+                disabled={!textCaption().trim()}
+                onClick={stampText}
+              >
+                Stamp
+              </button>
+            </div>
+            {colorSwatches('Text color')}
           </div>
         </Show>
 
-        {/* FILTERS OPTIONS */}
         <Show when={photoTool() === 'filter'}>
-          <div class="flex items-center gap-2">
-            <span class="text-[11px] text-[#8696a0] font-medium mr-1">Preset:</span>
-            <button
-              type="button"
-              class={`px-2.5 py-1 rounded-lg text-xs font-medium cursor-pointer border transition-colors ${
-                photoFilter() === 'normal'
-                  ? 'bg-[#00a884] text-white border-[#00a884]'
-                  : 'bg-[#202c33] text-[#8696a0] border-[#2a3942]'
-              }`}
-              onClick={() => applyPhotoFilter('normal')}
-            >
-              Original
-            </button>
-            <button
-              type="button"
-              class={`px-2.5 py-1 rounded-lg text-xs font-medium cursor-pointer border transition-colors ${
-                photoFilter() === 'vivid'
-                  ? 'bg-[#00a884] text-white border-[#00a884]'
-                  : 'bg-[#202c33] text-[#8696a0] border-[#2a3942]'
-              }`}
-              onClick={() => applyPhotoFilter('vivid')}
-            >
-              Vivid
-            </button>
-            <button
-              type="button"
-              class={`px-2.5 py-1 rounded-lg text-xs font-medium cursor-pointer border transition-colors ${
-                photoFilter() === 'bw'
-                  ? 'bg-[#00a884] text-white border-[#00a884]'
-                  : 'bg-[#202c33] text-[#8696a0] border-[#2a3942]'
-              }`}
-              onClick={() => applyPhotoFilter('bw')}
-            >
-              B&W Mono
-            </button>
-            <button
-              type="button"
-              class={`px-2.5 py-1 rounded-lg text-xs font-medium cursor-pointer border transition-colors ${
-                photoFilter() === 'warm'
-                  ? 'bg-[#00a884] text-white border-[#00a884]'
-                  : 'bg-[#202c33] text-[#8696a0] border-[#2a3942]'
-              }`}
-              onClick={() => applyPhotoFilter('warm')}
-            >
-              Warm
-            </button>
-            <button
-              type="button"
-              class={`px-2.5 py-1 rounded-lg text-xs font-medium cursor-pointer border transition-colors ${
-                photoFilter() === 'cool'
-                  ? 'bg-[#00a884] text-white border-[#00a884]'
-                  : 'bg-[#202c33] text-[#8696a0] border-[#2a3942]'
-              }`}
-              onClick={() => applyPhotoFilter('cool')}
-            >
-              Cool
-            </button>
+          <div class="flex items-center gap-2 flex-wrap">
+            <span class={LABEL}>Preset</span>
+            <div role="group" aria-label="Color preset" class={GROUP}>
+              <For each={FILTERS}>
+                {(f) => (
+                  <button
+                    type="button"
+                    aria-pressed={photoFilter() === f.value ? 'true' : 'false'}
+                    class={`${SEG} ${segState(photoFilter() === f.value)}`}
+                    onClick={() => applyPhotoFilter(f.value)}
+                  >
+                    {f.label}
+                  </button>
+                )}
+              </For>
+            </div>
+            <span class="text-[11px] text-[#8696a0]">Presets start from the original photo.</span>
           </div>
         </Show>
       </div>
@@ -869,70 +815,75 @@ export default function PhotoStudioModal(props: {
       </div>
 
       {/* Footer Controls */}
-      <div class="flex items-center justify-end gap-2.5 pt-3 border-t border-[#222d34]">
-        <button
-          type="button"
-          class="btn-cancel h-8 px-3.5 text-xs font-medium rounded-lg cursor-pointer"
-          onClick={props.onClose}
-        >
-          Cancel
-        </button>
-        <button
-          type="button"
-          class="btn-accent h-8 px-4 text-xs font-medium rounded-lg flex items-center gap-1.5 cursor-pointer shadow-sm disabled:opacity-50"
-          disabled={isSavingPhoto()}
-          onClick={async () => {
-            const canvas = photoCanvasRef();
-            if (!canvas) return;
-            setIsSavingPhoto(true);
-            try {
-              const quality = photoPreserveHd() ? 0.96 : 0.88;
-              const dataUrl = canvas.toDataURL('image/jpeg', quality);
-              const modalInfo = props.data;
-              if (modalInfo?.campaignId) {
-                const ok = await saveEditedPhoto(
-                  modalInfo.campaignId,
-                  modalInfo.fileName || '',
-                  dataUrl
-                );
-                if (ok) setActiveModal(null);
-              } else if (modalInfo?.onSave) {
-                let thumbB64: string | undefined;
-                try {
-                  const thumbCanvas = document.createElement('canvas');
-                  thumbCanvas.width = 120;
-                  thumbCanvas.height = 120;
-                  const thumbCtx = thumbCanvas.getContext('2d');
-                  thumbCtx?.drawImage(canvas, 0, 0, 120, 120);
-                  thumbB64 = thumbCanvas.toDataURL('image/jpeg', 0.8).split(',')[1];
-                } catch {}
-                await modalInfo.onSave(dataUrl, thumbB64 || '');
-                if (activeModal()?.type === 'edit_photo') {
-                  if (modalInfo.returnToDirectMessage) {
-                    setActiveModal({
-                      type: 'direct_message',
-                      preserveState: true
-                    });
-                  } else if (modalInfo.returnToCreateCampaign) {
-                    setActiveModal({
-                      type: 'create_campaign',
-                      preserveState: true
-                    });
-                  } else {
-                    setActiveModal(null);
+      <div class="flex items-center justify-between gap-2.5 pt-3 border-t border-[#222d34]">
+        <span class="text-[11px] text-[#8696a0] tabular-nums">
+          <Show when={dims()}>{(d) => `${d().w} × ${d().h} px`}</Show>
+        </span>
+        <div class="flex items-center gap-2.5">
+          <button
+            type="button"
+            class="btn-cancel h-8 px-3.5 text-xs font-medium rounded-lg cursor-pointer"
+            onClick={props.onClose}
+          >
+            Cancel
+          </button>
+          <button
+            type="button"
+            class="btn-accent h-8 px-4 text-xs font-medium rounded-lg flex items-center gap-1.5 cursor-pointer shadow-sm disabled:opacity-50"
+            disabled={isSavingPhoto()}
+            onClick={async () => {
+              const canvas = photoCanvasRef();
+              if (!canvas) return;
+              setIsSavingPhoto(true);
+              try {
+                const quality = photoPreserveHd() ? 0.96 : 0.88;
+                const dataUrl = canvas.toDataURL('image/jpeg', quality);
+                const modalInfo = props.data;
+                if (modalInfo?.campaignId) {
+                  const ok = await saveEditedPhoto(
+                    modalInfo.campaignId,
+                    modalInfo.fileName || '',
+                    dataUrl
+                  );
+                  if (ok) setActiveModal(null);
+                } else if (modalInfo?.onSave) {
+                  let thumbB64: string | undefined;
+                  try {
+                    const thumbCanvas = document.createElement('canvas');
+                    thumbCanvas.width = 120;
+                    thumbCanvas.height = 120;
+                    const thumbCtx = thumbCanvas.getContext('2d');
+                    thumbCtx?.drawImage(canvas, 0, 0, 120, 120);
+                    thumbB64 = thumbCanvas.toDataURL('image/jpeg', 0.8).split(',')[1];
+                  } catch {}
+                  await modalInfo.onSave(dataUrl, thumbB64 || '');
+                  if (activeModal()?.type === 'edit_photo') {
+                    if (modalInfo.returnToDirectMessage) {
+                      setActiveModal({
+                        type: 'direct_message',
+                        preserveState: true
+                      });
+                    } else if (modalInfo.returnToCreateCampaign) {
+                      setActiveModal({
+                        type: 'create_campaign',
+                        preserveState: true
+                      });
+                    } else {
+                      setActiveModal(null);
+                    }
                   }
+                } else {
+                  setActiveModal(null);
                 }
-              } else {
-                setActiveModal(null);
+              } finally {
+                setIsSavingPhoto(false);
               }
-            } finally {
-              setIsSavingPhoto(false);
-            }
-          }}
-        >
-          <Check size={14} />
-          <span>{isSavingPhoto() ? 'Saving Photo...' : 'Apply & Save Photo'}</span>
-        </button>
+            }}
+          >
+            <Check size={14} />
+            <span>{isSavingPhoto() ? 'Saving Photo...' : 'Apply & Save Photo'}</span>
+          </button>
+        </div>
       </div>
     </div>
   );
