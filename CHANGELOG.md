@@ -52,12 +52,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Campaign recipient picker: **Select all** selects every contact matching the search, account and group (for example all 4,088), not only the rows loaded so far; contacts already in the campaign are skipped, and the button turns into Deselect all. The list renders only the rows in view, so scrolling stays smooth however many pages are loaded, and rows are native checkboxes (Tab and Space work). Masked phone numbers only animate while on screen. The list keeps a fixed height, so the modal does not shrink when a group has few contacts.
 - Import Recipients: under the drop area, "Which columns does the file need?" expands an example file (phone required, name optional, every other column a `{variable}`); it starts collapsed. A Sample CSV download sits beside it. The drop area has a Browse files button, the submit button in both import modals is a plain "Import" with an icon (the footer states how many rows are ready), and the country hint no longer says "Last used" for No default code.
 - Delay between messages: the campaign card edits it in a popover (Fast 10–20 s, Balanced 20–45 s and Careful 45–90 s presets with icons, plus shortest / longest fields with inline validation) instead of swapping the card for inputs. Create Campaign uses the same fields, names its sections plainly (Campaign name, Senders, Message, Delay between messages), replaces the multi-sender callout with one line estimating messages per hour from the senders and the delay, and keeps Create campaign disabled with the reason shown until the form is complete.
+- Dashboard copy is plainer and consistent:
+  - Buttons, headings, modal titles, table headers and tooltips use sentence case ("New campaign", "Run history", "Trim video", "Edit photo").
+  - Labels are no longer uppercase, and nothing claims to be "anti-ban" or "human-like": the card says "Delay between messages".
+  - Toasts drop exclamation marks and "successfully", use real plurals, and report failures as "Could not …: reason".
+  - The browser tab names the current page ("Campaigns · Wasche", or the campaign's name).
+- The Campaigns page drops its four summary cards for one line beside the heading (running campaigns and messages sent). Progress bars use a flat fill, counts and times use the body font with tabular figures, no text is smaller than 11 px, and steady states such as a connected account no longer pulse.
 
 ### Fixed
 - MCP bridge mode lost per-recipient `custom_fields` when adding campaign recipients, because the REST endpoint only read `custom_fields_json`.
 - Address-book syncs linked every contact to a phantom `default` account as well as the real one: each WhatsApp engine synced on connect and on Sync without knowing its account. Engines now sync under their own account id (kept across renames), and on startup links to accounts that are not managed are removed, so the device tree lists only real accounts. Contacts, groups and campaigns are untouched.
 - Photo Studio Undo restored the snapshot before the previous change, so one Undo removed the last two strokes, and the brush started at a size none of the size buttons showed as selected.
 - Turning HD off in the Photo Studio and saving kept the full-size photo: the reset after the toggle read the previous HD value. The chat preview's HD badge also missed images that loaded from cache before the badge started listening.
+- Run Logs showed an invented duration (about 20 s per recipient) for some runs that took over an hour; it now shows the real duration, or "Not recorded" when the run has none.
+- Animations and transitions now stop for users who prefer reduced motion, not only the masked phone numbers.
 - Direct messages: a successful send closed the modal without any confirmation; it now shows "Message sent to <masked number> from <account>". Failures name the recipient and the reason, also when the error body is not JSON, and `POST /api/messages/send` now escapes error text in its JSON instead of producing invalid JSON for errors containing quotes.
 
 ---
