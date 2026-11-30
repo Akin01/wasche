@@ -100,7 +100,7 @@ export default function ImportRecipientsModal(props: { campaignId: number; onClo
           <Show when={source.table().headers.length > 0}>
             <ImportSection step={2} title="Columns">
               <HeaderRowToggle source={source} />
-              <div class="grid grid-cols-2 gap-3">
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <ColumnSelect
                   label="Phone column"
                   headers={source.table().headers}
@@ -162,7 +162,7 @@ export default function ImportRecipientsModal(props: { campaignId: number; onClo
             >
               {blocker() || `${pending().length} recipient(s) ready`}
             </span>
-            <div class="flex items-center gap-2.5">
+            <div class="ml-auto flex items-center gap-2.5">
               <button
                 type="button"
                 class="btn-cancel h-8 px-3.5 text-xs font-medium rounded-lg cursor-pointer"

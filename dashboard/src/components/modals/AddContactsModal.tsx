@@ -128,8 +128,8 @@ export default function AddContactsModal(props: { campaignId: number; onClose: (
   return (
     <div class="space-y-3.5">
       {/* Search and Account Filter Bar */}
-      <div class="flex items-center gap-2.5">
-        <div class="search-input-wrap flex-1">
+      <div class="flex flex-col sm:flex-row sm:items-center gap-2.5">
+        <div class="search-input-wrap flex-1 min-w-0">
           <Search size={14} class="search-icon" />
           <input
             type="text"
@@ -142,7 +142,7 @@ export default function AddContactsModal(props: { campaignId: number; onClose: (
         </div>
 
         {/* Account Filter Custom Dropdown */}
-        <div class="relative shrink-0" ref={dropdownWrapRef}>
+        <div class="relative sm:shrink-0" ref={dropdownWrapRef}>
           <button
             type="button"
             style={{ border: '1px solid #2a3942', background: '#111b21' }}
@@ -250,7 +250,7 @@ export default function AddContactsModal(props: { campaignId: number; onClose: (
                 </span>
               </Show>
             </div>
-            <div class="flex items-center gap-2">
+            <div class="flex flex-wrap items-center gap-2">
               <Show when={activeGroup()}>
                 {(group) => (
                   <button
@@ -449,7 +449,7 @@ export default function AddContactsModal(props: { campaignId: number; onClose: (
             </button>
           </Show>
         </div>
-        <div class="flex items-center gap-2.5">
+        <div class="ml-auto flex items-center gap-2.5">
           <button
             class="btn-cancel h-8 px-3.5 text-xs font-medium rounded-lg cursor-pointer"
             onClick={props.onClose}

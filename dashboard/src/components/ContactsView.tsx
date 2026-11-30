@@ -46,9 +46,15 @@ import {
 const contactKey = (c: Contact) => c.jid || c.id || '';
 const contactName = (c: Contact) =>
   c.full_name || c.first_name || c.push_name || c.business_name || 'Unknown contact';
+/** "+<digits>" for real phone numbers; JID-shaped or missing values read as missing. */
+const displayPhone = (c: Contact) => {
+  const phone = c.phone_number;
+  if (!phone || phone.includes('@')) return 'No phone number';
+  return phone.startsWith('+') ? phone : `+${phone}`;
+};
 
 const MENU_CLASS =
-  'absolute left-0 top-full mt-1.5 bg-card border border-border-light rounded-xl shadow-dropdown p-1.5 z-50 min-w-56 max-h-72 overflow-y-auto animate-popover';
+  'absolute left-0 top-full mt-1.5 bg-card border border-border-light rounded-xl shadow-dropdown p-1.5 z-50 w-64 max-w-full max-h-72 overflow-y-auto animate-popover';
 const MENU_ITEM_CLASS =
   'w-full px-2.5 py-2 text-xs! font-normal! rounded-lg! cursor-pointer flex items-center gap-2 text-text-main bg-transparent! hover:bg-[#202c33]! focus-visible:bg-[#202c33]! outline-none border-none! text-left';
 const ROW_CHECKBOX_CONTROL =
@@ -381,11 +387,12 @@ export default function ContactsView() {
                 </div>
               }
             >
-              <div class="flex items-center gap-2 flex-wrap" ref={bulkMenuRef}>
+              <div class="relative flex items-center gap-2 flex-wrap" ref={bulkMenuRef}>
                 <span class="font-semibold text-text-main tabular-nums">
                   {selectedIds().length} selected
                 </span>
-                <div class="relative">
+                {/* Below sm the menus anchor to the whole toolbar so they never run off-screen. */}
+                <div class="sm:relative">
                   <button
                     type="button"
                     aria-haspopup="menu"
@@ -449,7 +456,7 @@ export default function ContactsView() {
                   when={activeGroup()}
                   fallback={
                     <Show when={removableGroups().length > 0}>
-                      <div class="relative">
+                      <div class="sm:relative">
                         <button
                           type="button"
                           aria-haspopup="menu"
@@ -541,8 +548,9 @@ export default function ContactsView() {
                     </Checkbox>
                   </th>
                   <th>Contact</th>
-                  <th>Phone number</th>
-                  <th>WhatsApp JID</th>
+                  <th class="hidden md:table-cell">Phone number</th>
+                  {/* JID derives from the phone number; shown only where it fits beside the tree. */}
+                  <th class="hidden 2xl:table-cell">WhatsApp JID</th>
                   <th style={{ 'text-align': 'right' }}>
                     <span class="sr-only">Actions</span>
                   </th>
@@ -672,7 +680,7 @@ export default function ContactsView() {
                                     .toUpperCase()}
                                 </div>
                               </div>
-                              <div class="flex-1 min-w-44">
+                              <div class="flex-1 min-w-0 md:min-w-44">
                                 <Show
                                   when={editingJid() === key}
                                   fallback={
@@ -714,6 +722,9 @@ export default function ContactsView() {
                                     </button>
                                   </div>
                                 </Show>
+                                <span class="md:hidden block text-[11px] font-mono text-accent truncate">
+                                  {displayPhone(c)}
+                                </span>
                                 <Show when={c.business_name}>
                                   <span class="text-[10px] text-text-muted block truncate">
                                     {c.business_name}
@@ -725,12 +736,12 @@ export default function ContactsView() {
                                       {(g) => (
                                         <button
                                           type="button"
-                                          class="h-4.5 px-1.5! gap-0! rounded-md! text-[10px]! font-medium flex items-center cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-accent/70"
+                                          class="h-4.5 px-1.5! gap-0! rounded-md! text-[10px]! font-medium flex items-center min-w-0 max-w-full cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-accent/70"
                                           style={groupChipStyle(g.id)}
                                           title={`Show ${g.name}`}
                                           onClick={() => handleGroupFilter(g.id)}
                                         >
-                                          {g.name}
+                                          <span class="truncate">{g.name}</span>
                                         </button>
                                       )}
                                     </For>
@@ -739,16 +750,10 @@ export default function ContactsView() {
                               </div>
                             </div>
                           </td>
-                          <td>
-                            <span class="text-xs font-mono text-accent">
-                              {c.phone_number && !c.phone_number.includes('@')
-                                ? c.phone_number.startsWith('+')
-                                  ? c.phone_number
-                                  : `+${c.phone_number}`
-                                : 'No phone number'}
-                            </span>
+                          <td class="hidden md:table-cell">
+                            <span class="text-xs font-mono text-accent">{displayPhone(c)}</span>
                           </td>
-                          <td>
+                          <td class="hidden 2xl:table-cell">
                             <span class="text-xs font-mono text-text-muted">{c.jid}</span>
                           </td>
                           <td style={{ 'text-align': 'right' }}>

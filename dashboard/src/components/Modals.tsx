@@ -37,7 +37,7 @@ export default function Modals() {
       case 'direct_message':
         return m.name ? `Direct Message • ${m.name}` : 'Direct Message';
       case 'add_contacts':
-        return 'Add Target Contacts to Campaign';
+        return 'Add Recipients';
       case 'import_recipients':
         return 'Import Recipients';
       case 'import_contacts':

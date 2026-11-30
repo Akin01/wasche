@@ -17,9 +17,9 @@ function readOpenState(): boolean {
 }
 
 const ROW_CLASS =
-  'w-full flex items-center gap-2 h-8 px-2 rounded-lg text-xs text-left cursor-pointer outline-none transition-colors focus-visible:ring-2 focus-visible:ring-accent/70';
+  'w-full flex items-center gap-2 h-10 sm:h-8 px-2 rounded-lg text-xs text-left cursor-pointer outline-none transition-colors focus-visible:ring-2 focus-visible:ring-accent/70';
 const ICON_BTN_CLASS =
-  'w-6 h-6 p-0! shrink-0 rounded-md! flex items-center justify-center text-text-muted hover:text-text-main bg-transparent! hover:bg-[#2a3942]! border-none! cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-accent/70';
+  'w-8 h-8 sm:w-6 sm:h-6 p-0! shrink-0 rounded-md! flex items-center justify-center text-text-muted hover:text-text-main bg-transparent! hover:bg-[#2a3942]! border-none! cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-accent/70';
 const INPUT_CLASS =
   'flex-1 min-w-0 h-7 bg-[#0b141a] border border-accent rounded-md px-2 text-xs text-text-main placeholder-text-muted outline-none';
 
