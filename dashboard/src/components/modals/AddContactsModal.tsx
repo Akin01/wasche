@@ -14,12 +14,11 @@ import {
   fetchAllContacts,
   selectedCampaignDetails,
   addRecipients,
-  addGroupToCampaign,
   showToast
 } from '../store';
 import { groupChipStyle } from '../groups';
 import GroupTree from '../GroupTree';
-import { Search, Users, Smartphone, ChevronDown, Check, RefreshCw, Layers } from '../../icons';
+import { Search, Users, Smartphone, ChevronDown, Check, RefreshCw } from '../../icons';
 import { MaskedPhone, phoneText } from '../MaskedPhone';
 
 export default function AddContactsModal(props: { campaignId: number; onClose: () => void }) {
@@ -27,7 +26,6 @@ export default function AddContactsModal(props: { campaignId: number; onClose: (
   const [contactSearchFilter, setContactSearchFilter] = createSignal('');
   const [selectedAccountFilter, setSelectedAccountFilter] = createSignal('all');
   const [selectedGroupFilter, setSelectedGroupFilter] = createSignal<number | null>(null);
-  const [queueingGroup, setQueueingGroup] = createSignal(false);
   const [accountDropdownOpen, setAccountDropdownOpen] = createSignal(false);
   let dropdownWrapRef: HTMLDivElement | undefined;
   let searchTimer: ReturnType<typeof setTimeout> | undefined;
@@ -91,16 +89,6 @@ export default function AddContactsModal(props: { campaignId: number; onClose: (
     setSelectedGroupFilter(groupId);
     resetScroll();
     fetchContacts(contactSearchFilter(), selectedAccountFilter(), false, groupId);
-  };
-
-  const activeGroup = () => contactGroups().find((g) => g.id === selectedGroupFilter()) || null;
-
-  const handleQueueGroup = async () => {
-    const group = activeGroup();
-    if (!group || queueingGroup()) return;
-    setQueueingGroup(true);
-    await addGroupToCampaign(props.campaignId, group);
-    setQueueingGroup(false);
   };
 
   const handleScroll = (e: Event) => {
@@ -329,24 +317,6 @@ export default function AddContactsModal(props: { campaignId: number; onClose: (
               </Show>
             </div>
             <div class="flex flex-wrap items-center gap-2">
-              <Show when={activeGroup()}>
-                {(group) => (
-                  <button
-                    type="button"
-                    class="btn-accent h-7 px-2.5 text-xs font-medium rounded-lg flex items-center gap-1.5 cursor-pointer"
-                    disabled={queueingGroup() || group().member_count === 0}
-                    title={`Queue every member of "${group().name}" into this campaign`}
-                    onClick={handleQueueGroup}
-                  >
-                    <Layers size={12} />
-                    <span>
-                      {queueingGroup()
-                        ? 'Queueing...'
-                        : `Add whole group (${group().member_count})`}
-                    </span>
-                  </button>
-                )}
-              </Show>
               <button
                 type="button"
                 aria-pressed={isAllSelected() ? 'true' : 'false'}
@@ -415,30 +385,33 @@ export default function AddContactsModal(props: { campaignId: number; onClose: (
                                 : 'hover:bg-[#202c33]/80 cursor-pointer'
                           }`}
                         >
-                          <Show
-                            when={!added()}
-                            fallback={
-                              <span class="text-[10px] text-[#8696a0] bg-[#182229] border border-[#2a3942] px-1.5 py-0.5 rounded-full font-medium shrink-0">
-                                Added
-                              </span>
-                            }
-                          >
-                            <input
-                              type="checkbox"
-                              class="sr-only peer"
-                              aria-label={`Select ${name}`}
-                              checked={isSelected()}
-                              onChange={() => toggleContact(c)}
-                            />
-                            <span
-                              aria-hidden="true"
-                              class="w-4 h-4 rounded border border-[#2a3942] bg-[#182229] flex items-center justify-center shrink-0 peer-focus-visible:ring-2 peer-focus-visible:ring-[#00a884]/60"
+                          {/* Same-width slot for the checkbox or the "Added" tag keeps avatars aligned. */}
+                          <span class="w-12 shrink-0 flex items-center justify-center">
+                            <Show
+                              when={!added()}
+                              fallback={
+                                <span class="text-[10px] text-[#8696a0] bg-[#182229] border border-[#2a3942] px-1.5 py-0.5 rounded-full font-medium shrink-0">
+                                  Added
+                                </span>
+                              }
                             >
-                              <Show when={isSelected()}>
-                                <Check size={11} class="text-[#00a884]" />
-                              </Show>
-                            </span>
-                          </Show>
+                              <input
+                                type="checkbox"
+                                class="sr-only peer"
+                                aria-label={`Select ${name}`}
+                                checked={isSelected()}
+                                onChange={() => toggleContact(c)}
+                              />
+                              <span
+                                aria-hidden="true"
+                                class="w-4 h-4 rounded border border-[#2a3942] bg-[#182229] flex items-center justify-center shrink-0 peer-focus-visible:ring-2 peer-focus-visible:ring-[#00a884]/60"
+                              >
+                                <Show when={isSelected()}>
+                                  <Check size={11} class="text-[#00a884]" />
+                                </Show>
+                              </span>
+                            </Show>
+                          </span>
 
                           {/* Avatar, falling back to the initial when there is no picture */}
                           <div class="relative w-8 h-8 shrink-0">

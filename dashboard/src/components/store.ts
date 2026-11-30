@@ -760,28 +760,6 @@ export async function addRecipients(
   }
 }
 
-/** Queues every member of a contact group server-side. */
-export async function addGroupToCampaign(campaignId: number, group: ContactGroup) {
-  try {
-    const res = await fetch(`/api/campaigns/${campaignId}/recipients`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ group_id: group.id })
-    });
-    const data = await res.json();
-    if (res.ok && data.success) {
-      showToast(`Queued ${data.added ?? 0} contact(s) from "${group.name}"`, 'success');
-      await fetchCampaignDetails(campaignId);
-      setActiveModal(null);
-    } else {
-      showToast(data.error || 'Failed to add group to campaign', 'error');
-    }
-  } catch (e: unknown) {
-    const msg = e instanceof Error ? e.message : String(e);
-    showToast(`Error adding group: ${msg}`, 'error');
-  }
-}
-
 export interface RecipientImportResult {
   added: number;
   invalid: ImportInvalidRow[];
