@@ -1023,29 +1023,35 @@ export default function ContactsView() {
                                     {c.business_name}
                                   </span>
                                 </Show>
-                                <Show
-                                  when={(c.groups || []).some(
-                                    (g) => g.id !== selectedGroupForContacts()
-                                  )}
-                                >
+                                <Show when={(c.groups || []).length > 0}>
                                   <div class="flex items-center gap-1 flex-wrap mt-1">
-                                    {/* The selected group's badge would repeat on every row, so it is left out. */}
+                                    {/* Every group the contact is in; the one being viewed comes first. */}
                                     <For
-                                      each={(c.groups || []).filter(
-                                        (g) => g.id !== selectedGroupForContacts()
+                                      each={[...(c.groups || [])].sort(
+                                        (a, b) =>
+                                          Number(b.id === selectedGroupForContacts()) -
+                                          Number(a.id === selectedGroupForContacts())
                                       )}
                                     >
-                                      {(g) => (
-                                        <button
-                                          type="button"
-                                          class="h-4.5 px-1.5! gap-0! rounded-md! text-[10px]! font-medium flex items-center min-w-0 max-w-full cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-accent/70"
-                                          style={groupChipStyle(g)}
-                                          title={`Show ${g.name}`}
-                                          onClick={() => handleGroupFilter(g.id)}
-                                        >
-                                          <span class="truncate">{g.name}</span>
-                                        </button>
-                                      )}
+                                      {(g) => {
+                                        const current = () => g.id === selectedGroupForContacts();
+                                        return (
+                                          <button
+                                            type="button"
+                                            aria-current={current() ? 'true' : undefined}
+                                            class={`h-4.5 px-1.5! gap-0! rounded-md! text-[10px]! font-medium flex items-center min-w-0 max-w-full outline-none focus-visible:ring-2 focus-visible:ring-accent/70 ${
+                                              current() ? 'cursor-default' : 'cursor-pointer'
+                                            }`}
+                                            style={groupChipStyle(g)}
+                                            title={
+                                              current() ? `Viewing ${g.name}` : `Show ${g.name}`
+                                            }
+                                            onClick={() => handleGroupFilter(g.id)}
+                                          >
+                                            <span class="truncate">{g.name}</span>
+                                          </button>
+                                        );
+                                      }}
                                     </For>
                                   </div>
                                 </Show>
