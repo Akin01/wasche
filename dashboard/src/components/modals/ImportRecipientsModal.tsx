@@ -5,14 +5,17 @@ import { extraColumnKeys } from '../import/spreadsheet';
 import {
   ColumnSelect,
   CountryCodeInput,
+  countLocalNumbers,
   FIELD_LABEL_CLASS,
   FilePickerField,
+  HINT_CLASS,
   HeaderRowToggle,
+  ImportSection,
+  ImportSuccess,
   InvalidRowsPanel,
   PreviewTable,
   createSpreadsheetSource
 } from '../import/ImportFields';
-import { CheckCircle2 } from '../../icons';
 
 interface PendingRecipient {
   phone_number: string;
@@ -57,6 +60,14 @@ export default function ImportRecipientsModal(props: { campaignId: number; onClo
 
   const canSubmit = () => !submitting() && pending().length > 0;
 
+  /** Why the submit button is disabled, or '' when it is ready. */
+  const blocker = () => {
+    if (!source.fileName()) return 'Choose a file to import';
+    if (source.phoneColumn() < 0) return 'Choose a phone column';
+    if (pending().length === 0) return 'No rows have a phone number';
+    return '';
+  };
+
   const handleSubmit = async () => {
     if (!canSubmit()) return;
     const list = pending();
@@ -81,78 +92,91 @@ export default function ImportRecipientsModal(props: { campaignId: number; onClo
     <Show
       when={result()}
       fallback={
-        <div class="space-y-4">
-          <FilePickerField source={source} />
+        <div class="space-y-6">
+          <ImportSection step={1} title="Source">
+            <FilePickerField source={source} />
+          </ImportSection>
+
           <Show when={source.table().headers.length > 0}>
-            <HeaderRowToggle source={source} />
-            <div class="grid grid-cols-2 gap-3">
-              <ColumnSelect
-                label="Phone Number"
+            <ImportSection step={2} title="Columns">
+              <HeaderRowToggle source={source} />
+              <div class="grid grid-cols-2 gap-3">
+                <ColumnSelect
+                  label="Phone column"
+                  headers={source.table().headers}
+                  value={source.phoneColumn()}
+                  onChange={source.setPhoneColumn}
+                />
+                <ColumnSelect
+                  label="Name column"
+                  optional
+                  headers={source.table().headers}
+                  value={source.nameColumn()}
+                  onChange={source.setNameColumn}
+                />
+              </div>
+              <div>
+                <p class={FIELD_LABEL_CLASS}>Template variables from other columns</p>
+                <Show
+                  when={customKeys().length > 0}
+                  fallback={
+                    <p class={HINT_CLASS}>
+                      No extra columns. Add columns like discount or invoice_no to personalize the
+                      template.
+                    </p>
+                  }
+                >
+                  <ul class="flex items-center gap-1.5 flex-wrap m-0 p-0 list-none">
+                    <For each={customKeys()}>
+                      {(k) => (
+                        <li class="h-6 px-2 rounded-md text-[11px] font-mono text-[#e9edef] bg-[#111b21] border border-[#2a3942] flex items-center">
+                          {`{{${k.key}}}`}
+                        </li>
+                      )}
+                    </For>
+                  </ul>
+                </Show>
+              </div>
+              <PreviewTable
                 headers={source.table().headers}
-                value={source.phoneColumn()}
-                onChange={source.setPhoneColumn}
+                rows={source.table().rows.slice(0, 5)}
+                total={source.table().rows.length}
+                phoneColumn={source.phoneColumn()}
+                nameColumn={source.nameColumn()}
               />
-              <ColumnSelect
-                label="Name"
-                optional
-                headers={source.table().headers}
-                value={source.nameColumn()}
-                onChange={source.setNameColumn}
-              />
-            </div>
-            <div>
-              <span class={FIELD_LABEL_CLASS}>Template Variables From Other Columns</span>
-              <Show
-                when={customKeys().length > 0}
-                fallback={
-                  <p class="text-[11px] text-[#8696a0]">
-                    No extra columns. Add columns like discount or invoice_no to personalize the
-                    template.
-                  </p>
-                }
-              >
-                <div class="flex items-center gap-1.5 flex-wrap">
-                  <For each={customKeys()}>
-                    {(k) => (
-                      <span class="h-6 px-2 rounded-md text-[11px] font-mono text-[#00a884] bg-[#182229] border border-[#2a3942] flex items-center">
-                        {`{{${k.key}}}`}
-                      </span>
-                    )}
-                  </For>
-                </div>
-              </Show>
-            </div>
-            <PreviewTable
-              headers={source.table().headers}
-              rows={source.table().rows.slice(0, 5)}
-              total={source.table().rows.length}
-            />
+            </ImportSection>
           </Show>
 
-          <CountryCodeInput value={countryCode()} onInput={setCountryCode} />
+          <ImportSection step={source.table().headers.length > 0 ? 3 : 2} title="Options">
+            <CountryCodeInput
+              value={countryCode()}
+              onInput={setCountryCode}
+              localCount={countLocalNumbers(pending().map((p) => p.phone_number))}
+            />
+          </ImportSection>
 
-          <div class="flex items-center justify-between pt-3 border-t border-[#222d34]">
-            <span class="text-xs text-[#8696a0]">
-              <Show
-                when={source.phoneColumn() >= 0 || !source.fileName()}
-                fallback={<span class="text-[#f15c6d]">Select the phone number column</span>}
-              >
-                {pending().length} recipient(s) ready
-              </Show>
+          <div class="modal-footer">
+            <span
+              aria-live="polite"
+              class={`text-xs ${blocker() ? 'text-[#8696a0]' : 'text-[#e9edef]'}`}
+            >
+              {blocker() || `${pending().length} recipient(s) ready`}
             </span>
             <div class="flex items-center gap-2.5">
               <button
+                type="button"
                 class="btn-cancel h-8 px-3.5 text-xs font-medium rounded-lg cursor-pointer"
                 onClick={props.onClose}
               >
                 Cancel
               </button>
               <button
+                type="button"
                 class="btn-accent h-8 px-3.5 text-xs font-medium rounded-lg cursor-pointer"
                 disabled={!canSubmit()}
                 onClick={handleSubmit}
               >
-                {submitting() ? 'Importing...' : `Import ${pending().length} Recipients`}
+                {submitting() ? 'Importing...' : `Import ${pending().length} recipients`}
               </button>
             </div>
           </div>
@@ -161,23 +185,20 @@ export default function ImportRecipientsModal(props: { campaignId: number; onClo
     >
       {(res) => (
         <div class="space-y-4">
-          <div class="flex items-start gap-3 p-3 rounded-xl border border-[#00a884]/40 bg-[#00a884]/10">
-            <CheckCircle2 size={18} class="text-[#00a884] shrink-0 mt-0.5" />
-            <div class="min-w-0 text-xs space-y-0.5">
-              <strong class="block text-[#e9edef]">
-                Added {res().added} of {submittedLabels().length} recipient(s) to the campaign
-              </strong>
-              <span class="block text-[#8696a0]">
-                {res().seeded} contact(s) saved to the contacts archive
-              </span>
-            </div>
-          </div>
+          <ImportSuccess
+            title={`Added ${res().added} of ${submittedLabels().length} recipient(s) to the campaign`}
+          >
+            <span class="block text-[#8696a0]">
+              {res().seeded} contact(s) saved to the contacts archive
+            </span>
+          </ImportSuccess>
           <InvalidRowsPanel
             invalid={res().invalid}
             describeRow={(row) => submittedLabels()[row] ?? `Row ${row + 1}`}
           />
-          <div class="flex items-center justify-end pt-3 border-t border-[#222d34]">
+          <div class="modal-footer justify-end!">
             <button
+              type="button"
               class="btn-accent h-8 px-3.5 text-xs font-medium rounded-lg cursor-pointer"
               onClick={props.onClose}
             >

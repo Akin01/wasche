@@ -13,7 +13,6 @@ import RenameModal from './modals/RenameModal';
 import ConfirmModal from './modals/ConfirmModal';
 import VideoTrimmerModal from './modals/VideoTrimmerModal';
 import PhotoStudioModal from './modals/PhotoStudioModal';
-import ManageGroupsModal from './modals/ManageGroupsModal';
 import ImportContactsModal from './modals/ImportContactsModal';
 import ImportRecipientsModal from './modals/ImportRecipientsModal';
 
@@ -40,11 +39,9 @@ export default function Modals() {
       case 'add_contacts':
         return 'Add Target Contacts to Campaign';
       case 'import_recipients':
-        return 'Import Target Contacts from CSV / Excel';
+        return 'Import Recipients';
       case 'import_contacts':
         return 'Import Contacts';
-      case 'manage_groups':
-        return 'Manage Contact Groups';
       case 'create_campaign':
         return 'Create Broadcast Campaign';
       case 'rename_campaign':
@@ -64,15 +61,26 @@ export default function Modals() {
     }
   };
 
+  const getModalDescription = () => {
+    switch (modal()?.type) {
+      case 'import_contacts':
+        return 'Add numbers from a spreadsheet or a pasted list to your contacts, optionally into a group.';
+      case 'import_recipients':
+        return 'Queue spreadsheet rows as campaign recipients. Extra columns become template variables.';
+      default:
+        return '';
+    }
+  };
+
   const getMaxWidthClass = () => {
     const m = modal();
     if (!m) return 'max-w-sm';
     switch (m.type) {
       case 'direct_message':
       case 'create_campaign':
-      case 'add_contacts':
-      case 'manage_groups':
         return 'max-w-xl';
+      case 'add_contacts':
+        return 'max-w-3xl';
       case 'import_contacts':
       case 'import_recipients':
         return 'max-w-2xl';
@@ -99,15 +107,24 @@ export default function Modals() {
         <Dialog.Overlay class="fixed inset-0 z-50 bg-black/80 animate-fade" />
         <div class="fixed inset-0 z-50 flex items-center justify-center p-4 pointer-events-none">
           <Dialog.Content
-            class={`pointer-events-auto bg-[#182229] border border-[#2a3942] rounded-2xl shadow-modal w-full overflow-hidden flex flex-col animate-modal ${getMaxWidthClass()}`}
+            class={`pointer-events-auto bg-[#182229] border border-[#2a3942] rounded-2xl shadow-modal w-full max-h-[90vh] overflow-hidden flex flex-col animate-modal ${getMaxWidthClass()}`}
           >
             {/* Header */}
-            <div class="h-14 px-6 border-b border-[#222d34] flex items-center justify-between shrink-0 bg-[#111b21]">
-              <Dialog.Title class="text-base font-bold text-[#e9edef] m-0 tracking-tight truncate">
-                {getModalTitle()}
-              </Dialog.Title>
+            <div class="min-h-14 px-6 py-3 border-b border-[#222d34] flex items-center justify-between gap-4 shrink-0 bg-[#111b21]">
+              <div class="min-w-0">
+                <Dialog.Title class="text-base font-bold text-[#e9edef] m-0 tracking-tight truncate">
+                  {getModalTitle()}
+                </Dialog.Title>
+                <Show when={getModalDescription()}>
+                  <Dialog.Description class="text-xs text-[#8696a0] mt-0.5 mb-0">
+                    {getModalDescription()}
+                  </Dialog.Description>
+                </Show>
+              </div>
               <button
-                class="w-8 h-8 rounded-full flex items-center justify-center text-[#8696a0] hover:text-[#e9edef] hover:bg-[#202c33] transition-colors cursor-pointer border-none bg-transparent"
+                type="button"
+                aria-label="Close"
+                class="focus-ring w-8 h-8 shrink-0 rounded-full flex items-center justify-center text-[#8696a0] hover:text-[#e9edef] hover:bg-[#202c33] transition-colors cursor-pointer border-none bg-transparent"
                 onClick={handleClose}
               >
                 <X size={18} />
@@ -115,7 +132,7 @@ export default function Modals() {
             </div>
 
             {/* Body */}
-            <div class="p-6 overflow-y-auto max-h-[calc(85vh-120px)] space-y-4">
+            <div class="modal-body flex-1 min-h-0 p-6 overflow-y-auto space-y-4">
               <Show when={modal()?.type === 'add_account'}>
                 <AddAccountModal onClose={handleClose} />
               </Show>
@@ -169,10 +186,6 @@ export default function Modals() {
 
               <Show when={modal()?.type === 'import_contacts'}>
                 <ImportContactsModal onClose={handleClose} />
-              </Show>
-
-              <Show when={modal()?.type === 'manage_groups'}>
-                <ManageGroupsModal onClose={handleClose} />
               </Show>
 
               <Show when={modal()?.type === 'create_campaign'}>
