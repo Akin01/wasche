@@ -267,16 +267,26 @@ export default function VideoTrimmerModal(props: {
     setEndTime(Math.min(sec, videoDuration()));
     seekVideo(0);
   };
-  /** Presets shorter than the video, then Full (`Infinity`). */
+  /**
+   * 15s, 30s and 60s always show; ones not shorter than the video are disabled (they would
+   * equal Full), so the choice stays visible on short clips. Then Full (`Infinity`).
+   */
   const presetOptions = () => [
-    ...PRESETS.filter((p) => p.sec < videoDuration()).map((p) => ({
-      value: p.sec,
-      label: p.label,
-      title: p.hint
-    })),
+    ...PRESETS.map((p) => {
+      const tooLong = p.sec >= videoDuration();
+      return {
+        value: p.sec,
+        label: p.label,
+        disabled: tooLong,
+        title: tooLong ? `The video is only ${Math.round(videoDuration() * 10) / 10}s long` : p.hint
+      };
+    }),
     { value: Infinity, label: 'Full', title: 'The whole video' }
   ];
-  const activePreset = () => presetOptions().find((o) => isPreset(o.value))?.value ?? null;
+  // Disabled presets cover the whole clip like Full; only enabled ones can light up.
+  const activePreset = () =>
+    presetOptions().find((o) => !('disabled' in o && o.disabled) && isPreset(o.value))?.value ??
+    null;
 
   /** Arrow keys nudge a focused handle by 0.1 s (Shift: 1 s); Home/End jump to its limit. */
   const handleKey = (e: KeyboardEvent, which: 'start' | 'end') => {
