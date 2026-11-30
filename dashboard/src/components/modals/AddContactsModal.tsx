@@ -352,7 +352,8 @@ export default function AddContactsModal(props: { campaignId: number; onClose: (
           <div
             ref={listRef}
             aria-label="Contacts"
-            class="max-h-[min(420px,52vh)] overflow-y-auto overscroll-contain border border-[#2a3942] rounded-xl bg-[#111b21]"
+            // Fixed, not max, height: the modal keeps its size when a group has only a few rows.
+            class="h-[min(420px,52vh)] overflow-y-auto overscroll-contain border border-[#2a3942] rounded-xl bg-[#111b21]"
             onScroll={handleScroll}
           >
             <Show
