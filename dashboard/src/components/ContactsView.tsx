@@ -44,6 +44,7 @@ import {
   Trash2,
   PanelLeftOpen
 } from 'lucide-solid';
+import { UserMinus } from '../icons';
 import { MaskedPhone, phoneText } from './MaskedPhone';
 
 const contactKey = (c: Contact) => c.jid || c.id || '';
@@ -466,7 +467,11 @@ export default function ContactsView() {
         {/* Contacts Table */}
         <section class="card p-0 min-w-0 flex-1 flex flex-col" aria-label="Contacts">
           {/* List toolbar: context or bulk actions on the left, list filters on the right */}
-          <div class="p-3 px-5 border-b border-border flex items-center justify-between gap-3 flex-wrap text-xs text-text-muted min-h-14">
+          <div
+            class={`p-3 px-5 border-b border-border flex items-center justify-between gap-3 flex-wrap text-xs text-text-muted min-h-14 rounded-t-[inherit] transition-colors ${
+              selectedIds().length > 0 ? 'bg-[#00a884]/[0.06]' : ''
+            }`}
+          >
             <Show
               when={selectedIds().length > 0}
               fallback={
@@ -493,10 +498,29 @@ export default function ContactsView() {
                 </div>
               }
             >
-              <div class="relative flex items-center gap-2 flex-wrap" ref={bulkMenuRef}>
-                <span class="font-semibold text-text-main tabular-nums">
-                  {selectedIds().length} selected
-                </span>
+              <div
+                class="relative flex items-center gap-2 flex-wrap flex-1 min-w-0"
+                ref={bulkMenuRef}
+              >
+                {/* Selection: clear button and count, then the actions, delete apart on the right. */}
+                <div class="flex items-center gap-1.5 shrink-0">
+                  <button
+                    type="button"
+                    aria-label="Clear selection"
+                    title="Clear selection"
+                    class="w-8 h-8 p-0! rounded-lg! flex items-center justify-center text-text-muted hover:text-text-main bg-transparent! hover:bg-[#2a3942]! border-none! cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-accent/70"
+                    onClick={() => setSelectedIds([])}
+                  >
+                    <X size={15} />
+                  </button>
+                  <span
+                    class="text-sm font-semibold text-text-main tabular-nums"
+                    aria-live="polite"
+                  >
+                    {selectedIds().length} selected
+                  </span>
+                </div>
+                <span aria-hidden="true" class="hidden sm:block w-px h-5 bg-border-light mx-1" />
                 {/* Below sm the menus anchor to the whole toolbar so they never run off-screen. */}
                 <div class="sm:relative">
                   <button
@@ -571,7 +595,7 @@ export default function ContactsView() {
                           class="btn-secondary h-8! px-3! text-xs! font-medium rounded-lg flex items-center gap-1.5 cursor-pointer"
                           onClick={() => setBulkMenu(bulkMenu() === 'remove' ? null : 'remove')}
                         >
-                          <Trash2 size={12} />
+                          <UserMinus size={13} />
                           <span>Remove from group</span>
                           <ChevronDown size={12} />
                         </button>
@@ -604,12 +628,15 @@ export default function ContactsView() {
                   {(g) => (
                     <button
                       type="button"
+                      aria-label={`Remove from ${g().name}`}
+                      title={`Remove from ${g().name}`}
                       disabled={bulkBusy()}
                       class="btn-secondary h-8! px-3! text-xs! font-medium rounded-lg flex items-center gap-1.5 cursor-pointer"
                       onClick={() => runBulk(() => removeContactsFromGroup(g().id, selectedIds()))}
                     >
-                      <Trash2 size={12} />
-                      <span class="truncate max-w-48">Remove from {g().name}</span>
+                      <UserMinus size={13} />
+                      <span class="sm:hidden">Remove</span>
+                      <span class="hidden sm:inline truncate max-w-40">Remove from {g().name}</span>
                     </button>
                   )}
                 </Show>
@@ -617,19 +644,11 @@ export default function ContactsView() {
                 <button
                   type="button"
                   disabled={bulkBusy()}
-                  class="btn-danger h-8! px-3! text-xs! font-medium rounded-lg flex items-center gap-1.5 cursor-pointer"
+                  class="btn-danger h-8! px-3! text-xs! font-medium rounded-lg flex items-center gap-1.5 cursor-pointer ml-auto"
                   onClick={confirmDeleteSelected}
                 >
-                  <Trash2 size={12} />
+                  <Trash2 size={13} />
                   <span>Delete</span>
-                </button>
-
-                <button
-                  type="button"
-                  class="h-8 px-2 text-xs! font-medium text-text-muted hover:text-text-main cursor-pointer border-none! bg-transparent! rounded-md! focus-visible:ring-2 focus-visible:ring-accent/70 outline-none"
-                  onClick={() => setSelectedIds([])}
-                >
-                  Clear selection
                 </button>
               </div>
             </Show>
