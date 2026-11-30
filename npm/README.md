@@ -63,7 +63,7 @@ Add to your workspace `.mcp.json`:
 
 ## Key Features
 
-- **45 Native MCP Tools**: Full programmatic control across Account Lifecycle (9), Direct Messaging (3), Contacts (4), Contact Groups & Import (8), Broadcast Campaigns (8), Queue & Media Attachments (9), Execution Runs & Logs (3), and Dashboard Monitoring (1).
+- **48 Native MCP Tools**: Full programmatic control across Account Lifecycle (9), Direct Messaging (3), Contacts (5), Contact Groups & Import (9), Broadcast Campaigns (8), Queue & Media Attachments (10), Execution Runs & Logs (3), and Dashboard Monitoring (1).
 - **Contact Groups & CSV/Excel Import**: Segment contacts into named groups, queue a whole group into a campaign, and import `.csv` / `.xlsx` / `.xls` files with international phone normalization; extra columns become `{template}` variables.
 - **Primary Daemon & Lightweight MCP Bridge**: Multiple AI agent subagents or parallel sessions connect smoothly without TCP socket or SQLite lock collisions; secondary instances auto-proxy via lightweight REST bridge.
 - **Multi-Sender Account Pooling & Load Balancing**: Pool multiple WhatsApp numbers into a single campaign (`account_id: "Grlossy, sales"` or `"all"`) with SIM-level typing mutual exclusion.
@@ -74,7 +74,7 @@ Add to your workspace `.mcp.json`:
 
 ---
 
-## Core MCP Tools Catalog (45 Tools)
+## Core MCP Tools Catalog (48 Tools)
 
 | Category | Tool Name | Description |
 | :--- | :--- | :--- |
@@ -90,10 +90,11 @@ Add to your workspace `.mcp.json`:
 | **Direct Messaging & Media** | `whatsapp_send_direct` | Sends an immediate 1:1 text, inline media, or document attachment. |
 | | `whatsapp_send_media` | Sends an inline photo, video, or audio file (max 16 MB) with optional caption. |
 | | `whatsapp_send_document` | Sends a raw uncompressed file attachment (PDF, spreadsheet, raw 4K video up to 100 MB). |
-| **Contacts & Address Book** | `whatsapp_list_contacts` | Searches local address book contacts by name or phone number, optionally filtered by contact group. |
+| **Contacts & Address Book** | `whatsapp_list_contacts` | Searches local address book contacts by name or phone number, optionally filtered by account and contact group, with a total for paging. |
 | | `whatsapp_sync_contacts` | Triggers Peer AppState contact sync (`CriticalUnblockLow`) to fetch address book names. |
 | | `whatsapp_get_contact_avatar` | Fetches high-resolution contact profile avatar picture URL. |
 | | `whatsapp_update_contact` | Sets or updates custom display name for a contact in the archive. |
+| | `whatsapp_list_contact_accounts` | Lists accounts with their contact counts. |
 | **Broadcasts & Pacing** | `whatsapp_schedule_broadcast` | Schedules or launches an anti-ban broadcast campaign with multi-sender pooling. |
 | | `whatsapp_list_broadcasts` | Lists broadcast campaigns filtered by status or sender account. |
 | | `whatsapp_get_broadcast_status` | Retrieves real-time delivery statistics, progress counts, and logs. |
@@ -103,6 +104,7 @@ Add to your workspace `.mcp.json`:
 | | `whatsapp_update_campaign_template` | Updates the message template of an existing campaign. |
 | | `whatsapp_update_campaign_delay_range`| Updates anti-ban jitter delay range (minimum and maximum seconds between messages). |
 | **Queue & Attachments** | `whatsapp_list_campaign_recipients` | Lists recipient queue with search by name/number and status filter (`queued`, `sent`, `failed`). |
+| | `whatsapp_list_campaign_variables` | Lists the template variables a campaign can use (built-ins plus imported columns). |
 | | `whatsapp_add_campaign_recipients` | Adds target recipients (with optional custom variable values) and/or every member of a contact group to a campaign. |
 | | `whatsapp_delete_campaign_recipients` | Removes target recipient contacts from a broadcast campaign queue. |
 | | `whatsapp_resend_recipient` | Requeues an individual recipient that previously failed or was aborted. |

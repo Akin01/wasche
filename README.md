@@ -24,7 +24,7 @@
 
 ### Key Capabilities
 
-- **45 Native MCP Tools Across 8 Domains**: Full programmatic control over multi-account lifecycles, 1:1 direct messaging, uncompressed document/media attachments, address book contact sync, contact groups and CSV/Excel import, anti-ban campaign automation, recipient queue manipulation, multi-sender account pooling, and historical run auditing.
+- **48 Native MCP Tools Across 8 Domains**: Full programmatic control over multi-account lifecycles, 1:1 direct messaging, uncompressed document/media attachments, address book contact sync, contact groups and CSV/Excel import, anti-ban campaign automation, recipient queue manipulation, multi-sender account pooling, and historical run auditing.
 - **Contact Groups & Spreadsheet Import**: Segment contacts into named groups (`"VIP Clients"`, `"October Leads"`), queue a whole group into a campaign in one call, and import `.csv` / `.xlsx` / `.xls` files with international phone normalization (`+1` to `+999`, optional default country code for local `0…` numbers). Extra spreadsheet columns become per-recipient template variables (`{invoice_no}`), and imported campaign recipients are saved to the contacts archive.
 - **Primary Daemon & Lightweight MCP Bridge Architecture**: Zero port or database lock collisions across multiple agent sessions or subagents. The first process initializes the primary daemon; concurrent sessions automatically detect the daemon and bridge commands via HTTP REST.
 - **Multi-Sender Account Pooling & Load Balancing**: Pool multiple WhatsApp numbers into a single campaign (`account_id: "Grlossy, sales"` or `"all"`) with parallel workers and strict per-account typing mutual exclusion.
@@ -44,7 +44,7 @@ flowchart TB
     subgraph MCPLayer["2. MCP Protocol Server (rmcp)"]
         Transport["Transport Layer\n(stdio / JSON-RPC)"]
         Router["Tool Router\n(#[tool_router])"]
-        Tools["45 Native MCP Tools\n• Account Lifecycle (9) • Messaging (3)\n• Contacts (4) • Groups & Import (8)\n• Campaigns & Pacing (8) • Queues & Media (9)\n• Runs & Logs (3) • Dashboard (1)"]
+        Tools["48 Native MCP Tools\n• Account Lifecycle (9) • Messaging (3)\n• Contacts (5) • Groups & Import (9)\n• Campaigns & Pacing (8) • Queues & Media (10)\n• Runs & Logs (3) • Dashboard (1)"]
         Bridge["Lightweight MCP Bridge\n(Auto-proxies to primary daemon if port 3030 bound)"]
     end
 
@@ -143,9 +143,9 @@ Pick United Kingdom (`+44`) as the default country code when importing these fil
 
 ---
 
-## MCP Tools Catalog (45 Tools)
+## MCP Tools Catalog (48 Tools)
 
-Wasche provides an official [Model Context Protocol (MCP)](https://modelcontextprotocol.io) interface containing **45 declarative tools** across 8 functional categories:
+Wasche provides an official [Model Context Protocol (MCP)](https://modelcontextprotocol.io) interface containing **48 declarative tools** across 8 functional categories:
 
 ### 1. Account & Connection Lifecycle (9 Tools)
 | Tool Name | Parameters | Description |
@@ -167,13 +167,14 @@ Wasche provides an official [Model Context Protocol (MCP)](https://modelcontextp
 | `whatsapp_send_media` | `recipient`, `file_path`, `caption?`, `account_id?` | Sends an inline photo, video, or audio file (compressed by WhatsApp, max 16MB) with optional caption. |
 | `whatsapp_send_document` | `recipient`, `file_path`, `caption?`, `file_name?`, `account_id?` | Sends an uncompressed document or raw file (PDF, spreadsheet, raw 4K video/photo up to 100MB) with optional caption. |
 
-### 3. Contacts & Address Book (4 Tools)
+### 3. Contacts & Address Book (5 Tools)
 | Tool Name | Parameters | Description |
 | :--- | :--- | :--- |
-| `whatsapp_list_contacts` | `query?`, `limit?`, `account_id?`, `group_id?`, `group_name?` | Searches and lists contacts in the WhatsApp archive by name or phone number, optionally filtered by contact group. Each contact lists the groups it belongs to. |
+| `whatsapp_list_contacts` | `query?`, `limit?`, `offset?`, `account_id?`, `group_id?`, `group_name?` | Searches and lists contacts in the WhatsApp archive by name or phone number, optionally filtered by account and contact group. Returns `contacts` (each with the groups it belongs to) and the `total` number of matches for paging. |
 | `whatsapp_sync_contacts` | `account_id?` | Triggers a Peer AppState contact synchronization (`CriticalUnblockLow`) to fetch address book names from WhatsApp. |
 | `whatsapp_get_contact_avatar` | `jid`, `account_id?` | Fetches the high-resolution profile avatar picture URL for a contact JID. |
 | `whatsapp_update_contact` | `jid_or_phone`, `name` | Sets or updates custom display name for a contact in the archive (auto-deriving first name and propagating to template variables). |
+| `whatsapp_list_contact_accounts` | _none_ | Lists the accounts that have contacts in the archive, with each account's contact count. |
 
 ### 4. Broadcast Campaigns & Anti-Ban Pacing (8 Tools)
 | Tool Name | Parameters | Description |
@@ -187,10 +188,11 @@ Wasche provides an official [Model Context Protocol (MCP)](https://modelcontextp
 | `whatsapp_update_campaign_template` | `campaign_id`, `template` | Updates the message template body of an existing campaign (supports `{name}`, `{phone}`, `{key}`). |
 | `whatsapp_update_campaign_delay_range` | `campaign_id`, `min_delay_secs`, `max_delay_secs` | Updates the anti-ban delay jitter range (minimum and maximum random delay between messages in seconds). |
 
-### 5. Campaign Queue, Attachments & Multi-Sender Pooling (7 Tools)
+### 5. Campaign Queue, Attachments & Multi-Sender Pooling (10 Tools)
 | Tool Name | Parameters | Description |
 | :--- | :--- | :--- |
 | `whatsapp_list_campaign_recipients` | `campaign_id`, `query?`, `status?`, `limit?`, `offset?` | Lists target recipient contacts of a campaign with optional search by name/number and status filter (`queued`, `sent`, `failed`, `aborted`). |
+| `whatsapp_list_campaign_variables` | `campaign_id` | Lists the template variables a campaign can use: built-in `{name}`, `{first_name}`, `{phone}`, `{jid}` plus every imported column its recipients carry (e.g. `{invoice_no}`). |
 | `whatsapp_add_campaign_recipients` | `campaign_id`, `recipients?`, `group_id?`, `group_name?`, `default_country_code?` | Adds target recipients (with optional custom variable fields) and/or every member of a contact group. Invalid numbers are reported and skipped; valid recipients are saved to the contacts archive. |
 | `whatsapp_delete_campaign_recipients` | `campaign_id`, `recipient_ids` | Removes target recipient contacts from an existing broadcast campaign queue. |
 | `whatsapp_resend_recipient` | `campaign_id`, `recipient_id` | Requeues an individual recipient that previously failed or was aborted. |
@@ -212,7 +214,7 @@ Wasche provides an official [Model Context Protocol (MCP)](https://modelcontextp
 | :--- | :--- | :--- |
 | `whatsapp_open_dashboard` | _none_ | Opens the live web dashboard in the default browser (`http://127.0.0.1:3030`). |
 
-### 8. Contact Groups & Spreadsheet Import (8 Tools)
+### 8. Contact Groups & Spreadsheet Import (9 Tools)
 | Tool Name | Parameters | Description |
 | :--- | :--- | :--- |
 | `whatsapp_list_contact_groups` | _none_ | Lists all contact groups with their member counts. |

@@ -33,7 +33,7 @@ flowchart TB
     subgraph MCPLayer["2. MCP Protocol Server (rmcp)"]
         Transport["Transport Layer\n(stdio / JSON-RPC)"]
         Router["Tool Router\n(#[tool_router])"]
-        Tools["45 MCP Tools Catalog\n• Lifecycle (9) • Messaging (3)\n• Contacts (4) • Groups & Import (8)\n• Campaigns (8) • Queues & Media (9)\n• Runs & Logs (3) • Dashboard (1)"]
+        Tools["48 MCP Tools Catalog\n• Lifecycle (9) • Messaging (3)\n• Contacts (5) • Groups & Import (9)\n• Campaigns (8) • Queues & Media (10)\n• Runs & Logs (3) • Dashboard (1)"]
         BridgeDetection{"Primary Daemon\nAlready Running?"}
         BridgeMode["Lightweight MCP Bridge\n(Auto-proxies requests over HTTP REST to port 3030)"]
     end
@@ -88,7 +88,7 @@ Wasche supports running multiple WhatsApp phone numbers concurrently within a si
    - Preserves independent identity keys, prekeys, and multi-device pairings.
 2. **Dual-Mode Process Architecture (Primary Daemon vs. Lightweight MCP Bridge)**:
    - **Primary Daemon Mode**: When launched as the first process (or via background daemon), Wasche binds TCP port `3030` (with automatic discovery fallback to `3031`..`3035`), starts the HTTP REST API, runs the scheduler sidecar, and maintains persistent WebSocket connections.
-   - **Lightweight MCP Bridge Mode**: When subsequent MCP client sessions (e.g. subagents, parallel CLI turns) start up, Wasche probes the local port. Finding a live primary daemon, it enters lightweight bridge mode—forwarding all 45 tool calls via HTTP to the primary daemon with zero database lock contention or port conflicts.
+   - **Lightweight MCP Bridge Mode**: When subsequent MCP client sessions (e.g. subagents, parallel CLI turns) start up, Wasche probes the local port. Finding a live primary daemon, it enters lightweight bridge mode—forwarding all 48 tool calls via HTTP to the primary daemon with zero database lock contention or port conflicts.
 3. **Multi-Sender Account Pooling**:
    - Campaigns can bind to a single sender (`account_id: "Grlossy"`), multiple senders (`account_id: "Grlossy, sales"`), or all connected senders (`account_id: "all"`).
    - The sidecar spawns parallel account workers for each pooled account. Atomic database claims ensure sequential message dispatch per WhatsApp line while load-balancing the shared queue.
@@ -117,9 +117,9 @@ Adopted directly from [[Safe WhatsApp Broadcast]]:
 
 ---
 
-## 4. MCP Tools Catalog (45 Tools)
+## 4. MCP Tools Catalog (48 Tools)
 
-Wasche exposes **45 declarative tools** across 8 functional categories:
+Wasche exposes **48 declarative tools** across 8 functional categories:
 
 ### 1. Account & Connection Lifecycle (9 Tools)
 | Tool Name | Key Parameters | Operational Description |
@@ -141,13 +141,14 @@ Wasche exposes **45 declarative tools** across 8 functional categories:
 | `whatsapp_send_media` | `recipient: string`, `file_path: string`, `caption?: string`, `account_id?: string` | Sends an immediate inline photo, video, or audio file (max 16MB) with optional caption. |
 | `whatsapp_send_document` | `recipient: string`, `file_path: string`, `caption?: string`, `file_name?: string`, `account_id?: string` | Sends an immediate document or raw uncompressed file (up to 100MB) with optional caption. |
 
-### 3. Contacts & Address Book (4 Tools)
+### 3. Contacts & Address Book (5 Tools)
 | Tool Name | Key Parameters | Operational Description |
 | :--- | :--- | :--- |
-| `whatsapp_list_contacts` | `query?: string`, `account_id?: string`, `limit?: u32`, `group_id?: i64`, `group_name?: string` | Searches local archive contacts by name or phone with account and contact-group filtering; each contact carries its `groups`. |
+| `whatsapp_list_contacts` | `query?: string`, `account_id?: string`, `limit?: u32`, `offset?: u32`, `group_id?: i64`, `group_name?: string` | Searches local archive contacts by name or phone with account and contact-group filtering; returns `{ contacts, total, account_id }` in both direct and bridge mode, and each contact carries its `groups`. |
 | `whatsapp_sync_contacts` | `account_id?: string` | Triggers Peer AppState Sync (`CriticalUnblockLow` snapshot replay) to fetch address book names. |
 | `whatsapp_get_contact_avatar` | `jid: string`, `account_id?: string` | Fetches the high-resolution profile avatar picture URL for a contact JID. |
 | `whatsapp_update_contact` | `jid_or_phone: string`, `name: string` | Sets or updates custom display name for a contact in the archive. |
+| `whatsapp_list_contact_accounts` | _none_ | Contact counts per linked account (`GET /api/contacts/accounts`). |
 
 ### 4. Broadcast Campaigns & Anti-Ban Pacing (8 Tools)
 | Tool Name | Key Parameters | Operational Description |
@@ -161,10 +162,11 @@ Wasche exposes **45 declarative tools** across 8 functional categories:
 | `whatsapp_update_campaign_template` | `campaign_id: i64`, `template: string` | Updates the message template of an existing campaign. |
 | `whatsapp_update_campaign_delay_range` | `campaign_id: i64`, `min_delay_secs: u32`, `max_delay_secs: u32` | Updates anti-ban jitter delay range between consecutive messages. |
 
-### 5. Campaign Queue, Attachments & Sender Pooling (7 Tools)
+### 5. Campaign Queue, Attachments & Sender Pooling (10 Tools)
 | Tool Name | Key Parameters | Operational Description |
 | :--- | :--- | :--- |
 | `whatsapp_list_campaign_recipients` | `campaign_id: i64`, `query?: string`, `status?: string`, `limit?: u32`, `offset?: u32` | Lists campaign target recipients with search and status filtering (`queued`, `sent`, `failed`). |
+| `whatsapp_list_campaign_variables` | `campaign_id: i64` | Built-in template tokens plus the campaign's imported column keys (`GET /api/campaigns/:id/custom-fields`). |
 | `whatsapp_add_campaign_recipients` | `campaign_id: i64`, `recipients?: Vec<RecipientInput>`, `group_id?: i64`, `group_name?: string`, `default_country_code?: string` | Adds target contacts (with optional custom variable values) and/or every member of a contact group. Invalid numbers are skipped and reported; valid recipients are seeded into `contacts` and `account_contacts`. |
 | `whatsapp_delete_campaign_recipients` | `campaign_id: i64`, `recipient_ids: Vec<i64>` | Removes recipient contacts from an existing broadcast campaign queue. |
 | `whatsapp_resend_recipient` | `campaign_id: i64`, `recipient_id: i64` | Requeues an individual recipient that previously failed or was aborted. |
@@ -186,7 +188,7 @@ Wasche exposes **45 declarative tools** across 8 functional categories:
 | :--- | :--- | :--- |
 | `whatsapp_open_dashboard` | _none_ | Launches the live web dashboard in the default browser (`http://127.0.0.1:3030`). |
 
-### 8. Contact Groups & Spreadsheet Import (8 Tools)
+### 8. Contact Groups & Spreadsheet Import (9 Tools)
 | Tool Name | Key Parameters | Operational Description |
 | :--- | :--- | :--- |
 | `whatsapp_list_contact_groups` | _none_ | Lists all contact groups with member counts. |
