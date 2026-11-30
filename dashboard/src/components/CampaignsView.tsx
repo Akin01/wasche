@@ -24,6 +24,7 @@ export default function CampaignsView() {
     );
   });
   const activeCount = () => campaigns().filter((c) => c.status === 'running').length;
+  const completedCount = () => campaigns().filter((c) => c.status === 'completed').length;
   const totalSent = () =>
     campaigns().reduce(
       (acc, c) =>
@@ -66,19 +67,43 @@ export default function CampaignsView() {
     });
   };
 
+  const stats = () => [
+    { label: 'Campaigns', value: campaigns().length },
+    { label: 'Running', value: activeCount(), live: activeCount() > 0 },
+    { label: 'Completed', value: completedCount() },
+    { label: 'Messages sent', value: totalSent() }
+  ];
+
   return (
     <div class="space-y-6">
-      {/* Table header: title, count and one summary line */}
+      {/* One strip of campaign totals */}
+      <dl class="mt-0 grid grid-cols-2 sm:grid-cols-4 rounded-xl border border-[#2a3942] bg-[#111b21] divide-[#2a3942] max-sm:[&>div:nth-child(odd)]:border-r max-sm:[&>div:nth-child(-n+2)]:border-b sm:divide-x">
+        <For each={stats()}>
+          {(s) => (
+            <div class="px-4 py-3 min-w-0 border-[#2a3942]">
+              <dt class="text-[11px] text-[#8696a0] flex items-center gap-1.5">
+                <Show when={s.live}>
+                  <span class="w-1.5 h-1.5 rounded-full bg-[#00a884]" aria-hidden="true" />
+                </Show>
+                {s.label}
+              </dt>
+              <dd
+                class={`m-0 mt-0.5 text-lg font-semibold tabular-nums ${s.live ? 'text-[#00a884]' : 'text-[#e9edef]'}`}
+              >
+                {numberFormat.format(s.value)}
+              </dd>
+            </div>
+          )}
+        </For>
+      </dl>
+
+      {/* Table header: title and count */}
       <div class="flex items-center justify-between flex-wrap gap-4 px-0">
         <div class="flex items-center gap-2.5 flex-wrap">
           <Radio size={16} class="text-[#00a884]" />
           <h2 class="text-sm font-bold text-[#e9edef]">Campaigns</h2>
           <span class="text-xs px-2 py-0.5 rounded-full bg-[#182229] border border-[#2a3942] text-[#8696a0] tabular-nums">
             {filteredCampaigns().length}
-          </span>
-          <span class="text-xs text-[#8696a0] tabular-nums">
-            <Show when={activeCount() > 0}>{numberFormat.format(activeCount())} running · </Show>
-            {numberFormat.format(totalSent())} messages sent
           </span>
         </div>
 
