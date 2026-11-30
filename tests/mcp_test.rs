@@ -960,6 +960,32 @@ async fn test_mcp_contact_group_tools() {
             .unwrap_err()
             .contains("not found")
     );
+
+    // Deleting a contact keeps the campaign recipient it was queued as.
+    let deleted = server
+        .whatsapp_delete_contacts(Parameters(DeleteContactsParams {
+            contacts: vec!["+447911123456".to_string(), "garbage".to_string()],
+        }))
+        .await
+        .unwrap();
+    assert!(deleted.contains("Deleted 1 contact(s)"), "{deleted}");
+    assert!(deleted.contains("garbage"), "{deleted}");
+    assert!(archive.get_contact("+447911123456").unwrap().is_none());
+    assert_eq!(
+        archive
+            .list_recipients_for_campaign(campaign_id, None, None, 10, 0)
+            .unwrap()
+            .len(),
+        1
+    );
+    assert!(
+        server
+            .whatsapp_delete_contacts(Parameters(DeleteContactsParams {
+                contacts: vec![" ".to_string()],
+            }))
+            .await
+            .is_err()
+    );
 }
 
 #[tokio::test]
@@ -1213,4 +1239,13 @@ async fn test_mcp_bridge_mode_groups_and_import() {
         }))
         .await;
     assert!(missing.unwrap_err().contains("not found"));
+
+    let deleted = bridge
+        .whatsapp_delete_contacts(Parameters(DeleteContactsParams {
+            contacts: vec!["+14155552671".to_string()],
+        }))
+        .await
+        .unwrap();
+    assert!(deleted.contains("Deleted 1 contact(s)"), "{deleted}");
+    assert!(archive.get_contact("+14155552671").unwrap().is_none());
 }

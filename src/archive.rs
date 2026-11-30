@@ -306,6 +306,15 @@ pub struct GroupMembershipChange {
     pub unresolved: Vec<String>,
 }
 
+/// Result of deleting contacts from the archive.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ContactDeletion {
+    /// Contacts removed from the archive.
+    pub deleted: usize,
+    /// References that matched no contact.
+    pub unresolved: Vec<String>,
+}
+
 /// One contact to import: a raw phone number and an optional name.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 pub struct ContactImportEntry {
@@ -1999,14 +2008,33 @@ impl Archive {
         Ok(())
     }
 
-    pub fn delete_contact(&self, id_or_phone: &str) -> Result<usize> {
-        let conn = self.conn.lock().unwrap();
-        let target = id_or_phone.trim();
-        let rows = conn.execute(
-            "DELETE FROM contacts WHERE id = ?1 OR phone_number = ?1",
-            params![target],
-        )?;
-        Ok(rows)
+    /// Deletes contacts (by contact id / JID or phone number) with their account links; group
+    /// memberships go with them (`ON DELETE CASCADE`). Campaign recipients are kept.
+    pub fn delete_contacts(&self, contact_refs: &[String]) -> Result<ContactDeletion> {
+        let mut conn = self.conn.lock().unwrap();
+        let tx = conn.transaction()?;
+        let mut deletion = ContactDeletion::default();
+        // Resolve every reference first, so a contact listed twice (JID and phone) is not
+        // reported as unresolved after its first deletion.
+        let mut ids = Vec::new();
+        for contact_ref in contact_refs {
+            match resolve_contact_ref(&tx, contact_ref, None)? {
+                Some(id) if !ids.contains(&id) => ids.push(id),
+                Some(_) => {}
+                None => deletion.unresolved.push(contact_ref.clone()),
+            }
+        }
+        {
+            let mut unlink =
+                tx.prepare_cached("DELETE FROM account_contacts WHERE contact_id = ?1")?;
+            let mut delete = tx.prepare_cached("DELETE FROM contacts WHERE id = ?1")?;
+            for id in &ids {
+                unlink.execute(params![id])?;
+                deletion.deleted += delete.execute(params![id])?;
+            }
+        }
+        tx.commit()?;
+        Ok(deletion)
     }
 
     pub fn get_managed_accounts(&self) -> Result<Vec<String>> {
@@ -3210,10 +3238,18 @@ mod tests {
             1
         );
 
-        // Deleting a contact cascades its memberships.
-        archive
-            .delete_contact("447911123456@s.whatsapp.net")
+        // Deleting a contact cascades its memberships; a duplicate reference to the same contact
+        // is not reported as unresolved.
+        let deletion = archive
+            .delete_contacts(&[
+                "447911123456@s.whatsapp.net".to_string(),
+                "+447911123456".to_string(),
+                "nope".to_string(),
+            ])
             .unwrap();
+        assert_eq!(deletion.deleted, 1);
+        assert_eq!(deletion.unresolved, vec!["nope".to_string()]);
+        assert!(archive.get_contact("+447911123456").unwrap().is_none());
         assert_eq!(
             archive
                 .get_contact_group(alpha.id)
@@ -3319,6 +3355,41 @@ mod tests {
             .unwrap();
         let budi = archive.get_contact(&budi.id).unwrap().unwrap();
         assert_eq!(budi.full_name.as_deref(), Some("Budi Santoso"));
+
+        // Deleting drops the account link, so importing the number again without an account
+        // does not bring it back under "sales".
+        let deletion = archive
+            .delete_contacts(std::slice::from_ref(&budi.id))
+            .unwrap();
+        assert_eq!(deletion.deleted, 1);
+        assert_eq!(
+            archive
+                .get_contacts_count(Some("sales"), None, None)
+                .unwrap(),
+            1
+        );
+        archive
+            .import_contacts(
+                &[ContactImportEntry {
+                    phone_number: "+628123456789".to_string(),
+                    name: None,
+                }],
+                &ContactImportOptions::default(),
+                2500,
+            )
+            .unwrap();
+        assert_eq!(
+            archive
+                .get_contacts_count(Some("sales"), None, None)
+                .unwrap(),
+            1
+        );
+        assert_eq!(
+            archive
+                .get_contacts_count(None, None, Some(group.id))
+                .unwrap(),
+            1
+        );
 
         // Into an existing group without a default country code.
         let into_existing = archive

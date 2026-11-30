@@ -562,6 +562,10 @@ impl WebDashboard {
             self.route_contact_groups(method, path, request_str)
         } else if method == "POST" && path == "/api/contacts/import" {
             self.import_contacts_api(request_str)
+        } else if (method == "POST" && path == "/api/contacts/delete")
+            || (method == "DELETE" && path == "/api/contacts")
+        {
+            self.delete_contacts_api(request_str)
         } else if method == "GET" && path == "/api/contacts" {
             let group_id = match query_param(uri, &["group_id"]) {
                 Some(raw) if !raw.trim().is_empty() => match raw.trim().parse::<i64>() {
@@ -2880,6 +2884,30 @@ impl WebDashboard {
         }
     }
 
+    /// `POST /api/contacts/delete` (or `DELETE /api/contacts`) with `{ "contact_ids": [...] }`
+    fn delete_contacts_api(&self, request_str: &str) -> ApiResponse {
+        let body = request_json(request_str).unwrap_or_default();
+        let contact_ids: Vec<String> = body
+            .get("contact_ids")
+            .and_then(|v| v.as_array())
+            .map(|items| items.iter().filter_map(json_string).collect())
+            .unwrap_or_default();
+        if contact_ids.is_empty() {
+            return error_response("400 Bad Request", "No contact_ids provided");
+        }
+        match self.sidecar.archive().delete_contacts(&contact_ids) {
+            Ok(deletion) => json_response(
+                "200 OK",
+                &serde_json::json!({
+                    "success": true,
+                    "deleted": deletion.deleted,
+                    "unresolved": deletion.unresolved,
+                }),
+            ),
+            Err(e) => archive_error_response(e),
+        }
+    }
+
     /// `POST /api/contacts/import`
     fn import_contacts_api(&self, request_str: &str) -> ApiResponse {
         let Some(body) = request_json(request_str) else {
@@ -3380,6 +3408,31 @@ mod tests {
                 .iter()
                 .all(|c| c["groups"] == json!([]))
         );
+
+        // Deleting contacts: both route forms, unknown refs reported, empty body rejected.
+        let (status, res) = call(
+            &web,
+            "POST",
+            "/api/contacts/delete",
+            Some(json!({ "contact_ids": ["+62 812-3456-789", "nope"] })),
+        )
+        .await;
+        assert_eq!(status, "200 OK");
+        assert_eq!(res["deleted"], 1);
+        assert_eq!(res["unresolved"], json!(["nope"]));
+        let (status, res) = call(
+            &web,
+            "DELETE",
+            "/api/contacts",
+            Some(json!({ "contact_ids": ["447911123456@s.whatsapp.net"] })),
+        )
+        .await;
+        assert_eq!(status, "200 OK");
+        assert_eq!(res["deleted"], 1);
+        let (status, _) = call(&web, "POST", "/api/contacts/delete", Some(json!({}))).await;
+        assert_eq!(status, "400 Bad Request");
+        let (_, all) = call(&web, "GET", "/api/contacts", None).await;
+        assert_eq!(all["total"], 0);
     }
 
     #[tokio::test]

@@ -672,6 +672,14 @@ pub struct ContactGroupMembersParams {
 }
 
 #[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
+pub struct DeleteContactsParams {
+    #[schemars(
+        description = "Contacts to delete from the contacts archive, each a WhatsApp JID / contact ID (e.g. '628123456789@s.whatsapp.net') or an international phone number (e.g. '+628123456789')."
+    )]
+    pub contacts: Vec<String>,
+}
+
+#[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
 pub struct ImportContactInput {
     #[schemars(
         description = "Phone number, international (e.g. +14155552671) or local with default_country_code"
@@ -2447,6 +2455,53 @@ impl WascheMcpServer {
         Parameters(params): Parameters<ContactGroupMembersParams>,
     ) -> Result<String, String> {
         self.change_group_members(params, false)
+    }
+
+    #[tool(
+        description = "Delete contacts (by JID / contact ID or phone number) from the contacts archive, with their account links and group memberships. Campaign recipients already queued are kept. Contacts from a linked phone's address book come back on the next sync or message."
+    )]
+    pub async fn whatsapp_delete_contacts(
+        &self,
+        Parameters(params): Parameters<DeleteContactsParams>,
+    ) -> Result<String, String> {
+        let contacts: Vec<String> = params
+            .contacts
+            .into_iter()
+            .map(|c| c.trim().to_string())
+            .filter(|c| !c.is_empty())
+            .collect();
+        if contacts.is_empty() {
+            return Err("Contacts list cannot be empty".to_string());
+        }
+        let (deleted, unresolved) = if self.bridge_port.is_some() {
+            let json = self.bridge_post_json(
+                "/api/contacts/delete",
+                &serde_json::json!({ "contact_ids": contacts }),
+            )?;
+            let val: serde_json::Value = serde_json::from_str(&json).map_err(|e| e.to_string())?;
+            (
+                val["deleted"].as_u64().unwrap_or(0) as usize,
+                serde_json::from_value::<Vec<String>>(val["unresolved"].clone())
+                    .unwrap_or_default(),
+            )
+        } else {
+            let deletion = self
+                .sidecar
+                .as_ref()
+                .unwrap()
+                .archive()
+                .delete_contacts(&contacts)
+                .map_err(|e| e.to_string())?;
+            (deletion.deleted, deletion.unresolved)
+        };
+        let mut message = format!("Deleted {} contact(s).", deleted);
+        if !unresolved.is_empty() {
+            message.push_str(&format!(
+                " Not matched to any contact: {}.",
+                unresolved.join(", ")
+            ));
+        }
+        Ok(message)
     }
 
     #[tool(
