@@ -938,12 +938,14 @@ impl WebDashboard {
                                             return (
                                                 "500 Internal Error",
                                                 "application/json",
-                                                format!(
-                                                    r#"{{"error":"Failed to send attachment #{}: {}"}}"#,
-                                                    idx + 1,
-                                                    e
-                                                )
-                                                .into_bytes(),
+                                                serde_json::to_vec(&serde_json::json!({
+                                                    "error": format!(
+                                                        "Failed to send attachment #{}: {}",
+                                                        idx + 1,
+                                                        e
+                                                    )
+                                                }))
+                                                .unwrap_or_default(),
                                             );
                                         }
                                     }
@@ -974,14 +976,18 @@ impl WebDashboard {
                                 Err(e) => (
                                     "500 Internal Error",
                                     "application/json",
-                                    format!(r#"{{"error":"{}"}}"#, e).into_bytes(),
+                                    serde_json::to_vec(
+                                        &serde_json::json!({ "error": e.to_string() }),
+                                    )
+                                    .unwrap_or_default(),
                                 ),
                             }
                         }
                         Err(e) => (
                             "404 Not Found",
                             "application/json",
-                            format!(r#"{{"error":"{}"}}"#, e).into_bytes(),
+                            serde_json::to_vec(&serde_json::json!({ "error": e.to_string() }))
+                                .unwrap_or_default(),
                         ),
                     }
                 } else {
