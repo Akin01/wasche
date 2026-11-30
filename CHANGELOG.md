@@ -8,6 +8,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ---
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-01
+
+### Summary
+Contacts release: contact name editing ([#3](https://github.com/Akin01/wasche/issues/3)), contact groups ([#1](https://github.com/Akin01/wasche/issues/1)), CSV / Excel import ([#2](https://github.com/Akin01/wasche/issues/2)) and contact deletion, plus sender-account mutual exclusion across running campaigns ([#4](https://github.com/Akin01/wasche/issues/4)). MCP grows to 48 tools, and the dashboard gets a contacts workspace, masked phone numbers, a reworked campaign page and plainer copy.
+
 ### Added
 - **Contact Name Editing & Derivation**:
   - `Archive::update_contact_name`: Updates contact `full_name`, auto-derives `first_name`, updates `updated_at`, and propagates updated names immediately to queued campaign recipients.
@@ -67,6 +72,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - New campaign keeps its footer (status, Cancel, Create campaign) in view while the form scrolls, and Delay between messages is a plain section like the others. The message composer's attach, emoji and formatting buttons share one style: muted until hovered, green while files are attached or their popover is open; formatting shows a bold icon instead of a question mark.
 
 ### Fixed
+- A sender account could run in two campaigns at once, so one phone typed and sent for both and burst past the pacing ([#4](https://github.com/Akin01/wasche/issues/4)). Starting, resuming, re-running or retrying a campaign whose sender is busy in another running campaign is now refused with `409 Conflict` naming the blocking campaign (`whatsapp_control_broadcast` returns the same error), adding a busy sender to a running campaign is refused, due scheduled campaigns that overlap wait in `scheduled`, and the dashboard marks busy senders ("Busy in #2").
 - MCP bridge mode lost per-recipient `custom_fields` when adding campaign recipients, because the REST endpoint only read `custom_fields_json`.
 - Address-book syncs linked every contact to a phantom `default` account as well as the real one: each WhatsApp engine synced on connect and on Sync without knowing its account. Engines now sync under their own account id (kept across renames), and on startup links to accounts that are not managed are removed, so the device tree lists only real accounts. Contacts, groups and campaigns are untouched.
 - Photo Studio Undo restored the snapshot before the previous change, so one Undo removed the last two strokes, and the brush started at a size none of the size buttons showed as selected.
