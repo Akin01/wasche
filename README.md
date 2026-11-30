@@ -139,7 +139,7 @@ WASCHE_DATA_DIR=/tmp/wasche-demo WASCHE_WEB_PORT=3047 ./target/release/wasche &
 node scripts/seed-demo.js http://127.0.0.1:3047
 ```
 
-Use a UK default country code (`44`) when importing these files through the dashboard so the local `07700 …` numbers resolve.
+Pick United Kingdom (`+44`) as the default country code when importing these files through the dashboard so the local `07700 …` numbers resolve.
 
 ---
 
