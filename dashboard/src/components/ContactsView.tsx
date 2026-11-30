@@ -497,9 +497,10 @@ export default function ContactsView() {
 
         {/* Contacts Table */}
         <section class="card p-0 min-w-0 flex-1 flex flex-col" aria-label="Contacts">
-          {/* List toolbar: context or bulk actions on the left, list filters on the right */}
+          {/* List toolbar: context or bulk actions on the left, list filters on the right.
+              Side padding matches the table cells, so the toolbar lines up with the columns below. */}
           <div
-            class={`p-3 px-5 border-b border-border flex items-center justify-between gap-3 flex-wrap text-xs text-text-muted min-h-14 rounded-t-[inherit] transition-colors ${
+            class={`py-3 px-4 max-sm:px-2 border-b border-border flex items-center justify-between gap-3 flex-wrap text-xs text-text-muted min-h-14 rounded-t-[inherit] transition-colors ${
               selectedIds().length > 0 ? 'bg-[#00a884]/[0.06]' : ''
             }`}
           >
@@ -554,7 +555,7 @@ export default function ContactsView() {
                     type="button"
                     aria-label="Clear selection"
                     title="Clear selection"
-                    class="w-8 h-8 p-0! rounded-lg! flex items-center justify-center text-text-muted hover:text-text-main bg-transparent! hover:bg-[#2a3942]! border-none! cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-accent/70"
+                    class="w-8 h-8 p-0! -ml-2! rounded-lg! flex items-center justify-center text-text-muted hover:text-text-main bg-transparent! hover:bg-[#2a3942]! border-none! cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-accent/70"
                     onClick={() => setSelectedIds([])}
                   >
                     <X size={15} />
@@ -698,7 +699,12 @@ export default function ContactsView() {
                 </button>
               </div>
             </Show>
-            <div class="flex items-center gap-2 flex-wrap sm:ml-auto w-full sm:w-auto">
+            {/* Hidden while it would be empty, so its gap does not push Delete off the row's right edge. */}
+            <div
+              class={`flex items-center gap-2 flex-wrap sm:ml-auto w-full sm:w-auto ${
+                selectedIds().length > 0 && !contactsLoading() && !bulkBusy() ? 'hidden' : ''
+              }`}
+            >
               <Show when={contactsLoading() || bulkBusy()}>
                 <span class="text-accent flex items-center gap-1 mr-1" role="status">
                   <RefreshCw size={12} class="animate-spin" />
