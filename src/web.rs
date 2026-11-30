@@ -566,6 +566,21 @@ impl WebDashboard {
             || (method == "DELETE" && path == "/api/contacts")
         {
             self.delete_contacts_api(request_str)
+        } else if method == "GET" && path == "/api/contacts/accounts" {
+            match self.sidecar.archive().contact_counts_by_account() {
+                Ok(counts) => {
+                    let accounts: Vec<_> = counts
+                        .into_iter()
+                        .map(|(account_id, contact_count)| {
+                            serde_json::json!({ "account_id": account_id, "contact_count": contact_count })
+                        })
+                        .collect();
+                    let json = serde_json::to_vec(&serde_json::json!({ "accounts": accounts }))
+                        .unwrap_or_else(|_| b"{}".to_vec());
+                    ("200 OK", "application/json", json)
+                }
+                Err(e) => error_response("500 Internal Server Error", &e.to_string()),
+            }
         } else if method == "GET" && path == "/api/contacts" {
             let group_id = match query_param(uri, &["group_id"]) {
                 Some(raw) if !raw.trim().is_empty() => match raw.trim().parse::<i64>() {
@@ -3470,6 +3485,12 @@ mod tests {
         assert_eq!(budi.full_name.as_deref(), Some("Budi"));
         let (_, sales) = call(&web, "GET", "/api/contacts?account_id=sales", None).await;
         assert_eq!(sales["total"], 2);
+        let (status, counts) = call(&web, "GET", "/api/contacts/accounts", None).await;
+        assert_eq!(status, "200 OK");
+        assert_eq!(
+            counts,
+            json!({ "accounts": [{ "account_id": "sales", "contact_count": 2 }] })
+        );
 
         let group_id = res["group"]["id"].as_i64().unwrap();
         for (body, expected) in [

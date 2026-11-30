@@ -1,7 +1,7 @@
 //! Persistent SQLite storage for campaigns, recipient queues, and contacts.
 
 use anyhow::{Context, Result};
-use rusqlite::{Connection, OptionalExtension, params};
+use rusqlite::{params, Connection, OptionalExtension};
 
 use crate::pacing::{
     invalid_phone_reason, normalize_phone_number, normalize_phone_number_with_default,
@@ -2209,6 +2209,23 @@ impl Archive {
         Ok(count as usize)
     }
 
+    /// Contacts linked to each account, as `(account_id, count)` sorted by account id. Matches
+    /// `get_contacts_count(Some(account_id), None, None)` for every account.
+    pub fn contact_counts_by_account(&self) -> Result<Vec<(String, usize)>> {
+        let conn = self.conn.lock().unwrap();
+        let counts = conn
+            .prepare(
+                "SELECT ac.account_id, count(*) FROM account_contacts ac
+                 JOIN contacts c ON c.id = ac.contact_id
+                 GROUP BY ac.account_id ORDER BY ac.account_id",
+            )?
+            .query_map([], |r| {
+                Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)? as usize))
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(counts)
+    }
+
     fn map_contact_row(row: &rusqlite::Row) -> rusqlite::Result<Contact> {
         Ok(Contact {
             id: row.get(0)?,
@@ -3590,12 +3607,10 @@ mod tests {
         assert_eq!(budi.full_name.as_deref(), Some("Budi"));
         let olivia = archive.get_contact("+447911123456").unwrap().unwrap();
         assert_eq!(olivia.full_name.as_deref(), Some("Olivia Custom"));
-        assert!(
-            archive
-                .get_contact("120363000000000000@g.us")
-                .unwrap()
-                .is_none()
-        );
+        assert!(archive
+            .get_contact("120363000000000000@g.us")
+            .unwrap()
+            .is_none());
         for account in ["sales", "support"] {
             assert_eq!(
                 archive
