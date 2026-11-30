@@ -133,7 +133,8 @@ impl AccountManager {
         let _ = self
             .archive
             .sync_account_contacts(account_id, &session_path);
-        let (engine, event_rx) = WhatsAppEngine::new(session_path, self.archive.clone());
+        let (engine, event_rx) =
+            WhatsAppEngine::new(account_id, session_path, self.archive.clone());
         let engine_clone = Arc::clone(&engine);
         let acc_name = account_id.to_string();
         tokio::spawn(async move {
@@ -327,6 +328,7 @@ impl AccountManager {
             .ok_or_else(|| anyhow!("Account '{}' not found", old_clean))?;
 
         self.archive.rename_managed_account(old_clean, new_clean)?;
+        engine.set_account_id(new_clean);
 
         let old_dir = self.base_data_dir.join("accounts").join(old_clean);
         let new_dir = self.base_data_dir.join("accounts").join(new_clean);

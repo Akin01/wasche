@@ -510,6 +510,15 @@ impl Archive {
             "DELETE FROM contacts WHERE id LIKE '%:_@%' OR id LIKE '%:__@%' OR id LIKE '%@lid' OR phone_number LIKE '%@%';
              DELETE FROM account_contacts WHERE contact_id LIKE '%:_@%' OR contact_id LIKE '%:__@%' OR contact_id LIKE '%@lid' OR phone_number LIKE '%@%';"
         );
+        // Drop account links whose account is not managed (anymore). Engines used to sync every
+        // address book as "default". With no managed accounts yet (a legacy install before its
+        // first start), links are kept; the account manager registers and resyncs them.
+        let _ = connection.execute(
+            "DELETE FROM account_contacts
+             WHERE EXISTS (SELECT 1 FROM managed_accounts)
+               AND account_id NOT IN (SELECT account_id FROM managed_accounts)",
+            [],
+        );
 
         Ok(Self {
             conn: Arc::new(Mutex::new(connection)),
@@ -2162,10 +2171,6 @@ impl Archive {
         Ok(inserted)
     }
 
-    pub fn sync_from_session_db(&self, session_db_path: &Path) -> Result<usize> {
-        self.sync_account_contacts("default", session_db_path)
-    }
-
     /// Lists contacts newest first, optionally narrowed to one account, a search query, and/or
     /// a contact group. Every returned contact carries its `groups`.
     pub fn list_contacts(
@@ -2996,6 +3001,64 @@ fn seed_recipient_contact(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn test_contact_links_belong_to_managed_accounts() {
+        let dir = tempfile::tempdir().unwrap();
+        let session = dir.path().join("session.db");
+        Connection::open(&session)
+            .unwrap()
+            .execute_batch(
+                "CREATE TABLE lid_pn_mapping (lid TEXT, phone_number TEXT);
+                 INSERT INTO lid_pn_mapping VALUES ('1@lid', '628111'), ('2@lid', '628222');",
+            )
+            .unwrap();
+        let link_as_default = |archive: &Archive| {
+            archive
+                .conn
+                .lock()
+                .unwrap()
+                .execute(
+                    "INSERT INTO account_contacts (account_id, contact_id, phone_number)
+                     VALUES ('default', '628111@s.whatsapp.net', '+628111')",
+                    [],
+                )
+                .unwrap();
+        };
+
+        // Links of an account that is not managed go away on the next open.
+        let db = dir.path().join("archive.db");
+        {
+            let archive = Archive::open(&db).unwrap();
+            archive.add_managed_account("Grlossy", 1).unwrap();
+            assert_eq!(
+                archive.sync_account_contacts("Grlossy", &session).unwrap(),
+                2
+            );
+            link_as_default(&archive);
+            assert_eq!(archive.contact_counts_by_account().unwrap().len(), 2);
+        }
+        let archive = Archive::open(&db).unwrap();
+        assert_eq!(
+            archive.contact_counts_by_account().unwrap(),
+            vec![("Grlossy".to_string(), 2)]
+        );
+
+        // Before any account is registered (legacy install), links are kept.
+        let legacy = dir.path().join("legacy.db");
+        {
+            let archive = Archive::open(&legacy).unwrap();
+            archive.sync_account_contacts("Grlossy", &session).unwrap();
+            link_as_default(&archive);
+        }
+        assert_eq!(
+            Archive::open(&legacy)
+                .unwrap()
+                .contact_counts_by_account()
+                .unwrap(),
+            vec![("Grlossy".to_string(), 2), ("default".to_string(), 1)]
+        );
+    }
 
     #[test]
     fn test_campaign_lifecycle() {
