@@ -16,9 +16,9 @@ import {
   PreviewTable,
   createSpreadsheetSource
 } from '../import/ImportFields';
-import { Download } from '../../icons';
+import { ChevronDown, Download } from '../../icons';
 
-/** What a recipients sheet looks like: shown until a file is chosen, and offered as a CSV. */
+/** What a recipients sheet looks like: an example behind a disclosure, also offered as a CSV. */
 const SAMPLE_HEADERS = ['phone', 'name', 'invoice_no', 'amount_due'];
 const SAMPLE_ROWS = [
   ['+44 7700 900123', 'Alice Morgan', 'INV-001', '1250.00'],
@@ -35,66 +35,94 @@ function downloadSample() {
   URL.revokeObjectURL(url);
 }
 
+/**
+ * Collapsed by default: an open example table next to the drop area read as if it were the
+ * user's own data. The toggle and the sample download stay one line until asked for.
+ */
 function FormatExample() {
+  const [open, setOpen] = createSignal(false);
+  const panelId = 'import-format-example';
   const role = (i: number) =>
     i === 0 ? 'Required' : i === 1 ? 'Optional' : `{${SAMPLE_HEADERS[i]}}`;
   return (
-    <div class="rounded-xl border border-[#2a3942] overflow-hidden">
-      <div class="flex items-center justify-between gap-3 px-3 py-2 border-b border-[#2a3942] bg-[#111b21]">
-        <p class="text-[11px] font-semibold uppercase tracking-wider text-[#8696a0] m-0">
-          Expected columns
-        </p>
+    <div>
+      <div class="flex items-center justify-between gap-3">
         <button
           type="button"
-          class="h-6! px-2! rounded-md! text-[11px]! font-medium! flex items-center gap-1.5 bg-transparent! border! border-[#2a3942]! text-[#d1d7db]! hover:text-[#e9edef]! hover:border-[#8696a0]! cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-accent/70"
+          aria-expanded={open() ? 'true' : 'false'}
+          aria-controls={panelId}
+          class="h-7! px-1.5! -ml-1.5! rounded-md! text-xs! font-medium! flex items-center gap-1.5 bg-transparent! border-none! text-[#8696a0]! hover:text-[#e9edef]! cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-accent/70"
+          onClick={() => setOpen(!open())}
+        >
+          <ChevronDown
+            size={13}
+            class={`transition-transform duration-150 ${open() ? '' : '-rotate-90'}`}
+          />
+          Which columns does the file need?
+        </button>
+        <button
+          type="button"
+          class="h-7! px-2! rounded-md! text-xs! font-medium! flex items-center gap-1.5 bg-transparent! border-none! text-[#00a884]! hover:text-[#00c49f]! cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-accent/70"
           onClick={downloadSample}
         >
-          <Download size={11} />
+          <Download size={12} />
           Sample CSV
         </button>
       </div>
-      <div class="overflow-x-auto">
-        <table class="w-full text-[11px] border-collapse">
-          <thead>
-            <tr>
-              <For each={SAMPLE_HEADERS}>
-                {(h, i) => (
-                  <th class="text-left font-normal px-3 pt-2 pb-1.5 border-b border-[#2a3942]/60 whitespace-nowrap">
-                    <span class="block font-mono text-[#e9edef]">{h}</span>
-                    <span
-                      class={`block text-[10px] mt-0.5 ${
-                        i() === 0
-                          ? 'text-[#00a884]'
-                          : i() === 1
-                            ? 'text-[#8696a0]'
-                            : 'font-mono text-[#53bdeb]'
-                      }`}
-                    >
-                      {role(i())}
-                    </span>
-                  </th>
-                )}
-              </For>
-            </tr>
-          </thead>
-          <tbody>
-            <For each={SAMPLE_ROWS}>
-              {(row) => (
+      <Show when={open()}>
+        <div
+          id={panelId}
+          class="mt-2 rounded-xl border border-dashed border-[#2a3942] overflow-hidden animate-fade"
+        >
+          <p class="text-[11px] font-semibold uppercase tracking-wider text-[#8696a0] m-0 px-3 pt-2.5">
+            Example file
+          </p>
+          <div class="overflow-x-auto">
+            <table class="w-full text-[11px] border-collapse">
+              <thead>
                 <tr>
-                  <For each={row}>
-                    {(cell) => <td class="px-3 py-1.5 text-[#aebac1] whitespace-nowrap">{cell}</td>}
+                  <For each={SAMPLE_HEADERS}>
+                    {(h, i) => (
+                      <th class="text-left font-normal px-3 pt-2 pb-1.5 border-b border-[#2a3942]/60 whitespace-nowrap">
+                        <span class="block font-mono text-[#e9edef]">{h}</span>
+                        <span
+                          class={`block text-[10px] mt-0.5 ${
+                            i() === 0
+                              ? 'text-[#00a884]'
+                              : i() === 1
+                                ? 'text-[#8696a0]'
+                                : 'font-mono text-[#53bdeb]'
+                          }`}
+                        >
+                          {role(i())}
+                        </span>
+                      </th>
+                    )}
                   </For>
                 </tr>
-              )}
-            </For>
-          </tbody>
-        </table>
-      </div>
-      <p class="text-[11px] text-[#8696a0] m-0 px-3 py-2 border-t border-[#2a3942]/60 leading-relaxed">
-        Column names can differ; you match them after choosing the file. Every column besides phone
-        and name becomes a template variable, like{' '}
-        <code class="font-mono text-[#53bdeb]">{'{invoice_no}'}</code>.
-      </p>
+              </thead>
+              <tbody>
+                <For each={SAMPLE_ROWS}>
+                  {(row) => (
+                    <tr>
+                      <For each={row}>
+                        {(cell) => (
+                          <td class="px-3 py-1.5 text-[#aebac1] whitespace-nowrap">{cell}</td>
+                        )}
+                      </For>
+                    </tr>
+                  )}
+                </For>
+              </tbody>
+            </table>
+          </div>
+          <p class="text-[11px] text-[#8696a0] m-0 px-3 py-2 border-t border-[#2a3942]/60 leading-relaxed">
+            Column names can differ; you match them after choosing the file. Every column besides
+            phone and name becomes a template variable, like{' '}
+            <code class="font-mono text-[#53bdeb]">{'{invoice_no}'}</code>.
+          </p>
+        </div>
+      </Show>
     </div>
   );
 }
