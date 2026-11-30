@@ -6,7 +6,8 @@ use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
 use crate::account::AccountManager;
-use crate::archive::NewRecipient;
+use crate::archive::{ContactGroup, ContactImportEntry, InvalidPhoneEntry, NewRecipient};
+use crate::import::{ColumnOverrides, ParsedSheet};
 use crate::pacing::normalize_phone_number;
 use crate::sidecar::SidecarHandle;
 use crate::whatsapp::ConnectionStatus;
@@ -43,20 +44,26 @@ impl WascheMcpServer {
         }
     }
 
-    fn bridge_get(&self, path: &str) -> Result<String, String> {
-        use std::io::Read;
+    fn bridge_url(&self, path: &str) -> Result<String, String> {
         let port = self
             .bridge_port
             .ok_or_else(|| "Not in bridge mode".to_string())?;
-        let url = format!("http://127.0.0.1:{}{}", port, path);
-        let agent: ureq::Agent = ureq::config::Config::builder()
+        Ok(format!("http://127.0.0.1:{}{}", port, path))
+    }
+
+    fn bridge_agent() -> ureq::Agent {
+        ureq::config::Config::builder()
             .http_status_as_error(false)
             .build()
-            .into();
-        let mut resp = agent
-            .get(&url)
-            .call()
-            .map_err(|e| format!("Daemon communication failed: {}", e))?;
+            .into()
+    }
+
+    /// Reads a daemon response, turning 4xx/5xx into the daemon's `{"error": ...}` message.
+    fn read_bridge_response(
+        resp: Result<ureq::http::Response<ureq::Body>, ureq::Error>,
+    ) -> Result<String, String> {
+        use std::io::Read;
+        let mut resp = resp.map_err(|e| format!("Daemon communication failed: {}", e))?;
         let mut bytes = Vec::new();
         resp.body_mut()
             .as_reader()
@@ -76,92 +83,176 @@ impl WascheMcpServer {
         String::from_utf8(bytes).map_err(|e| e.to_string())
     }
 
+    fn bridge_get(&self, path: &str) -> Result<String, String> {
+        let url = self.bridge_url(path)?;
+        Self::read_bridge_response(Self::bridge_agent().get(&url).call())
+    }
+
     fn bridge_post_json(&self, path: &str, body: &serde_json::Value) -> Result<String, String> {
-        use std::io::Read;
-        let port = self
-            .bridge_port
-            .ok_or_else(|| "Not in bridge mode".to_string())?;
-        let url = format!("http://127.0.0.1:{}{}", port, path);
+        let url = self.bridge_url(path)?;
         let bytes = serde_json::to_vec(body).map_err(|e| e.to_string())?;
-        let agent: ureq::Agent = ureq::config::Config::builder()
-            .http_status_as_error(false)
-            .build()
-            .into();
-        let mut resp = agent
-            .post(&url)
-            .content_type("application/json")
-            .send(bytes.as_slice())
-            .map_err(|e| format!("Daemon communication failed: {}", e))?;
-        let mut out = Vec::new();
-        resp.body_mut()
-            .as_reader()
-            .read_to_end(&mut out)
-            .map_err(|e| e.to_string())?;
-        if resp.status().is_client_error() || resp.status().is_server_error() {
-            if let Some(err) = serde_json::from_slice::<serde_json::Value>(&out)
-                .ok()
-                .and_then(|val| val.get("error")?.as_str().map(ToString::to_string))
-            {
-                return Err(err);
-            }
-            return Err(
-                String::from_utf8(out).unwrap_or_else(|_| format!("HTTP {}", resp.status()))
-            );
-        }
-        String::from_utf8(out).map_err(|e| e.to_string())
+        Self::read_bridge_response(
+            Self::bridge_agent()
+                .post(&url)
+                .content_type("application/json")
+                .send(bytes.as_slice()),
+        )
     }
 
     fn bridge_put_json(&self, path: &str, body: &serde_json::Value) -> Result<String, String> {
-        use std::io::Read;
-        let port = self
-            .bridge_port
-            .ok_or_else(|| "Not in bridge mode".to_string())?;
-        let url = format!("http://127.0.0.1:{}{}", port, path);
+        let url = self.bridge_url(path)?;
         let bytes = serde_json::to_vec(body).map_err(|e| e.to_string())?;
-        let mut resp = ureq::put(&url)
-            .content_type("application/json")
-            .send(bytes.as_slice())
-            .map_err(|e| format!("Daemon communication failed: {}", e))?;
-        let mut out = Vec::new();
-        resp.body_mut()
-            .as_reader()
-            .read_to_end(&mut out)
-            .map_err(|e| e.to_string())?;
-        String::from_utf8(out).map_err(|e| e.to_string())
+        Self::read_bridge_response(
+            Self::bridge_agent()
+                .put(&url)
+                .content_type("application/json")
+                .send(bytes.as_slice()),
+        )
     }
 
     fn bridge_post_empty(&self, path: &str) -> Result<String, String> {
-        use std::io::Read;
-        let port = self
-            .bridge_port
-            .ok_or_else(|| "Not in bridge mode".to_string())?;
-        let url = format!("http://127.0.0.1:{}{}", port, path);
-        let agent: ureq::Agent = ureq::config::Config::builder()
-            .http_status_as_error(false)
-            .build()
-            .into();
-        let mut resp = agent
-            .post(&url)
-            .send(&[])
-            .map_err(|e| format!("Daemon communication failed: {}", e))?;
-        let mut out = Vec::new();
-        resp.body_mut()
-            .as_reader()
-            .read_to_end(&mut out)
-            .map_err(|e| e.to_string())?;
-        if resp.status().is_client_error() || resp.status().is_server_error() {
-            if let Some(err) = serde_json::from_slice::<serde_json::Value>(&out)
-                .ok()
-                .and_then(|val| val.get("error")?.as_str().map(ToString::to_string))
-            {
-                return Err(err);
-            }
-            return Err(
-                String::from_utf8(out).unwrap_or_else(|_| format!("HTTP {}", resp.status()))
-            );
-        }
-        String::from_utf8(out).map_err(|e| e.to_string())
+        let url = self.bridge_url(path)?;
+        Self::read_bridge_response(Self::bridge_agent().post(&url).send(&[]))
     }
+
+    fn bridge_delete(&self, path: &str) -> Result<String, String> {
+        let url = self.bridge_url(path)?;
+        Self::read_bridge_response(Self::bridge_agent().delete(&url).call())
+    }
+
+    /// Resolves an optional `group_id` / `group_name` pair to a group id in either mode.
+    fn resolve_group(
+        &self,
+        group_id: Option<i64>,
+        group_name: Option<&str>,
+    ) -> Result<Option<i64>, String> {
+        if group_id.is_some() {
+            return Ok(group_id);
+        }
+        let Some(name) = group_name.map(str::trim).filter(|n| !n.is_empty()) else {
+            return Ok(None);
+        };
+        let found = if self.bridge_port.is_some() {
+            let json: serde_json::Value =
+                serde_json::from_str(&self.bridge_get("/api/contact-groups")?)
+                    .map_err(|e| e.to_string())?;
+            json["groups"].as_array().and_then(|groups| {
+                groups
+                    .iter()
+                    .find(|g| {
+                        g["name"]
+                            .as_str()
+                            .is_some_and(|n| n.eq_ignore_ascii_case(name))
+                    })
+                    .and_then(|g| g["id"].as_i64())
+            })
+        } else {
+            self.sidecar
+                .as_ref()
+                .unwrap()
+                .archive()
+                .find_contact_group_by_name(name)
+                .map_err(|e| e.to_string())?
+                .map(|g| g.id)
+        };
+        found
+            .map(Some)
+            .ok_or_else(|| format!("Contact group '{}' not found", name))
+    }
+
+    fn require_group(
+        &self,
+        group_id: Option<i64>,
+        group_name: Option<&str>,
+    ) -> Result<i64, String> {
+        self.resolve_group(group_id, group_name)?
+            .ok_or_else(|| "Provide either group_id or group_name".to_string())
+    }
+}
+
+/// Parses a `{"group": ContactGroup}` daemon response.
+fn group_from_response(json: &str) -> Result<ContactGroup, String> {
+    let val: serde_json::Value = serde_json::from_str(json).map_err(|e| e.to_string())?;
+    serde_json::from_value(val["group"].clone()).map_err(|e| e.to_string())
+}
+
+/// Describes rejected rows, using sheet line numbers when the rows came from a file.
+fn describe_invalid(invalid: &[InvalidPhoneEntry], lines: Option<&[usize]>) -> String {
+    if invalid.is_empty() {
+        return String::new();
+    }
+    const SHOWN: usize = 20;
+    let mut text = format!(" {} invalid row(s) skipped:", invalid.len());
+    for entry in invalid.iter().take(SHOWN) {
+        let label = match lines.and_then(|l| l.get(entry.row)) {
+            Some(line) => format!("line {}", line),
+            None => format!("#{}", entry.row + 1),
+        };
+        text.push_str(&format!(
+            "\n- {}: '{}' ({})",
+            label, entry.phone, entry.reason
+        ));
+    }
+    if invalid.len() > SHOWN {
+        text.push_str(&format!("\n- … and {} more", invalid.len() - SHOWN));
+    }
+    text
+}
+
+fn parse_sheet(
+    file_path: &str,
+    phone_column: Option<&str>,
+    name_column: Option<&str>,
+) -> Result<ParsedSheet, String> {
+    crate::import::parse_file(
+        std::path::Path::new(file_path),
+        ColumnOverrides {
+            phone_column,
+            name_column,
+        },
+    )
+    .map_err(|e| format!("{:#}", e))
+}
+
+fn validated_country_code(raw: Option<&str>) -> Result<Option<String>, String> {
+    match raw.map(str::trim).filter(|c| !c.is_empty()) {
+        Some(code) => crate::pacing::parse_country_code(code)
+            .map(Some)
+            .ok_or_else(|| {
+                format!(
+                    "Invalid default country code '{}' (expected 1-3 digits, e.g. 62)",
+                    code
+                )
+            }),
+        None => Ok(None),
+    }
+}
+
+fn recipients_summary(
+    campaign_id: i64,
+    added: u64,
+    seeded: u64,
+    invalid: &[InvalidPhoneEntry],
+    lines: Option<&[usize]>,
+) -> String {
+    format!(
+        "Added {} recipient(s) to campaign #{} ({} new contact(s) saved to the contacts archive).{}",
+        added,
+        campaign_id,
+        seeded,
+        describe_invalid(invalid, lines)
+    )
+}
+
+/// Parses `{"added", "seeded", "invalid"}` from the daemon's recipients endpoint.
+fn recipients_response(json: &str) -> Result<(u64, u64, Vec<InvalidPhoneEntry>), String> {
+    let val: serde_json::Value = serde_json::from_str(json).map_err(|e| e.to_string())?;
+    let invalid = serde_json::from_value(val["invalid"].clone()).unwrap_or_default();
+    Ok((
+        val["added"].as_u64().unwrap_or(0),
+        val["seeded"].as_u64().unwrap_or(0),
+        invalid,
+    ))
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema, Default)]
@@ -248,6 +339,19 @@ pub struct ListContactsParams {
     pub account_id: Option<String>,
     #[schemars(description = "Maximum number of contacts to return (default: 50)")]
     pub limit: Option<usize>,
+    #[schemars(
+        description = "Number of matching contacts to skip, for paging through large lists (default: 0). The response's `total` is the number of matches."
+    )]
+    #[serde(default)]
+    pub offset: Option<usize>,
+    #[schemars(description = "Optional contact group ID: only list members of this group")]
+    #[serde(default)]
+    pub group_id: Option<i64>,
+    #[schemars(
+        description = "Optional contact group name (case-insensitive): only list members of this group. Ignored when group_id is given."
+    )]
+    #[serde(default)]
+    pub group_name: Option<String>,
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
@@ -277,7 +381,7 @@ pub struct ScheduleBroadcastParams {
     #[schemars(description = "Descriptive campaign name")]
     pub name: String,
     #[schemars(
-        description = "Message template supporting {{name}}, {{phone}}, and custom variables"
+        description = "Message template supporting {name}, {first_name}, {phone}, and custom variables such as {invoice_no}"
     )]
     pub template: String,
     #[schemars(description = "List of recipient targets")]
@@ -335,7 +439,7 @@ pub struct UpdateCampaignTemplateParams {
     #[schemars(description = "ID of the broadcast campaign")]
     pub campaign_id: i64,
     #[schemars(
-        description = "New message template content supporting {{name}}, {{phone}}, and custom variables"
+        description = "New message template content supporting {name}, {first_name}, {phone}, and custom variables such as {invoice_no}"
     )]
     pub template: String,
 }
@@ -363,8 +467,24 @@ pub struct PairWithPhoneParams {
 pub struct AddCampaignRecipientsParams {
     #[schemars(description = "ID of the broadcast campaign")]
     pub campaign_id: i64,
-    #[schemars(description = "List of recipient targets to add")]
-    pub recipients: Vec<RecipientInput>,
+    #[schemars(
+        description = "Optional list of recipient targets to add. Required unless group_id or group_name is given."
+    )]
+    #[serde(default)]
+    pub recipients: Option<Vec<RecipientInput>>,
+    #[schemars(description = "Optional contact group ID whose members are all queued")]
+    #[serde(default)]
+    pub group_id: Option<i64>,
+    #[schemars(
+        description = "Optional contact group name (case-insensitive) whose members are all queued"
+    )]
+    #[serde(default)]
+    pub group_name: Option<String>,
+    #[schemars(
+        description = "Optional default country dialing code (e.g. '62', '1', '44') applied to local numbers that start with a trunk 0 (e.g. '0812...')"
+    )]
+    #[serde(default)]
+    pub default_country_code: Option<String>,
 }
 
 #[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
@@ -421,6 +541,12 @@ pub struct GetContactAvatarParams {
 
 #[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
 pub struct ListCampaignRunsParams {
+    #[schemars(description = "ID of the broadcast campaign")]
+    pub campaign_id: i64,
+}
+
+#[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
+pub struct CampaignIdParams {
     #[schemars(description = "ID of the broadcast campaign")]
     pub campaign_id: i64,
 }
@@ -505,6 +631,148 @@ pub struct CampaignSenderParams {
         description = "Account ID identifier to add or remove (e.g. 'Grlossy', 'sales', 'support')"
     )]
     pub account_id: String,
+}
+
+#[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
+pub struct CreateContactGroupParams {
+    #[schemars(description = "Unique group name (e.g. 'VIP Clients', 'October Leads')")]
+    pub name: String,
+    #[schemars(description = "Optional description of the group")]
+    #[serde(default)]
+    pub description: Option<String>,
+    #[schemars(
+        description = "Optional badge color as a hex value like '#53bdeb'; omitted picks one automatically"
+    )]
+    #[serde(default)]
+    pub color: Option<String>,
+}
+
+#[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
+pub struct UpdateContactGroupParams {
+    #[schemars(description = "ID of the group to update (or use group_name)")]
+    #[serde(default)]
+    pub group_id: Option<i64>,
+    #[schemars(description = "Current name of the group to update (case-insensitive)")]
+    #[serde(default)]
+    pub group_name: Option<String>,
+    #[schemars(description = "Optional new unique name for the group")]
+    #[serde(default)]
+    pub new_name: Option<String>,
+    #[schemars(description = "Optional new description; an empty string clears it")]
+    #[serde(default)]
+    pub description: Option<String>,
+    #[schemars(
+        description = "Optional new badge color as a hex value like '#53bdeb'; an empty string goes back to the automatic color"
+    )]
+    #[serde(default)]
+    pub color: Option<String>,
+}
+
+#[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
+pub struct ContactGroupRefParams {
+    #[schemars(description = "ID of the contact group (or use group_name)")]
+    #[serde(default)]
+    pub group_id: Option<i64>,
+    #[schemars(description = "Name of the contact group (case-insensitive)")]
+    #[serde(default)]
+    pub group_name: Option<String>,
+}
+
+#[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
+pub struct ContactGroupMembersParams {
+    #[schemars(description = "ID of the contact group (or use group_name)")]
+    #[serde(default)]
+    pub group_id: Option<i64>,
+    #[schemars(description = "Name of the contact group (case-insensitive)")]
+    #[serde(default)]
+    pub group_name: Option<String>,
+    #[schemars(
+        description = "Contacts to add or remove, each a WhatsApp JID / contact ID (e.g. '628123456789@s.whatsapp.net') or an international phone number (e.g. '+628123456789'). Unknown phone numbers are created as contacts when adding."
+    )]
+    pub contacts: Vec<String>,
+}
+
+#[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
+pub struct DeleteContactsParams {
+    #[schemars(
+        description = "Contacts to delete from the contacts archive, each a WhatsApp JID / contact ID (e.g. '628123456789@s.whatsapp.net') or an international phone number (e.g. '+628123456789')."
+    )]
+    pub contacts: Vec<String>,
+}
+
+#[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
+pub struct ImportContactInput {
+    #[schemars(
+        description = "Phone number, international (e.g. +14155552671) or local with default_country_code"
+    )]
+    pub phone: String,
+    #[schemars(description = "Optional contact name; saved as the contact's custom name")]
+    #[serde(default)]
+    pub name: Option<String>,
+}
+
+#[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
+pub struct ImportContactsParams {
+    #[schemars(
+        description = "Local path to a .csv, .xlsx, or .xls file whose first row holds column headers (or use 'contacts')"
+    )]
+    #[serde(default)]
+    pub file_path: Option<String>,
+    #[schemars(description = "Inline list of contacts to import (or use 'file_path')")]
+    #[serde(default)]
+    pub contacts: Option<Vec<ImportContactInput>>,
+    #[schemars(
+        description = "Optional header of the phone column in the file; auto-detected (phone, phone_number, mobile, whatsapp, msisdn, tel, ...) when omitted"
+    )]
+    #[serde(default)]
+    pub phone_column: Option<String>,
+    #[schemars(
+        description = "Optional header of the name column in the file; auto-detected (name, full_name, display_name, first_name, ...) when omitted"
+    )]
+    #[serde(default)]
+    pub name_column: Option<String>,
+    #[schemars(
+        description = "Optional default country dialing code (e.g. '62', '1', '44') for local numbers starting with a trunk 0 (e.g. '0812...')"
+    )]
+    #[serde(default)]
+    pub default_country_code: Option<String>,
+    #[schemars(description = "Optional managed account ID to link the imported contacts to")]
+    #[serde(default)]
+    pub account_id: Option<String>,
+    #[schemars(description = "Optional existing contact group ID to add the imported contacts to")]
+    #[serde(default)]
+    pub group_id: Option<i64>,
+    #[schemars(
+        description = "Optional existing contact group name to add the imported contacts to"
+    )]
+    #[serde(default)]
+    pub group_name: Option<String>,
+    #[schemars(
+        description = "Optional name of a NEW contact group to create and add the imported contacts to (cannot be combined with group_id/group_name)"
+    )]
+    #[serde(default)]
+    pub new_group_name: Option<String>,
+}
+
+#[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
+pub struct ImportCampaignRecipientsParams {
+    #[schemars(description = "ID of the broadcast campaign")]
+    pub campaign_id: i64,
+    #[schemars(
+        description = "Local path to a .csv, .xlsx, or .xls file whose first row holds column headers. Columns other than phone and name become template variables (e.g. 'Invoice No' -> {invoice_no})."
+    )]
+    pub file_path: String,
+    #[schemars(description = "Optional header of the phone column; auto-detected when omitted")]
+    #[serde(default)]
+    pub phone_column: Option<String>,
+    #[schemars(description = "Optional header of the name column; auto-detected when omitted")]
+    #[serde(default)]
+    pub name_column: Option<String>,
+    #[schemars(
+        description = "Optional default country dialing code (e.g. '62', '1', '44') for local numbers starting with a trunk 0"
+    )]
+    #[serde(default)]
+    pub default_country_code: Option<String>,
 }
 
 #[tool_router(server_handler)]
@@ -1041,34 +1309,70 @@ impl WascheMcpServer {
         ))
     }
 
-    #[tool(description = "Search or list contacts stored in the WhatsApp archive.")]
+    #[tool(
+        description = "Search or list contacts stored in the WhatsApp archive, optionally filtered by account and/or contact group (group_id or group_name). Returns `contacts` (each with the groups it belongs to) and `total` matches; page with limit and offset."
+    )]
     pub async fn whatsapp_list_contacts(
         &self,
         Parameters(params): Parameters<ListContactsParams>,
     ) -> Result<String, String> {
+        let limit = params.limit.unwrap_or(50);
+        let offset = params.offset.unwrap_or(0);
+        let group_id = self.resolve_group(params.group_id, params.group_name.as_deref())?;
         if self.bridge_port.is_some() {
-            let limit = params.limit.unwrap_or(50);
-            let q = params.query.as_deref().unwrap_or("");
-            let acc = params.account_id.as_deref().unwrap_or("");
-            let path = format!(
-                "/api/contacts?limit={}&query={}&account_id={}",
-                limit, q, acc
+            let mut path = format!(
+                "/api/contacts?limit={}&offset={}&query={}&account_id={}",
+                limit,
+                offset,
+                crate::web::percent_encode_str(params.query.as_deref().unwrap_or("")),
+                crate::web::percent_encode_str(params.account_id.as_deref().unwrap_or(""))
             );
+            if let Some(id) = group_id {
+                path.push_str(&format!("&group_id={}", id));
+            }
             return self.bridge_get(&path);
         }
-        let sidecar = self.sidecar.as_ref().unwrap();
-        let limit = params.limit.unwrap_or(50);
-        let contacts = sidecar
-            .archive()
-            .list_contacts(
-                params.account_id.as_deref(),
-                params.query.as_deref(),
-                limit,
-                0,
-            )
+        let archive = self.sidecar.as_ref().unwrap().archive();
+        let account_id = params.account_id.as_deref().filter(|a| !a.is_empty());
+        let query = params.query.as_deref().filter(|q| !q.is_empty());
+        let contacts = archive
+            .list_contacts(account_id, query, group_id, limit, offset)
             .map_err(|e| format!("Database error querying contacts: {}", e))?;
+        let total = archive
+            .get_contacts_count(account_id, query, group_id)
+            .map_err(|e| format!("Database error counting contacts: {}", e))?;
 
-        serde_json::to_string_pretty(&contacts).map_err(|e| e.to_string())
+        // Same shape as `GET /api/contacts`, so direct and bridge mode answer alike.
+        serde_json::to_string_pretty(&serde_json::json!({
+            "contacts": contacts,
+            "total": total,
+            "account_id": account_id.unwrap_or("all"),
+        }))
+        .map_err(|e| e.to_string())
+    }
+
+    #[tool(
+        description = "List the WhatsApp accounts that have contacts in the archive, with how many contacts each one has."
+    )]
+    pub async fn whatsapp_list_contact_accounts(&self) -> Result<String, String> {
+        if self.bridge_port.is_some() {
+            return self.bridge_get("/api/contacts/accounts");
+        }
+        let counts = self
+            .sidecar
+            .as_ref()
+            .unwrap()
+            .archive()
+            .contact_counts_by_account()
+            .map_err(|e| format!("Database error counting contacts: {}", e))?;
+        let accounts: Vec<_> = counts
+            .into_iter()
+            .map(|(account_id, contact_count)| {
+                serde_json::json!({ "account_id": account_id, "contact_count": contact_count })
+            })
+            .collect();
+        serde_json::to_string_pretty(&serde_json::json!({ "accounts": accounts }))
+            .map_err(|e| e.to_string())
     }
 
     #[tool(
@@ -1452,61 +1756,94 @@ impl WascheMcpServer {
         ))
     }
 
-    #[tool(description = "Add target recipient contacts to an existing broadcast campaign.")]
+    #[tool(
+        description = "Add target recipients to an existing broadcast campaign: an explicit recipient list and/or every member of a contact group (group_id or group_name). Valid recipients are also saved to the contacts archive; invalid phone numbers are reported and skipped."
+    )]
     pub async fn whatsapp_add_campaign_recipients(
         &self,
         Parameters(params): Parameters<AddCampaignRecipientsParams>,
     ) -> Result<String, String> {
-        if params.recipients.is_empty() {
-            return Err("Recipient list cannot be empty".to_string());
+        let recipients = params.recipients.unwrap_or_default();
+        let has_group = params.group_id.is_some()
+            || params
+                .group_name
+                .as_deref()
+                .is_some_and(|n| !n.trim().is_empty());
+        if recipients.is_empty() && !has_group {
+            return Err(
+                "Provide a non-empty recipients list or a group_id / group_name".to_string(),
+            );
         }
+        let country_code = validated_country_code(params.default_country_code.as_deref())?;
+        let group_id = self.resolve_group(params.group_id, params.group_name.as_deref())?;
+
         if self.bridge_port.is_some() {
             let body = serde_json::json!({
-                "recipients": params.recipients.into_iter().map(|r| {
+                "recipients": recipients.into_iter().map(|r| {
                     serde_json::json!({
                         "phone_number": r.phone,
                         "display_name": r.name,
                         "custom_fields": r.custom_fields
                     })
-                }).collect::<Vec<_>>()
+                }).collect::<Vec<_>>(),
+                "group_id": group_id,
+                "default_country_code": country_code,
             });
-            let _ = self.bridge_post_json(
+            let json = self.bridge_post_json(
                 &format!("/api/campaigns/{}/recipients", params.campaign_id),
                 &body,
             )?;
-            return Ok(format!(
-                "Added recipients to campaign #{}.",
-                params.campaign_id
+            let (added, seeded, invalid) = recipients_response(&json)?;
+            return Ok(recipients_summary(
+                params.campaign_id,
+                added,
+                seeded,
+                &invalid,
+                None,
             ));
         }
+
         let sidecar = self.sidecar.as_ref().unwrap();
-        let mut normalized = Vec::with_capacity(params.recipients.len());
-        for (i, r) in params.recipients.into_iter().enumerate() {
-            let (phone_e164, jid) = match normalize_phone_number(&r.phone) {
-                Some(res) => res,
-                None => {
-                    return Err(format!(
-                        "Recipient #{}: Invalid phone number '{}'",
-                        i + 1,
-                        r.phone
-                    ));
+        let mut queued = Vec::with_capacity(recipients.len());
+        let mut invalid = Vec::new();
+        let mut seen = std::collections::HashSet::new();
+        for (row, r) in recipients.into_iter().enumerate() {
+            match crate::import::prepare_recipient(
+                &r.phone,
+                "",
+                r.name,
+                r.custom_fields.map(custom_fields_to_json),
+                country_code.as_deref(),
+            ) {
+                Ok(recipient) => {
+                    if seen.insert(recipient.jid.clone()) {
+                        queued.push(recipient);
+                    }
                 }
-            };
-            normalized.push(NewRecipient {
-                jid,
-                phone_number: phone_e164,
-                display_name: r.name,
-                custom_fields_json: r.custom_fields.map(|v| v.to_string()),
-            });
+                Err(reason) => invalid.push(InvalidPhoneEntry {
+                    row,
+                    phone: r.phone,
+                    reason,
+                }),
+            }
         }
-        sidecar
-            .add_campaign_recipients(params.campaign_id, &normalized)
+        if let Some(gid) = group_id {
+            let members = sidecar
+                .archive()
+                .group_members_as_recipients(gid)
+                .map_err(|e| e.to_string())?;
+            queued.extend(members.into_iter().filter(|r| seen.insert(r.jid.clone())));
+        }
+        let outcome = sidecar
+            .add_campaign_recipients(params.campaign_id, &queued)
             .await
             .map_err(|e| e.to_string())?;
-        Ok(format!(
-            "Added {} recipient(s) to campaign #{}.",
-            normalized.len(),
-            params.campaign_id
+        Ok(recipients_summary(
+            params.campaign_id,
+            outcome.added as u64,
+            outcome.seeded as u64,
+            &invalid,
+            None,
         ))
     }
 
@@ -1728,6 +2065,40 @@ impl WascheMcpServer {
             .list_runs_for_campaign(params.campaign_id)
             .map_err(|e| e.to_string())?;
         serde_json::to_string_pretty(&runs).map_err(|e| e.to_string())
+    }
+
+    #[tool(
+        description = "List the template variables a campaign can use: the built-in {name}, {first_name}, {phone} and {jid}, plus every imported column its recipients carry (e.g. {invoice_no}). Use them in whatsapp_update_campaign_template."
+    )]
+    pub async fn whatsapp_list_campaign_variables(
+        &self,
+        Parameters(params): Parameters<CampaignIdParams>,
+    ) -> Result<String, String> {
+        let fields: Vec<String> = if self.bridge_port.is_some() {
+            let json = self.bridge_get(&format!(
+                "/api/campaigns/{}/custom-fields",
+                params.campaign_id
+            ))?;
+            let val: serde_json::Value = serde_json::from_str(&json).map_err(|e| e.to_string())?;
+            serde_json::from_value(val["fields"].clone()).map_err(|e| e.to_string())?
+        } else {
+            let archive = self.sidecar.as_ref().unwrap().archive();
+            if archive
+                .get_campaign(params.campaign_id)
+                .map_err(|e| e.to_string())?
+                .is_none()
+            {
+                return Err(format!("Campaign #{} not found", params.campaign_id));
+            }
+            archive
+                .campaign_custom_field_keys(params.campaign_id)
+                .map_err(|e| e.to_string())?
+        };
+        serde_json::to_string_pretty(&serde_json::json!({
+            "builtin": ["name", "first_name", "phone", "jid"],
+            "fields": fields,
+        }))
+        .map_err(|e| e.to_string())
     }
 
     #[tool(
@@ -2042,6 +2413,440 @@ impl WascheMcpServer {
             "Removed sender account '{}' from campaign #{}. Active sender pool: {}.",
             params.account_id, params.campaign_id, pool
         ))
+    }
+
+    #[tool(description = "List all contact groups with their member counts.")]
+    pub async fn whatsapp_list_contact_groups(&self) -> Result<String, String> {
+        if self.bridge_port.is_some() {
+            return self.bridge_get("/api/contact-groups");
+        }
+        let groups = self
+            .sidecar
+            .as_ref()
+            .unwrap()
+            .archive()
+            .list_contact_groups()
+            .map_err(|e| e.to_string())?;
+        serde_json::to_string_pretty(&serde_json::json!({ "groups": groups }))
+            .map_err(|e| e.to_string())
+    }
+
+    #[tool(
+        description = "Create a new named contact group (e.g. 'VIP Clients') for segmenting contacts and targeting campaigns. Names are unique (case-insensitive)."
+    )]
+    pub async fn whatsapp_create_contact_group(
+        &self,
+        Parameters(params): Parameters<CreateContactGroupParams>,
+    ) -> Result<String, String> {
+        let group = if self.bridge_port.is_some() {
+            let body = serde_json::json!({
+                "name": params.name,
+                "description": params.description,
+                "color": params.color,
+            });
+            group_from_response(&self.bridge_post_json("/api/contact-groups", &body)?)?
+        } else {
+            self.sidecar
+                .as_ref()
+                .unwrap()
+                .archive()
+                .create_contact_group(
+                    &params.name,
+                    params.description.as_deref(),
+                    params.color.as_deref(),
+                    now_secs(),
+                )
+                .map_err(|e| e.to_string())?
+        };
+        Ok(format!(
+            "Created contact group #{} '{}'.",
+            group.id, group.name
+        ))
+    }
+
+    #[tool(
+        description = "Rename a contact group, change its description, and/or set its badge color."
+    )]
+    pub async fn whatsapp_update_contact_group(
+        &self,
+        Parameters(params): Parameters<UpdateContactGroupParams>,
+    ) -> Result<String, String> {
+        if params.new_name.is_none() && params.description.is_none() && params.color.is_none() {
+            return Err("Provide new_name, description and/or color to update".to_string());
+        }
+        let group_id = self.require_group(params.group_id, params.group_name.as_deref())?;
+        let group = if self.bridge_port.is_some() {
+            let mut body = serde_json::Map::new();
+            if let Some(name) = &params.new_name {
+                body.insert("name".to_string(), name.clone().into());
+            }
+            if let Some(description) = &params.description {
+                body.insert("description".to_string(), description.clone().into());
+            }
+            if let Some(color) = &params.color {
+                body.insert("color".to_string(), color.clone().into());
+            }
+            group_from_response(&self.bridge_put_json(
+                &format!("/api/contact-groups/{}", group_id),
+                &serde_json::Value::Object(body),
+            )?)?
+        } else {
+            self.sidecar
+                .as_ref()
+                .unwrap()
+                .archive()
+                .update_contact_group(
+                    group_id,
+                    params.new_name.as_deref(),
+                    params.description.as_deref(),
+                    params.color.as_deref(),
+                    now_secs(),
+                )
+                .map_err(|e| e.to_string())?
+        };
+        Ok(format!(
+            "Updated contact group #{} ('{}', {} member(s)).",
+            group.id, group.name, group.member_count
+        ))
+    }
+
+    #[tool(
+        description = "Delete a contact group. Only the group and its memberships are removed; the contacts themselves are kept."
+    )]
+    pub async fn whatsapp_delete_contact_group(
+        &self,
+        Parameters(params): Parameters<ContactGroupRefParams>,
+    ) -> Result<String, String> {
+        let group_id = self.require_group(params.group_id, params.group_name.as_deref())?;
+        if self.bridge_port.is_some() {
+            self.bridge_delete(&format!("/api/contact-groups/{}", group_id))?;
+        } else {
+            self.sidecar
+                .as_ref()
+                .unwrap()
+                .archive()
+                .delete_contact_group(group_id)
+                .map_err(|e| e.to_string())?;
+        }
+        Ok(format!(
+            "Deleted contact group #{}. Its contacts were kept.",
+            group_id
+        ))
+    }
+
+    #[tool(
+        description = "Assign contacts to a contact group (by group_id or group_name). Contacts may be given as JIDs / contact IDs or phone numbers; unknown phone numbers are added to the contacts archive."
+    )]
+    pub async fn whatsapp_add_contacts_to_group(
+        &self,
+        Parameters(params): Parameters<ContactGroupMembersParams>,
+    ) -> Result<String, String> {
+        self.change_group_members(params, true)
+    }
+
+    #[tool(
+        description = "Remove contacts (by JID / contact ID or phone number) from a contact group (by group_id or group_name)."
+    )]
+    pub async fn whatsapp_remove_contacts_from_group(
+        &self,
+        Parameters(params): Parameters<ContactGroupMembersParams>,
+    ) -> Result<String, String> {
+        self.change_group_members(params, false)
+    }
+
+    #[tool(
+        description = "Delete contacts (by JID / contact ID or phone number) from the contacts archive, with their account links and group memberships. Campaign recipients already queued are kept. Contacts from a linked phone's address book come back on the next sync or message."
+    )]
+    pub async fn whatsapp_delete_contacts(
+        &self,
+        Parameters(params): Parameters<DeleteContactsParams>,
+    ) -> Result<String, String> {
+        let contacts: Vec<String> = params
+            .contacts
+            .into_iter()
+            .map(|c| c.trim().to_string())
+            .filter(|c| !c.is_empty())
+            .collect();
+        if contacts.is_empty() {
+            return Err("Contacts list cannot be empty".to_string());
+        }
+        let (deleted, unresolved) = if self.bridge_port.is_some() {
+            let json = self.bridge_post_json(
+                "/api/contacts/delete",
+                &serde_json::json!({ "contact_ids": contacts }),
+            )?;
+            let val: serde_json::Value = serde_json::from_str(&json).map_err(|e| e.to_string())?;
+            (
+                val["deleted"].as_u64().unwrap_or(0) as usize,
+                serde_json::from_value::<Vec<String>>(val["unresolved"].clone())
+                    .unwrap_or_default(),
+            )
+        } else {
+            let deletion = self
+                .sidecar
+                .as_ref()
+                .unwrap()
+                .archive()
+                .delete_contacts(&contacts)
+                .map_err(|e| e.to_string())?;
+            (deletion.deleted, deletion.unresolved)
+        };
+        let mut message = format!("Deleted {} contact(s).", deleted);
+        if !unresolved.is_empty() {
+            message.push_str(&format!(
+                " Not matched to any contact: {}.",
+                unresolved.join(", ")
+            ));
+        }
+        Ok(message)
+    }
+
+    #[tool(
+        description = "Import contacts from a local .csv / .xlsx / .xls file (phone and name columns auto-detected or given) or from an inline list. Numbers in any international format are normalized; local numbers starting with 0 need default_country_code. Optionally link them to an account and add them to an existing group (group_id / group_name) or a new group (new_group_name)."
+    )]
+    pub async fn whatsapp_import_contacts(
+        &self,
+        Parameters(params): Parameters<ImportContactsParams>,
+    ) -> Result<String, String> {
+        let (entries, lines, source) = match (&params.file_path, params.contacts) {
+            (Some(path), None) => {
+                let sheet = parse_sheet(
+                    path,
+                    params.phone_column.as_deref(),
+                    params.name_column.as_deref(),
+                )?;
+                let source = format!(
+                    " from '{}' (phone column '{}', name column '{}')",
+                    path,
+                    sheet.phone_column,
+                    sheet.name_column.as_deref().unwrap_or("none")
+                );
+                let lines: Vec<usize> = sheet.rows.iter().map(|r| r.line).collect();
+                (sheet.contact_entries(), Some(lines), source)
+            }
+            (None, Some(contacts)) => (
+                contacts
+                    .into_iter()
+                    .map(|c| ContactImportEntry {
+                        phone_number: c.phone,
+                        name: c.name,
+                    })
+                    .collect::<Vec<_>>(),
+                None,
+                String::new(),
+            ),
+            (Some(_), Some(_)) => {
+                return Err("Provide either file_path or contacts, not both".to_string());
+            }
+            (None, None) => return Err("Provide file_path or a contacts list".to_string()),
+        };
+        let new_group_name = params.new_group_name.filter(|n| !n.trim().is_empty());
+        let group_id = self.resolve_group(params.group_id, params.group_name.as_deref())?;
+        if group_id.is_some() && new_group_name.is_some() {
+            return Err(
+                "new_group_name cannot be combined with group_id or group_name".to_string(),
+            );
+        }
+
+        let result = if self.bridge_port.is_some() {
+            let body = serde_json::json!({
+                "contacts": entries,
+                "default_country_code": params.default_country_code,
+                "account_id": params.account_id,
+                "group_id": group_id,
+                "new_group_name": new_group_name,
+            });
+            let json = self.bridge_post_json("/api/contacts/import", &body)?;
+            serde_json::from_str::<crate::archive::ContactImportResult>(&json)
+                .map_err(|e| e.to_string())?
+        } else {
+            let options = crate::archive::ContactImportOptions {
+                default_country_code: params.default_country_code,
+                account_id: params.account_id,
+                group_id,
+                new_group_name,
+            };
+            self.sidecar
+                .as_ref()
+                .unwrap()
+                .archive()
+                .import_contacts(&entries, &options, now_secs())
+                .map_err(|e| e.to_string())?
+        };
+
+        let group_note = result
+            .group
+            .as_ref()
+            .map(|g| {
+                format!(
+                    " Added to contact group #{} '{}' (now {} member(s)).",
+                    g.id, g.name, g.member_count
+                )
+            })
+            .unwrap_or_default();
+        Ok(format!(
+            "Imported {} contact(s){}.{}{}",
+            result.imported,
+            source,
+            group_note,
+            describe_invalid(&result.invalid, lines.as_deref())
+        ))
+    }
+
+    #[tool(
+        description = "Import campaign recipients from a local .csv / .xlsx / .xls file. Phone and name columns are auto-detected (or given); every other column is stored as a per-recipient template variable using its snake_case header (e.g. 'Invoice No' -> {invoice_no}). Recipients are also saved to the contacts archive."
+    )]
+    pub async fn whatsapp_import_campaign_recipients(
+        &self,
+        Parameters(params): Parameters<ImportCampaignRecipientsParams>,
+    ) -> Result<String, String> {
+        let country_code = validated_country_code(params.default_country_code.as_deref())?;
+        let sheet = parse_sheet(
+            &params.file_path,
+            params.phone_column.as_deref(),
+            params.name_column.as_deref(),
+        )?;
+        let lines: Vec<usize> = sheet.rows.iter().map(|r| r.line).collect();
+        let custom_json = |fields: &serde_json::Map<String, serde_json::Value>| {
+            (!fields.is_empty()).then(|| serde_json::Value::Object(fields.clone()).to_string())
+        };
+
+        let (added, seeded, invalid) = if self.bridge_port.is_some() {
+            let body = serde_json::json!({
+                "recipients": sheet.rows.iter().map(|row| serde_json::json!({
+                    "phone_number": row.phone,
+                    "display_name": row.name,
+                    "custom_fields_json": custom_json(&row.custom_fields),
+                })).collect::<Vec<_>>(),
+                "default_country_code": country_code,
+            });
+            recipients_response(&self.bridge_post_json(
+                &format!("/api/campaigns/{}/recipients", params.campaign_id),
+                &body,
+            )?)?
+        } else {
+            let mut queued = Vec::with_capacity(sheet.rows.len());
+            let mut invalid = Vec::new();
+            let mut seen = std::collections::HashSet::new();
+            for (row_index, row) in sheet.rows.iter().enumerate() {
+                match crate::import::prepare_recipient(
+                    &row.phone,
+                    "",
+                    row.name.clone(),
+                    custom_json(&row.custom_fields),
+                    country_code.as_deref(),
+                ) {
+                    Ok(recipient) => {
+                        if seen.insert(recipient.jid.clone()) {
+                            queued.push(recipient);
+                        }
+                    }
+                    Err(reason) => invalid.push(InvalidPhoneEntry {
+                        row: row_index,
+                        phone: row.phone.clone(),
+                        reason,
+                    }),
+                }
+            }
+            let outcome = self
+                .sidecar
+                .as_ref()
+                .unwrap()
+                .add_campaign_recipients(params.campaign_id, &queued)
+                .await
+                .map_err(|e| e.to_string())?;
+            (outcome.added as u64, outcome.seeded as u64, invalid)
+        };
+
+        let mut summary =
+            recipients_summary(params.campaign_id, added, seeded, &invalid, Some(&lines));
+        let tags: Vec<String> = sheet
+            .headers
+            .iter()
+            .filter(|h| **h != sheet.phone_column && Some(*h) != sheet.name_column.as_ref())
+            .map(|h| format!("{{{h}}}"))
+            .collect();
+        summary.push_str(&format!(
+            "\nColumns: phone '{}', name '{}'.",
+            sheet.phone_column,
+            sheet.name_column.as_deref().unwrap_or("none")
+        ));
+        if !tags.is_empty() {
+            summary.push_str(&format!(" Template variables: {}.", tags.join(", ")));
+        }
+        Ok(summary)
+    }
+}
+
+impl WascheMcpServer {
+    fn change_group_members(
+        &self,
+        params: ContactGroupMembersParams,
+        adding: bool,
+    ) -> Result<String, String> {
+        let contacts: Vec<String> = params
+            .contacts
+            .into_iter()
+            .map(|c| c.trim().to_string())
+            .filter(|c| !c.is_empty())
+            .collect();
+        if contacts.is_empty() {
+            return Err("Contacts list cannot be empty".to_string());
+        }
+        let group_id = self.require_group(params.group_id, params.group_name.as_deref())?;
+        let (changed, unresolved) = if self.bridge_port.is_some() {
+            let path = if adding {
+                format!("/api/contact-groups/{}/members", group_id)
+            } else {
+                format!("/api/contact-groups/{}/members/delete", group_id)
+            };
+            let json =
+                self.bridge_post_json(&path, &serde_json::json!({ "contact_ids": contacts }))?;
+            let val: serde_json::Value = serde_json::from_str(&json).map_err(|e| e.to_string())?;
+            (
+                val[if adding { "added" } else { "removed" }]
+                    .as_u64()
+                    .unwrap_or(0) as usize,
+                serde_json::from_value::<Vec<String>>(val["unresolved"].clone())
+                    .unwrap_or_default(),
+            )
+        } else {
+            let archive = self.sidecar.as_ref().unwrap().archive();
+            let change = if adding {
+                archive.add_contacts_to_group(group_id, &contacts, now_secs())
+            } else {
+                archive.remove_contacts_from_group(group_id, &contacts, now_secs())
+            }
+            .map_err(|e| e.to_string())?;
+            (change.changed, change.unresolved)
+        };
+        let mut message = if adding {
+            format!("Added {} contact(s) to group #{}.", changed, group_id)
+        } else {
+            format!("Removed {} contact(s) from group #{}.", changed, group_id)
+        };
+        if !unresolved.is_empty() {
+            message.push_str(&format!(
+                " Not matched to any contact: {}.",
+                unresolved.join(", ")
+            ));
+        }
+        Ok(message)
+    }
+}
+
+fn now_secs() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs() as i64
+}
+
+/// Stores a `custom_fields` value as JSON text; a JSON string is taken as already-encoded JSON.
+fn custom_fields_to_json(value: serde_json::Value) -> String {
+    match value {
+        serde_json::Value::String(s) => s,
+        other => other.to_string(),
     }
 }
 

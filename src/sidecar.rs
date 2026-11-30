@@ -484,23 +484,26 @@ impl SidecarHandle {
             .list_recipients_for_campaign(campaign_id, query, status, limit, offset)
     }
 
+    /// Queues recipients and auto-seeds them into the contacts archive.
     pub async fn add_campaign_recipients(
         &self,
         campaign_id: i64,
         recipients: &[crate::archive::NewRecipient],
-    ) -> Result<()> {
+    ) -> Result<crate::archive::AddRecipientsOutcome> {
         let _ = self
             .archive
             .get_campaign(campaign_id)?
             .ok_or_else(|| anyhow!("Campaign #{} not found", campaign_id))?;
 
-        self.archive.add_recipients(campaign_id, recipients)?;
+        let outcome = self.archive.add_recipients(campaign_id, recipients)?;
         info!(
-            "Added {} recipients to campaign #{}",
+            "Added {} of {} recipients to campaign #{} ({} new contacts seeded)",
+            outcome.added,
             recipients.len(),
-            campaign_id
+            campaign_id,
+            outcome.seeded
         );
-        Ok(())
+        Ok(outcome)
     }
 
     pub async fn delete_campaign_recipients(

@@ -327,6 +327,21 @@ export const FileText = createIcon([
     }
   ]
 ]);
+export const ShieldCheck = createIcon([
+  [
+    'path',
+    {
+      d: 'M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z',
+      key: 'oel41y'
+    }
+  ],
+  ['path', { d: 'm9 12 2 2 4-4', key: 'dzmm74' }]
+]);
+export const Download = createIcon([
+  ['path', { d: 'M12 15V3', key: 'm9g1x1' }],
+  ['path', { d: 'M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4', key: 'ih7n3h' }],
+  ['path', { d: 'm7 10 5 5 5-5', key: 'brsn70' }]
+]);
 export const FileUp = createIcon([
   [
     'path',
@@ -1409,3 +1424,31 @@ export const Zap = createIcon([
   ]
 ]);
 export const ImageIcon = Image;
+export const PanelLeftClose = createIcon([
+  ['rect', { width: '18', height: '18', x: '3', y: '3', rx: '2', key: 'afitv7' }],
+  ['path', { d: 'M9 3v18', key: 'fh3hqa' }],
+  ['path', { d: 'm16 15-3-3 3-3', key: '14y99z' }]
+]);
+export const PanelLeftOpen = createIcon([
+  ['rect', { width: '18', height: '18', x: '3', y: '3', rx: '2', key: 'afitv7' }],
+  ['path', { d: 'M9 3v18', key: 'fh3hqa' }],
+  ['path', { d: 'm14 9 3 3-3 3', key: '8010ee' }]
+]);
+export const Palette = createIcon([
+  [
+    'path',
+    {
+      d: 'M12 22a1 1 0 0 1 0-20 10 9 0 0 1 10 9 5 5 0 0 1-5 5h-2.25a1.75 1.75 0 0 0-1.4 2.8l.3.4a1.75 1.75 0 0 1-1.4 2.8z',
+      key: 'e79jfc'
+    }
+  ],
+  ['circle', { cx: '13.5', cy: '6.5', r: '.5', key: '1okk4w' }],
+  ['circle', { cx: '17.5', cy: '10.5', r: '.5', key: 'f64h9f' }],
+  ['circle', { cx: '6.5', cy: '12.5', r: '.5', key: 'qy21gx' }],
+  ['circle', { cx: '8.5', cy: '7.5', r: '.5', key: 'fotxhn' }]
+]);
+export const UserMinus = createIcon([
+  ['path', { d: 'M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2', key: '1yyitq' }],
+  ['circle', { cx: '9', cy: '7', r: '4', key: 'nufk8' }],
+  ['line', { x1: '22', x2: '16', y1: '11', y2: '11', key: '1shjgl' }]
+]);

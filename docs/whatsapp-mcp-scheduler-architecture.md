@@ -33,7 +33,7 @@ flowchart TB
     subgraph MCPLayer["2. MCP Protocol Server (rmcp)"]
         Transport["Transport Layer\n(stdio / JSON-RPC)"]
         Router["Tool Router\n(#[tool_router])"]
-        Tools["34 MCP Tools Catalog\n• Lifecycle (9) • Messaging (3)\n• Contacts (3) • Campaigns (8)\n• Queues & Media (7) • Runs & Logs (3) • Dashboard (1)"]
+        Tools["48 MCP Tools Catalog\n• Lifecycle (9) • Messaging (3)\n• Contacts (5) • Groups & Import (9)\n• Campaigns (8) • Queues & Media (10)\n• Runs & Logs (3) • Dashboard (1)"]
         BridgeDetection{"Primary Daemon\nAlready Running?"}
         BridgeMode["Lightweight MCP Bridge\n(Auto-proxies requests over HTTP REST to port 3030)"]
     end
@@ -45,6 +45,7 @@ flowchart TB
     end
 
     subgraph SidecarLayer["4. Background Sidecar Engine (Tokio)"]
+        HTTP["Embedded Web Server (port 3030, fallback 3031-3035)\n(REST API + live dashboard SPA)"]
         Scheduler["Campaign Dispatch Loop"]
         ParallelWorkers["Multi-Worker Account Tasks\n(Strict per-SIM typing mutual exclusion)"]
         HumanSim["Human Emulation\n• Dynamic typing presence\n• Randomized cooldown jitter\n• Token interpolation"]
@@ -61,7 +62,10 @@ flowchart TB
     Tools --> BridgeDetection
     BridgeDetection -->|Yes| BridgeMode
     BridgeDetection -->|No| MultiAccount
-    BridgeMode -->|HTTP REST| SidecarLayer
+    BridgeMode -->|HTTP REST| HTTP
+    HTTP --> Scheduler
+    HTTP <--> DBCampaigns
+    Scheduler <--> DBCampaigns
 
     MultiAccount --> AccPool
     AccPool --> Engine1
@@ -88,7 +92,7 @@ Wasche supports running multiple WhatsApp phone numbers concurrently within a si
    - Preserves independent identity keys, prekeys, and multi-device pairings.
 2. **Dual-Mode Process Architecture (Primary Daemon vs. Lightweight MCP Bridge)**:
    - **Primary Daemon Mode**: When launched as the first process (or via background daemon), Wasche binds TCP port `3030` (with automatic discovery fallback to `3031`..`3035`), starts the HTTP REST API, runs the scheduler sidecar, and maintains persistent WebSocket connections.
-   - **Lightweight MCP Bridge Mode**: When subsequent MCP client sessions (e.g. subagents, parallel CLI turns) start up, Wasche probes the local port. Finding a live primary daemon, it enters lightweight bridge mode—forwarding all 34 tool calls via HTTP to the primary daemon with zero database lock contention or port conflicts.
+   - **Lightweight MCP Bridge Mode**: When subsequent MCP client sessions (e.g. subagents, parallel CLI turns) start up, Wasche probes the local port. Finding a live primary daemon, it enters lightweight bridge mode—forwarding all 48 tool calls via HTTP to the primary daemon with zero database lock contention or port conflicts.
 3. **Multi-Sender Account Pooling**:
    - Campaigns can bind to a single sender (`account_id: "Grlossy"`), multiple senders (`account_id: "Grlossy, sales"`), or all connected senders (`account_id: "all"`).
    - The sidecar spawns parallel account workers for each pooled account. Atomic database claims ensure sequential message dispatch per WhatsApp line while load-balancing the shared queue.
@@ -107,8 +111,9 @@ Adopted directly from [[Safe WhatsApp Broadcast]]:
 | **Chatstate Emulation** | Zero-Presence Outbound | Sending messages while appearing offline trips behavioral analysis flags. | `Chatstate::Composing` Stanzas | Sends explicit typing stanzas to WhatsApp before transmission, followed by `Chatstate::Paused`. |
 | **Inter-Message Pacing** | Rigid Periodic Intervals | Fixed timing intervals (e.g. exactly 5.00s) indicate automated cron scripts. | Bounded Jitter Delay Window | Random uniform cooldown: `t_wait ~ U(min_delay, max_delay)` (default 25s–90s). |
 | **Queue Concurrency** | Concurrent Dispatches | Multiple simultaneous dispatches from a single session cause immediate rate-limit bans. | Strict Single-Flight Queue | Atomic SQLite checkout (`status = 'typing'`) ensures sequential delivery per linked account. |
-| **Content Variance** | Static Content Hashes | Identical hash across hundreds of outbound messages triggers WhatsApp spam filters. | Template Token Interpolation | Dynamic substitution of `{{name}}`, `{{phone}}`, and custom JSON payload variables per recipient. |
+| **Content Variance** | Static Content Hashes | Identical hash across hundreds of outbound messages triggers WhatsApp spam filters. | Template Token Interpolation | Dynamic substitution of `{name}`, `{phone}`, and custom JSON payload variables per recipient. |
 | **Recipient Trust** | Recipient Spam Reports | Outbound cold messages to unknown numbers result in block/report actions. | Mutual Contact Address Book Sync | Background Peer AppState Sync (`CriticalUnblockLow`) maps and verifies existing address book contacts. |
+| **Circuit Breakers** | Consecutive Dispatch Errors | Repeated protocol errors from one line damage its reputation further. | 3-Strike Exponential Backoff | Quarantines an account after consecutive protocol errors; an operator action resets it. |
 
 - **Dynamic Typing Presence**:
   $$t_{\text{typing}} = \text{clamp}\Big(\text{len}(\text{message}) \times \mathcal{U}(30, 50)\text{ ms},\; 1.5\text{ s},\; 8.0\text{ s}\Big)$$
@@ -117,74 +122,12 @@ Adopted directly from [[Safe WhatsApp Broadcast]]:
 
 ---
 
-## 4. MCP Tools Catalog (34 Tools)
+## 4. MCP Tools Catalog
 
-Wasche exposes **34 declarative tools** across 7 functional categories:
+Wasche exposes **48 tools** across 8 categories: account lifecycle (9), direct messaging (3), contacts (5), broadcast campaigns (8), campaign queue, attachments and sender pooling (10), runs and delivery logs (3), dashboard (1), and contact groups and spreadsheet import (9). Each tool answers the same way as a primary daemon and in bridge mode.
 
-### 1. Account & Connection Lifecycle (9 Tools)
-| Tool Name | Key Parameters | Operational Description |
-| :--- | :--- | :--- |
-| `whatsapp_list_accounts` | _none_ | Lists all configured accounts, their connection state, phone number, and active flag. |
-| `whatsapp_add_account` | `account_id: string` | Registers a new account connection and immediately begins pairing. |
-| `whatsapp_set_active_account` | `account_id: string` | Switches the default active account for subsequent tool invocations. |
-| `whatsapp_remove_account` | `account_id: string` | Shuts down the engine, drops the BotHandle, removes managed account records, and purges workspace files. |
-| `whatsapp_rename_account` | `old_id: string`, `new_id: string` | Renames an account identifier across databases, directories, and campaigns. |
-| `whatsapp_get_status` | `account_id?: string` | Returns connection status (`Connected`, `PairingQr`, `Disconnected`) for an account. |
-| `whatsapp_get_qr_code` | `account_id?: string` | Generates QR code (raw, deep link, ASCII art, HTML preview) for an account. |
-| `whatsapp_pair_with_phone` | `phone_number: string`, `account_id?: string` | Requests an 8-character pairing code to link by phone number instead of QR. |
-| `whatsapp_reset_account_pairing` | `account_id: string` | Clears local pairing session and keys, preparing for fresh QR/code generation. |
+The full list, with every parameter, is in the **[MCP Tools Reference](mcp-tools.md)**.
 
-### 2. Direct Messaging & Media (3 Tools)
-| Tool Name | Key Parameters | Operational Description |
-| :--- | :--- | :--- |
-| `whatsapp_send_direct` | `recipient: string`, `message?: string`, `attachment_path?: string`, `send_as?: "media" \| "document"`, `account_id?: string` | Sends an immediate 1:1 message, photo/video media, or raw document attachment. |
-| `whatsapp_send_media` | `recipient: string`, `file_path: string`, `caption?: string`, `account_id?: string` | Sends an immediate inline photo, video, or audio file (max 16MB) with optional caption. |
-| `whatsapp_send_document` | `recipient: string`, `file_path: string`, `caption?: string`, `file_name?: string`, `account_id?: string` | Sends an immediate document or raw uncompressed file (up to 100MB) with optional caption. |
-
-### 3. Contacts & Address Book (4 Tools)
-| Tool Name | Key Parameters | Operational Description |
-| :--- | :--- | :--- |
-| `whatsapp_list_contacts` | `query?: string`, `account_id?: string`, `limit?: u32` | Searches local archive contacts by name or phone with account filtering. |
-| `whatsapp_sync_contacts` | `account_id?: string` | Triggers Peer AppState Sync (`CriticalUnblockLow` snapshot replay) to fetch address book names. |
-| `whatsapp_get_contact_avatar` | `jid: string`, `account_id?: string` | Fetches the high-resolution profile avatar picture URL for a contact JID. |
-| `whatsapp_update_contact` | `jid_or_phone: string`, `name: string` | Sets or updates custom display name for a contact in the archive. |
-
-### 4. Broadcast Campaigns & Anti-Ban Pacing (8 Tools)
-| Tool Name | Key Parameters | Operational Description |
-| :--- | :--- | :--- |
-| `whatsapp_schedule_broadcast` | `name`, `template`, `recipients`, `attachment_path?`, `send_as?`, `account_id?`, `account_ids?`, `scheduled_at?`, `min_delay_secs?`, `max_delay_secs?` | Queues an anti-ban broadcast campaign with multi-sender pooling and customizable jitter. |
-| `whatsapp_list_broadcasts` | `status?: string`, `account_id?: string` | Lists campaigns filtered by status and/or account. |
-| `whatsapp_get_broadcast_status` | `campaign_id: i64` | Queries real-time delivery metrics, execution runs, and recent logs. |
-| `whatsapp_control_broadcast` | `campaign_id: i64`, `action: string` | Controls an active campaign (`pause`, `resume`, `abort`, `delete`, `rerun`, `retry_failed`). |
-| `whatsapp_delete_broadcast` | `campaign_id: i64` | Permanently deletes a campaign and its recipient queue from SQLite. |
-| `whatsapp_rename_campaign` | `campaign_id: i64`, `name: string` | Renames an existing broadcast campaign. |
-| `whatsapp_update_campaign_template` | `campaign_id: i64`, `template: string` | Updates the message template of an existing campaign. |
-| `whatsapp_update_campaign_delay_range` | `campaign_id: i64`, `min_delay_secs: u32`, `max_delay_secs: u32` | Updates anti-ban jitter delay range between consecutive messages. |
-
-### 5. Campaign Queue, Attachments & Sender Pooling (7 Tools)
-| Tool Name | Key Parameters | Operational Description |
-| :--- | :--- | :--- |
-| `whatsapp_list_campaign_recipients` | `campaign_id: i64`, `query?: string`, `status?: string`, `limit?: u32`, `offset?: u32` | Lists campaign target recipients with search and status filtering (`queued`, `sent`, `failed`). |
-| `whatsapp_add_campaign_recipients` | `campaign_id: i64`, `recipients: Vec<RecipientInput>` | Adds target contacts with optional custom variable values to an existing campaign. |
-| `whatsapp_delete_campaign_recipients` | `campaign_id: i64`, `recipient_ids: Vec<i64>` | Removes recipient contacts from an existing broadcast campaign queue. |
-| `whatsapp_resend_recipient` | `campaign_id: i64`, `recipient_id: i64` | Requeues an individual recipient that previously failed or was aborted. |
-| `whatsapp_attach_campaign_media` | `campaign_id: i64`, `file_path: string`, `send_as?: string` | Attaches a media or document file to an existing campaign. |
-| `whatsapp_remove_campaign_attachments` | `campaign_id: i64`, `file_name?: string` | Removes specific or all attachments from an existing broadcast campaign. |
-| `whatsapp_set_campaign_attachment_mode` | `campaign_id: i64`, `file_name: string`, `send_as: string` | Toggles delivery mode (`media` vs `document`). |
-| `whatsapp_add_campaign_sender` | `campaign_id: i64`, `account_id: string` | Adds a sender WhatsApp account to an existing campaign for multi-account pooling. |
-| `whatsapp_remove_campaign_sender` | `campaign_id: i64`, `account_id: string` | Removes a sender WhatsApp account from a campaign pool. |
-
-### 6. Execution Runs & Delivery Logs (3 Tools)
-| Tool Name | Key Parameters | Operational Description |
-| :--- | :--- | :--- |
-| `whatsapp_list_campaign_runs` | `campaign_id: i64`, `limit?: u32` | Lists all execution runs (Run #1, Run #2, etc.) with sent/failed counts, status, and duration. |
-| `whatsapp_get_campaign_logs` | `campaign_id: i64`, `query?: string`, `status?: string`, `limit?: u32` | Retrieves delivery logs across all runs with search and status filtering. |
-| `whatsapp_get_run_logs` | `campaign_id: i64`, `run_id?: i64`, `query?: string`, `status?: string`, `limit?: u32` | Retrieves detailed delivery logs for a specific run with search and status filtering. |
-
-### 7. Dashboard & UI (1 Tool)
-| Tool Name | Key Parameters | Operational Description |
-| :--- | :--- | :--- |
-| `whatsapp_open_dashboard` | _none_ | Launches the live web dashboard in the default browser (`http://127.0.0.1:3030`). |
 ---
 
 ## 5. Campaign Execution Run Tracking & Delivery Logs
@@ -593,7 +536,64 @@ $$\text{Throughput}_{\text{aggregate}} \approx N \times 90\text{ msgs/hour}$$
 
 ---
 
-## 13. Cross-References
+## 13. Contact Groups & Spreadsheet Import
+
+### 13.1 SQLite Schema
+
+```sql
+CREATE TABLE IF NOT EXISTS contact_groups (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL UNIQUE,
+    description TEXT,
+    color TEXT,  -- '#rrggbb'; NULL lets the dashboard derive one from the id
+    created_at INTEGER NOT NULL DEFAULT (strftime('%s', 'now')),
+    updated_at INTEGER NOT NULL DEFAULT (strftime('%s', 'now'))
+);
+
+CREATE TABLE IF NOT EXISTS contact_group_members (
+    group_id INTEGER NOT NULL REFERENCES contact_groups(id) ON DELETE CASCADE,
+    contact_id TEXT NOT NULL REFERENCES contacts(id) ON DELETE CASCADE,
+    created_at INTEGER NOT NULL DEFAULT (strftime('%s', 'now')),
+    PRIMARY KEY (group_id, contact_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_group_members_contact ON contact_group_members(contact_id);
+```
+
+Deleting a group removes only its memberships. Deleting a contact removes it from every group. Group names are unique ignoring case. Every contact returned by `GET /api/contacts` and `whatsapp_list_contacts` carries a `groups: [{id, name}]` array.
+
+### 13.2 REST API
+
+| Method | Path | Purpose |
+| :--- | :--- | :--- |
+| `GET` / `POST` | `/api/contact-groups` | List groups with `member_count` / create a group with optional `color` (`409` on duplicate name, `400` on a color that is not `#rrggbb`). |
+| `GET` / `PUT` / `DELETE` | `/api/contact-groups/:id` | Read, rename/re-describe/recolor (`"color": null` or `""` goes back to automatic), or delete a group. |
+| `POST` / `DELETE` | `/api/contact-groups/:id/members` | Assign or remove `contact_ids` (JIDs or phone numbers). `POST …/members/delete` is the body-carrying removal alias. |
+| `GET` | `/api/contacts?group_id=:id` | Filter contacts by group membership. |
+| `GET` | `/api/contacts/accounts` | Contacts linked to each account: `{accounts: [{account_id, contact_count}]}` (the dashboard's device tree). |
+| `POST` | `/api/contacts/import` | Import `[{phone_number, name?}]` with optional `default_country_code`, `account_id`, and `group_id` or `new_group_name`. Returns `imported`, `invalid[]`, and `group`. |
+| `POST` | `/api/contacts/delete` | Delete contacts by `contact_ids` (JIDs, contact IDs, or phone numbers); `DELETE /api/contacts` with the same body also works. Returns `deleted` and `unresolved[]`. |
+| `POST` | `/api/campaigns/:id/recipients` | Accepts `recipients[]` (with `custom_fields` object or `custom_fields_json` string), `group_id` / `group_name` to queue a whole group, and `default_country_code`. Returns `added`, `seeded`, and `invalid[]`. |
+| `GET` | `/api/campaigns/:id/custom-fields` | Distinct custom-field keys across the campaign's recipients (template tag pills). |
+
+### 13.3 Phone Normalization
+
+`pacing::normalize_phone_number_with_default(raw, default_country_code)` is the single normalizer used by the REST API, MCP tools, and imports:
+- Formatting characters (spaces, dashes, parentheses, dots) are stripped. A `+` or `00` prefix marks an international number.
+- A local trunk prefix (`0812…`) is replaced by the default country code; without one the number is rejected.
+- Other numbers are taken as already including the country code (`447911123456`, `14155552671`).
+- Country codes `1`–`999`; results must be 8–15 digits (E.164). The JID is `<digits>@s.whatsapp.net`.
+
+### 13.4 Spreadsheet Parsing & Template Variables
+
+- **Server (`src/import.rs`)**: `.csv` (comma, semicolon, or tab), `.xlsx`, `.xls`, and `.ods` via `csv` and `calamine`. Phone and name columns are auto-detected (`phone`, `mobile`, `whatsapp`, `msisdn`, … / `name`, `full_name`, `display_name`, …) or given explicitly. Excel numeric cells render as plain digits, never scientific notation.
+- **Dashboard**: SheetJS is lazy-loaded on first file open and parses the file in the browser. Rows are sent as JSON, and the server normalizes and validates every number.
+- **Header keys**: trimmed, lowercased, and every run of characters outside `[a-z0-9]` collapsed to `_` (`Invoice No` → `invoice_no`). Every non-phone, non-name column is stored in `custom_fields_json` and resolved by `interpolate_template` as `{invoice_no}` or `{invoice_no}`.
+- **Auto-seeding**: Adding campaign recipients (manually, by group, or by import) upserts each valid number into `contacts` without overwriting an existing name, and links it in `account_contacts` to each managed sender account of the campaign.
+
+---
+
+## 14. Cross-References
 - [[Safe WhatsApp Broadcast]] — Upstream keystroke simulation and human-pacing heuristics.
 - [[Peer Data Synchronization]] — CriticalUnblockLow contact synchronization patterns.
 - [[Broadcast Durability & WhatsApp Anti-Abuse Realities]] — In-flight lease recovery, SQLite WAL, and circuit breaker mechanics.

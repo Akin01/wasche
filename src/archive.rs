@@ -2,6 +2,11 @@
 
 use anyhow::{Context, Result};
 use rusqlite::{Connection, OptionalExtension, params};
+
+use crate::pacing::{
+    invalid_phone_reason, normalize_phone_number, normalize_phone_number_with_default,
+    parse_country_code,
+};
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 use std::sync::{Arc, Mutex};
@@ -107,6 +112,24 @@ CREATE INDEX IF NOT EXISTS idx_broadcast_runs_camp
 
 CREATE INDEX IF NOT EXISTS idx_delivery_logs_run 
     ON broadcast_delivery_logs (run_id);
+
+CREATE TABLE IF NOT EXISTS contact_groups (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL UNIQUE,
+    description TEXT,
+    color TEXT,
+    created_at INTEGER NOT NULL DEFAULT (strftime('%s', 'now')),
+    updated_at INTEGER NOT NULL DEFAULT (strftime('%s', 'now'))
+);
+
+CREATE TABLE IF NOT EXISTS contact_group_members (
+    group_id INTEGER NOT NULL REFERENCES contact_groups(id) ON DELETE CASCADE,
+    contact_id TEXT NOT NULL REFERENCES contacts(id) ON DELETE CASCADE,
+    created_at INTEGER NOT NULL DEFAULT (strftime('%s', 'now')),
+    PRIMARY KEY (group_id, contact_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_group_members_contact ON contact_group_members(contact_id);
 ";
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -233,7 +256,123 @@ pub struct Contact {
     pub phone_number: Option<String>,
     pub avatar_url: Option<String>,
     pub updated_at: i64,
+    /// Contact groups this contact belongs to (filled by list/get queries).
+    #[serde(default)]
+    pub groups: Vec<GroupTag>,
 }
+
+/// Archive failures that callers surface as distinct HTTP statuses / tool errors.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ArchiveError {
+    /// The referenced group, campaign, or account does not exist (404).
+    NotFound(String),
+    /// A uniqueness rule was violated, e.g. a duplicate group name (409).
+    Conflict(String),
+    /// The request itself is invalid, e.g. a blank group name (400).
+    Invalid(String),
+}
+
+impl std::fmt::Display for ArchiveError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::NotFound(msg) | Self::Conflict(msg) | Self::Invalid(msg) => f.write_str(msg),
+        }
+    }
+}
+
+impl std::error::Error for ArchiveError {}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ContactGroup {
+    pub id: i64,
+    pub name: String,
+    pub description: Option<String>,
+    /// Chosen color as `#rrggbb`; `None` lets the dashboard pick one from the group id.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<String>,
+    pub member_count: i64,
+    pub created_at: i64,
+    pub updated_at: i64,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub struct GroupTag {
+    pub id: i64,
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<String>,
+}
+
+/// Result of adding or removing group members.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct GroupMembershipChange {
+    /// Memberships actually inserted or deleted.
+    pub changed: usize,
+    /// References that matched no contact and could not be read as a phone number.
+    pub unresolved: Vec<String>,
+}
+
+/// Result of deleting contacts from the archive.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ContactDeletion {
+    /// Contacts removed from the archive.
+    pub deleted: usize,
+    /// References that matched no contact.
+    pub unresolved: Vec<String>,
+}
+
+/// One contact to import: a raw phone number and an optional name.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ContactImportEntry {
+    pub phone_number: String,
+    #[serde(default)]
+    pub name: Option<String>,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct ContactImportOptions {
+    /// Dialing code (e.g. "62") applied to trunk-prefixed local numbers such as `0812...`.
+    pub default_country_code: Option<String>,
+    /// Managed account to link every imported contact to (`account_contacts`).
+    pub account_id: Option<String>,
+    /// Existing group to add every imported contact to.
+    pub group_id: Option<i64>,
+    /// Group to create and add every imported contact to (exclusive with `group_id`).
+    pub new_group_name: Option<String>,
+}
+
+/// A rejected phone number; `row` is the 0-based index into the submitted list.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub struct InvalidPhoneEntry {
+    pub row: usize,
+    pub phone: String,
+    pub reason: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ContactImportResult {
+    pub imported: usize,
+    pub invalid: Vec<InvalidPhoneEntry>,
+    pub group: Option<ContactGroup>,
+}
+
+/// Result of queueing campaign recipients.
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct AddRecipientsOutcome {
+    /// Recipients newly queued (duplicates already in the campaign are skipped).
+    pub added: usize,
+    /// Contacts newly created in the contacts archive by auto-seeding.
+    pub seeded: usize,
+}
+
+const GROUP_SELECT: &str = "SELECT g.id, g.name, g.description,
+        (SELECT COUNT(*) FROM contact_group_members m WHERE m.group_id = g.id),
+        g.created_at, g.updated_at, g.color
+     FROM contact_groups g";
+
+const CONTACT_COLUMNS: &str =
+    "c.id, c.full_name, c.first_name, c.push_name, c.phone_number, c.avatar_url, c.updated_at";
+
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 pub struct CampaignRun {
     pub id: i64,
@@ -323,6 +462,7 @@ impl Archive {
             "ALTER TABLE broadcast_delivery_logs ADD COLUMN sender_account TEXT",
             [],
         );
+        let _ = connection.execute("ALTER TABLE contact_groups ADD COLUMN color TEXT", []);
         let _ = connection.execute_batch(
             "CREATE TABLE IF NOT EXISTS broadcast_campaign_runs (
                 campaign_id INTEGER NOT NULL REFERENCES broadcast_campaigns(id) ON DELETE CASCADE,
@@ -370,6 +510,15 @@ impl Archive {
             "DELETE FROM contacts WHERE id LIKE '%:_@%' OR id LIKE '%:__@%' OR id LIKE '%@lid' OR phone_number LIKE '%@%';
              DELETE FROM account_contacts WHERE contact_id LIKE '%:_@%' OR contact_id LIKE '%:__@%' OR contact_id LIKE '%@lid' OR phone_number LIKE '%@%';"
         );
+        // Drop account links whose account is not managed (anymore). Engines used to sync every
+        // address book as "default". With no managed accounts yet (a legacy install before its
+        // first start), links are kept; the account manager registers and resyncs them.
+        let _ = connection.execute(
+            "DELETE FROM account_contacts
+             WHERE EXISTS (SELECT 1 FROM managed_accounts)
+               AND account_id NOT IN (SELECT account_id FROM managed_accounts)",
+            [],
+        );
 
         Ok(Self {
             conn: Arc::new(Mutex::new(connection)),
@@ -378,6 +527,7 @@ impl Archive {
 
     pub fn in_memory() -> Result<Self> {
         let connection = Connection::open_in_memory()?;
+        connection.execute_batch("PRAGMA foreign_keys = ON;")?;
         connection.execute_batch(SCHEMA)?;
         Ok(Self {
             conn: Arc::new(Mutex::new(connection)),
@@ -424,12 +574,31 @@ impl Archive {
         Ok(conn.last_insert_rowid())
     }
 
-    pub fn add_recipients(&self, campaign_id: i64, recipients: &[NewRecipient]) -> Result<()> {
+    /// Queues recipients (skipping ones already in the campaign) and auto-seeds every
+    /// recipient with a WhatsApp user JID into `contacts` and into `account_contacts` for each
+    /// managed sender account of the campaign, all in one transaction.
+    pub fn add_recipients(
+        &self,
+        campaign_id: i64,
+        recipients: &[NewRecipient],
+    ) -> Result<AddRecipientsOutcome> {
+        let now = unix_now();
         let mut conn = self.conn.lock().unwrap();
         let tx = conn.transaction()?;
 
-        for r in recipients {
-            tx.execute(
+        let campaign_accounts: Option<String> = tx
+            .query_row(
+                "SELECT account_id FROM broadcast_campaigns WHERE id = ?1",
+                params![campaign_id],
+                |row| row.get(0),
+            )
+            .optional()?;
+        let sender_accounts =
+            resolve_managed_senders(&tx, campaign_accounts.as_deref().unwrap_or_default())?;
+
+        let mut outcome = AddRecipientsOutcome::default();
+        {
+            let mut insert_recipient = tx.prepare_cached(
                 "INSERT INTO broadcast_recipients (
                     campaign_id, jid, phone_number, display_name, custom_fields_json, status
                 ) 
@@ -442,14 +611,17 @@ impl Archive {
                         OR (?3 != '' AND phone_number = ?3)
                       )
                 )",
-                params![
+            )?;
+            for r in recipients {
+                outcome.added += insert_recipient.execute(params![
                     campaign_id,
                     r.jid,
                     r.phone_number,
                     r.display_name,
                     r.custom_fields_json,
-                ],
-            )?;
+                ])?;
+                outcome.seeded += seed_recipient_contact(&tx, r, &sender_accounts, now)?;
+            }
         }
 
         let count: i64 = tx.query_row(
@@ -464,7 +636,28 @@ impl Archive {
         )?;
 
         tx.commit()?;
-        Ok(())
+        Ok(outcome)
+    }
+
+    /// Distinct template-variable keys across a campaign's recipients, sorted and normalized
+    /// with `pacing::normalize_field_key` (the form `interpolate_template` resolves).
+    pub fn campaign_custom_field_keys(&self, campaign_id: i64) -> Result<Vec<String>> {
+        let conn = self.conn.lock().unwrap();
+        let mut stmt = conn.prepare(
+            "SELECT DISTINCT j.key
+             FROM broadcast_recipients r, json_each(r.custom_fields_json) j
+             WHERE r.campaign_id = ?1
+               AND json_valid(r.custom_fields_json)
+               AND json_type(r.custom_fields_json) = 'object'",
+        )?;
+        let mut keys = std::collections::BTreeSet::new();
+        for key in stmt.query_map(params![campaign_id], |row| row.get::<_, String>(0))? {
+            let normalized = crate::pacing::normalize_field_key(&key?);
+            if !normalized.is_empty() {
+                keys.insert(normalized);
+            }
+        }
+        Ok(keys.into_iter().collect())
     }
 
     pub fn get_campaign(&self, campaign_id: i64) -> Result<Option<BroadcastCampaign>> {
@@ -1831,14 +2024,33 @@ impl Archive {
         Ok(())
     }
 
-    pub fn delete_contact(&self, id_or_phone: &str) -> Result<usize> {
-        let conn = self.conn.lock().unwrap();
-        let target = id_or_phone.trim();
-        let rows = conn.execute(
-            "DELETE FROM contacts WHERE id = ?1 OR phone_number = ?1",
-            params![target],
-        )?;
-        Ok(rows)
+    /// Deletes contacts (by contact id / JID or phone number) with their account links; group
+    /// memberships go with them (`ON DELETE CASCADE`). Campaign recipients are kept.
+    pub fn delete_contacts(&self, contact_refs: &[String]) -> Result<ContactDeletion> {
+        let mut conn = self.conn.lock().unwrap();
+        let tx = conn.transaction()?;
+        let mut deletion = ContactDeletion::default();
+        // Resolve every reference first, so a contact listed twice (JID and phone) is not
+        // reported as unresolved after its first deletion.
+        let mut ids = Vec::new();
+        for contact_ref in contact_refs {
+            match resolve_contact_ref(&tx, contact_ref, None)? {
+                Some(id) if !ids.contains(&id) => ids.push(id),
+                Some(_) => {}
+                None => deletion.unresolved.push(contact_ref.clone()),
+            }
+        }
+        {
+            let mut unlink =
+                tx.prepare_cached("DELETE FROM account_contacts WHERE contact_id = ?1")?;
+            let mut delete = tx.prepare_cached("DELETE FROM contacts WHERE id = ?1")?;
+            for id in &ids {
+                unlink.execute(params![id])?;
+                deletion.deleted += delete.execute(params![id])?;
+            }
+        }
+        tx.commit()?;
+        Ok(deletion)
     }
 
     pub fn get_managed_accounts(&self) -> Result<Vec<String>> {
@@ -1959,134 +2171,64 @@ impl Archive {
         Ok(inserted)
     }
 
-    pub fn sync_from_session_db(&self, session_db_path: &Path) -> Result<usize> {
-        self.sync_account_contacts("default", session_db_path)
-    }
-
+    /// Lists contacts newest first, optionally narrowed to one account, a search query, and/or
+    /// a contact group. Every returned contact carries its `groups`.
     pub fn list_contacts(
         &self,
         account_id: Option<&str>,
         query: Option<&str>,
+        group_id: Option<i64>,
         limit: usize,
         offset: usize,
     ) -> Result<Vec<Contact>> {
         let conn = self.conn.lock().unwrap();
-        let q_clean = query.map(|s| s.trim()).filter(|s| !s.is_empty());
-        let acc_clean = account_id
-            .map(|s| s.trim())
-            .filter(|s| !s.is_empty() && *s != "all");
-
-        match (acc_clean, q_clean) {
-            (Some(acc), Some(q)) => {
-                let like = format!("%{}%", q);
-                let mut stmt = conn.prepare(
-                    "SELECT c.id, c.full_name, c.first_name, c.push_name, c.phone_number, c.avatar_url, c.updated_at
-                     FROM contacts c
-                     JOIN account_contacts ac ON c.id = ac.contact_id
-                     WHERE ac.account_id = ?1 AND (c.full_name LIKE ?2 OR c.push_name LIKE ?2 OR c.first_name LIKE ?2 OR c.phone_number LIKE ?2 OR c.id LIKE ?2)
-                     ORDER BY c.updated_at DESC LIMIT ?3 OFFSET ?4",
-                )?;
-                let items: Vec<Contact> = stmt
-                    .query_map(
-                        params![acc, like, limit as i64, offset as i64],
-                        Self::map_contact_row,
-                    )?
-                    .collect::<rusqlite::Result<Vec<_>>>()?;
-                Ok(items)
-            }
-            (Some(acc), None) => {
-                let mut stmt = conn.prepare(
-                    "SELECT c.id, c.full_name, c.first_name, c.push_name, c.phone_number, c.avatar_url, c.updated_at
-                     FROM contacts c
-                     JOIN account_contacts ac ON c.id = ac.contact_id
-                     WHERE ac.account_id = ?1
-                     ORDER BY c.updated_at DESC LIMIT ?2 OFFSET ?3",
-                )?;
-                let items: Vec<Contact> = stmt
-                    .query_map(
-                        params![acc, limit as i64, offset as i64],
-                        Self::map_contact_row,
-                    )?
-                    .collect::<rusqlite::Result<Vec<_>>>()?;
-                Ok(items)
-            }
-            (None, Some(q)) => {
-                let like = format!("%{}%", q);
-                let mut stmt = conn.prepare(
-                    "SELECT id, full_name, first_name, push_name, phone_number, avatar_url, updated_at
-                     FROM contacts
-                     WHERE full_name LIKE ?1 OR push_name LIKE ?1 OR first_name LIKE ?1 OR phone_number LIKE ?1 OR id LIKE ?1
-                     ORDER BY updated_at DESC LIMIT ?2 OFFSET ?3",
-                )?;
-                let items: Vec<Contact> = stmt
-                    .query_map(
-                        params![like, limit as i64, offset as i64],
-                        Self::map_contact_row,
-                    )?
-                    .collect::<rusqlite::Result<Vec<_>>>()?;
-                Ok(items)
-            }
-            (None, None) => {
-                let mut stmt = conn.prepare(
-                    "SELECT id, full_name, first_name, push_name, phone_number, avatar_url, updated_at
-                     FROM contacts
-                     ORDER BY updated_at DESC LIMIT ?1 OFFSET ?2",
-                )?;
-                let items: Vec<Contact> = stmt
-                    .query_map(params![limit as i64, offset as i64], Self::map_contact_row)?
-                    .collect::<rusqlite::Result<Vec<_>>>()?;
-                Ok(items)
-            }
-        }
+        let (filter_sql, mut values) = contact_filter_sql(account_id, query, group_id);
+        values.push(rusqlite::types::Value::Integer(limit as i64));
+        values.push(rusqlite::types::Value::Integer(offset as i64));
+        let sql = format!(
+            "SELECT {CONTACT_COLUMNS} {filter_sql} ORDER BY c.updated_at DESC LIMIT ?{} OFFSET ?{}",
+            values.len() - 1,
+            values.len()
+        );
+        let mut contacts = conn
+            .prepare(&sql)?
+            .query_map(rusqlite::params_from_iter(values), Self::map_contact_row)?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        attach_contact_groups(&conn, &mut contacts)?;
+        Ok(contacts)
     }
 
     pub fn get_contacts_count(
         &self,
         account_id: Option<&str>,
         query: Option<&str>,
+        group_id: Option<i64>,
     ) -> Result<usize> {
         let conn = self.conn.lock().unwrap();
-        let acc_clean = account_id
-            .map(|s| s.trim())
-            .filter(|s| !s.is_empty() && *s != "all");
-        let q_clean = query.map(|s| s.trim()).filter(|s| !s.is_empty());
+        let (filter_sql, values) = contact_filter_sql(account_id, query, group_id);
+        let count: i64 = conn.query_row(
+            &format!("SELECT count(*) {filter_sql}"),
+            rusqlite::params_from_iter(values),
+            |r| r.get(0),
+        )?;
+        Ok(count as usize)
+    }
 
-        match (acc_clean, q_clean) {
-            (Some(acc), Some(q)) => {
-                let like = format!("%{}%", q);
-                let count: i64 = conn.query_row(
-                    "SELECT count(*) FROM contacts c
-                     JOIN account_contacts ac ON c.id = ac.contact_id
-                     WHERE ac.account_id = ?1 AND (c.full_name LIKE ?2 OR c.push_name LIKE ?2 OR c.first_name LIKE ?2 OR c.phone_number LIKE ?2 OR c.id LIKE ?2)",
-                    params![acc, like],
-                    |r| r.get(0),
-                )?;
-                Ok(count as usize)
-            }
-            (Some(acc), None) => {
-                let count: i64 = conn.query_row(
-                    "SELECT count(*) FROM account_contacts WHERE account_id = ?1",
-                    params![acc],
-                    |r| r.get(0),
-                )?;
-                Ok(count as usize)
-            }
-            (None, Some(q)) => {
-                let like = format!("%{}%", q);
-                let count: i64 = conn.query_row(
-                    "SELECT count(*) FROM contacts
-                     WHERE full_name LIKE ?1 OR push_name LIKE ?1 OR first_name LIKE ?1 OR phone_number LIKE ?1 OR id LIKE ?1",
-                    params![like],
-                    |r| r.get(0),
-                )?;
-                Ok(count as usize)
-            }
-            (None, None) => {
-                let count: i64 =
-                    conn.query_row("SELECT count(*) FROM contacts", [], |r| r.get(0))?;
-                Ok(count as usize)
-            }
-        }
+    /// Contacts linked to each account, as `(account_id, count)` sorted by account id. Matches
+    /// `get_contacts_count(Some(account_id), None, None)` for every account.
+    pub fn contact_counts_by_account(&self) -> Result<Vec<(String, usize)>> {
+        let conn = self.conn.lock().unwrap();
+        let counts = conn
+            .prepare(
+                "SELECT ac.account_id, count(*) FROM account_contacts ac
+                 JOIN contacts c ON c.id = ac.contact_id
+                 GROUP BY ac.account_id ORDER BY ac.account_id",
+            )?
+            .query_map([], |r| {
+                Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)? as usize))
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(counts)
     }
 
     fn map_contact_row(row: &rusqlite::Row) -> rusqlite::Result<Contact> {
@@ -2098,6 +2240,7 @@ impl Archive {
             phone_number: row.get(4)?,
             avatar_url: row.get(5)?,
             updated_at: row.get(6)?,
+            groups: Vec::new(),
         })
     }
 
@@ -2122,14 +2265,20 @@ impl Archive {
     pub fn get_contact(&self, jid_or_phone: &str) -> Result<Option<Contact>> {
         let conn = self.conn.lock().unwrap();
         let target = jid_or_phone.trim();
-        let mut stmt = conn.prepare(
-            "SELECT id, full_name, first_name, push_name, phone_number, avatar_url, updated_at
-             FROM contacts
-             WHERE id = ?1 OR phone_number = ?1 LIMIT 1",
-        )?;
-        stmt.query_row(params![target], Self::map_contact_row)
-            .optional()
-            .map_err(Into::into)
+        let contact = conn
+            .prepare(&format!(
+                "SELECT {CONTACT_COLUMNS} FROM contacts c
+                 WHERE c.id = ?1 OR c.phone_number = ?1 LIMIT 1"
+            ))?
+            .query_row(params![target], Self::map_contact_row)
+            .optional()?;
+        let Some(contact) = contact else {
+            return Ok(None);
+        };
+        let mut contacts = [contact];
+        attach_contact_groups(&conn, &mut contacts)?;
+        let [contact] = contacts;
+        Ok(Some(contact))
     }
 
     pub fn update_contact_name(&self, jid_or_phone: &str, name: &str) -> Result<()> {
@@ -2197,11 +2346,719 @@ impl Archive {
 
         Ok(())
     }
+
+    pub fn list_contact_groups(&self) -> Result<Vec<ContactGroup>> {
+        let conn = self.conn.lock().unwrap();
+        let groups = conn
+            .prepare(&format!(
+                "{GROUP_SELECT} ORDER BY g.name COLLATE NOCASE ASC, g.id ASC"
+            ))?
+            .query_map([], map_group_row)?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(groups)
+    }
+
+    pub fn get_contact_group(&self, group_id: i64) -> Result<Option<ContactGroup>> {
+        let conn = self.conn.lock().unwrap();
+        group_by_id(&conn, group_id)
+    }
+
+    /// Looks a group up by name, ignoring ASCII case.
+    pub fn find_contact_group_by_name(&self, name: &str) -> Result<Option<ContactGroup>> {
+        let conn = self.conn.lock().unwrap();
+        group_by_name(&conn, name.trim())
+    }
+
+    /// Creates a group. Fails with [`ArchiveError::Invalid`] for a blank name or a color that is
+    /// not `#rrggbb`, and [`ArchiveError::Conflict`] when the name (ignoring case) is taken.
+    pub fn create_contact_group(
+        &self,
+        name: &str,
+        description: Option<&str>,
+        color: Option<&str>,
+        now: i64,
+    ) -> Result<ContactGroup> {
+        let conn = self.conn.lock().unwrap();
+        insert_group(&conn, name, description, color, now)
+    }
+
+    /// Renames a group, replaces its description and/or sets its color. An empty description
+    /// clears it; an empty color goes back to the automatic one.
+    pub fn update_contact_group(
+        &self,
+        group_id: i64,
+        name: Option<&str>,
+        description: Option<&str>,
+        color: Option<&str>,
+        now: i64,
+    ) -> Result<ContactGroup> {
+        let mut conn = self.conn.lock().unwrap();
+        let tx = conn.transaction()?;
+        if group_by_id(&tx, group_id)?.is_none() {
+            return Err(group_not_found(group_id));
+        }
+        if let Some(raw_name) = name {
+            let new_name = validate_group_name(raw_name)?;
+            let taken: Option<i64> = tx
+                .query_row(
+                    "SELECT id FROM contact_groups WHERE name = ?1 COLLATE NOCASE AND id != ?2",
+                    params![new_name, group_id],
+                    |row| row.get(0),
+                )
+                .optional()?;
+            if taken.is_some() {
+                return Err(duplicate_group(new_name));
+            }
+            tx.execute(
+                "UPDATE contact_groups SET name = ?1, updated_at = ?2 WHERE id = ?3",
+                params![new_name, now, group_id],
+            )?;
+        }
+        if let Some(raw_description) = description {
+            let description = Some(raw_description.trim()).filter(|d| !d.is_empty());
+            tx.execute(
+                "UPDATE contact_groups SET description = ?1, updated_at = ?2 WHERE id = ?3",
+                params![description, now, group_id],
+            )?;
+        }
+        if let Some(raw_color) = color {
+            let color = normalize_group_color(raw_color)?;
+            tx.execute(
+                "UPDATE contact_groups SET color = ?1, updated_at = ?2 WHERE id = ?3",
+                params![color, now, group_id],
+            )?;
+        }
+        let group = group_by_id(&tx, group_id)?.ok_or_else(|| group_not_found(group_id))?;
+        tx.commit()?;
+        Ok(group)
+    }
+
+    /// Deletes a group and its memberships; the contacts themselves are kept.
+    pub fn delete_contact_group(&self, group_id: i64) -> Result<()> {
+        let conn = self.conn.lock().unwrap();
+        let deleted = conn.execute(
+            "DELETE FROM contact_groups WHERE id = ?1",
+            params![group_id],
+        )?;
+        if deleted == 0 {
+            return Err(group_not_found(group_id));
+        }
+        Ok(())
+    }
+
+    /// Adds contacts to a group. Each reference may be a contact id (JID) or a phone number;
+    /// phone numbers without a stored contact create one.
+    pub fn add_contacts_to_group(
+        &self,
+        group_id: i64,
+        contact_refs: &[String],
+        now: i64,
+    ) -> Result<GroupMembershipChange> {
+        let mut conn = self.conn.lock().unwrap();
+        let tx = conn.transaction()?;
+        if group_by_id(&tx, group_id)?.is_none() {
+            return Err(group_not_found(group_id));
+        }
+        let mut change = GroupMembershipChange::default();
+        {
+            let mut insert = tx.prepare_cached(
+                "INSERT OR IGNORE INTO contact_group_members (group_id, contact_id, created_at)
+                 VALUES (?1, ?2, ?3)",
+            )?;
+            for contact_ref in contact_refs {
+                match resolve_contact_ref(&tx, contact_ref, Some(now))? {
+                    Some(contact_id) => {
+                        change.changed += insert.execute(params![group_id, contact_id, now])?
+                    }
+                    None => change.unresolved.push(contact_ref.clone()),
+                }
+            }
+        }
+        if change.changed > 0 {
+            touch_group(&tx, group_id, now)?;
+        }
+        tx.commit()?;
+        Ok(change)
+    }
+
+    /// Removes contacts (by contact id / JID or phone number) from a group.
+    pub fn remove_contacts_from_group(
+        &self,
+        group_id: i64,
+        contact_refs: &[String],
+        now: i64,
+    ) -> Result<GroupMembershipChange> {
+        let mut conn = self.conn.lock().unwrap();
+        let tx = conn.transaction()?;
+        if group_by_id(&tx, group_id)?.is_none() {
+            return Err(group_not_found(group_id));
+        }
+        let mut change = GroupMembershipChange::default();
+        {
+            let mut delete = tx.prepare_cached(
+                "DELETE FROM contact_group_members WHERE group_id = ?1 AND contact_id = ?2",
+            )?;
+            for contact_ref in contact_refs {
+                match resolve_contact_ref(&tx, contact_ref, None)? {
+                    Some(contact_id) => {
+                        change.changed += delete.execute(params![group_id, contact_id])?
+                    }
+                    None => change.unresolved.push(contact_ref.clone()),
+                }
+            }
+        }
+        if change.changed > 0 {
+            touch_group(&tx, group_id, now)?;
+        }
+        tx.commit()?;
+        Ok(change)
+    }
+
+    /// Every member of a group as a campaign recipient (JID, phone, best display name).
+    pub fn group_members_as_recipients(&self, group_id: i64) -> Result<Vec<NewRecipient>> {
+        let conn = self.conn.lock().unwrap();
+        if group_by_id(&conn, group_id)?.is_none() {
+            return Err(group_not_found(group_id));
+        }
+        let mut stmt = conn.prepare(
+            "SELECT c.id, c.phone_number, c.full_name, c.push_name
+             FROM contact_group_members m
+             JOIN contacts c ON c.id = m.contact_id
+             WHERE m.group_id = ?1
+             ORDER BY m.created_at ASC, c.id ASC",
+        )?;
+        let rows = stmt.query_map(params![group_id], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, Option<String>>(1)?,
+                row.get::<_, Option<String>>(2)?,
+                row.get::<_, Option<String>>(3)?,
+            ))
+        })?;
+        let mut recipients = Vec::new();
+        for row in rows {
+            let (jid, phone, full_name, push_name) = row?;
+            let phone_number = phone
+                .filter(|p| !p.trim().is_empty())
+                .or_else(|| normalize_phone_number(&jid).map(|(e164, _)| e164))
+                .unwrap_or_default();
+            let display_name = full_name
+                .filter(|n| !n.trim().is_empty() && *n != phone_number)
+                .or(push_name.filter(|n| !n.trim().is_empty()));
+            recipients.push(NewRecipient {
+                jid,
+                phone_number,
+                display_name,
+                custom_fields_json: None,
+            });
+        }
+        Ok(recipients)
+    }
+
+    /// Imports contacts: normalizes each phone number, upserts the contact (a non-empty name
+    /// becomes its custom name), and optionally links it to an account and a group.
+    /// Invalid numbers are reported per row; duplicates within the batch count once.
+    pub fn import_contacts(
+        &self,
+        entries: &[ContactImportEntry],
+        options: &ContactImportOptions,
+        now: i64,
+    ) -> Result<ContactImportResult> {
+        let country_code = match options
+            .default_country_code
+            .as_deref()
+            .map(str::trim)
+            .filter(|c| !c.is_empty())
+        {
+            Some(raw) => Some(parse_country_code(raw).ok_or_else(|| {
+                ArchiveError::Invalid(format!(
+                    "Invalid default country code '{raw}' (expected 1-3 digits, e.g. 62)"
+                ))
+            })?),
+            None => None,
+        };
+        let new_group_name = options
+            .new_group_name
+            .as_deref()
+            .map(str::trim)
+            .filter(|n| !n.is_empty());
+        if options.group_id.is_some() && new_group_name.is_some() {
+            return Err(ArchiveError::Invalid(
+                "group_id and new_group_name are mutually exclusive".to_string(),
+            )
+            .into());
+        }
+        let account_id = options
+            .account_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|a| !a.is_empty() && !a.eq_ignore_ascii_case("all"));
+
+        let mut conn = self.conn.lock().unwrap();
+        let tx = conn.transaction()?;
+
+        if let Some(acc) = account_id {
+            let known: Option<String> = tx
+                .query_row(
+                    "SELECT account_id FROM managed_accounts WHERE account_id = ?1",
+                    params![acc],
+                    |row| row.get(0),
+                )
+                .optional()?;
+            if known.is_none() {
+                return Err(ArchiveError::NotFound(format!("Account '{acc}' not found")).into());
+            }
+        }
+        let group_id = match (options.group_id, new_group_name) {
+            (Some(id), _) => {
+                if group_by_id(&tx, id)?.is_none() {
+                    return Err(group_not_found(id));
+                }
+                Some(id)
+            }
+            (None, Some(name)) => Some(insert_group(&tx, name, None, None, now)?.id),
+            (None, None) => None,
+        };
+
+        let mut imported = 0;
+        let mut invalid = Vec::new();
+        {
+            let mut upsert_named = tx.prepare_cached(
+                "INSERT INTO contacts (id, full_name, first_name, push_name, phone_number, is_custom_name, updated_at)
+                 VALUES (?1, ?2, ?3, NULL, ?4, 1, ?5)
+                 ON CONFLICT(id) DO UPDATE SET
+                    full_name = excluded.full_name,
+                    first_name = excluded.first_name,
+                    is_custom_name = 1,
+                    phone_number = coalesce(contacts.phone_number, excluded.phone_number),
+                    updated_at = excluded.updated_at",
+            )?;
+            let mut upsert_bare = tx.prepare_cached(
+                "INSERT INTO contacts (id, phone_number, is_custom_name, updated_at)
+                 VALUES (?1, ?2, 0, ?3)
+                 ON CONFLICT(id) DO UPDATE SET
+                    phone_number = coalesce(contacts.phone_number, excluded.phone_number),
+                    updated_at = excluded.updated_at",
+            )?;
+            let mut link_account = tx.prepare_cached(
+                "INSERT OR IGNORE INTO account_contacts (account_id, contact_id, phone_number, created_at)
+                 VALUES (?1, ?2, ?3, ?4)",
+            )?;
+            let mut link_group = tx.prepare_cached(
+                "INSERT OR IGNORE INTO contact_group_members (group_id, contact_id, created_at)
+                 VALUES (?1, ?2, ?3)",
+            )?;
+
+            let mut seen = std::collections::HashSet::new();
+            for (row, entry) in entries.iter().enumerate() {
+                let Some((phone, jid)) = normalize_phone_number_with_default(
+                    &entry.phone_number,
+                    country_code.as_deref(),
+                ) else {
+                    invalid.push(InvalidPhoneEntry {
+                        row,
+                        phone: entry.phone_number.clone(),
+                        reason: invalid_phone_reason(&entry.phone_number, country_code.as_deref()),
+                    });
+                    continue;
+                };
+                if !seen.insert(jid.clone()) {
+                    continue;
+                }
+
+                match entry
+                    .name
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|n| !n.is_empty())
+                {
+                    Some(name) => {
+                        let first_name = name.split_whitespace().next();
+                        upsert_named.execute(params![jid, name, first_name, phone, now])?;
+                    }
+                    None => {
+                        upsert_bare.execute(params![jid, phone, now])?;
+                    }
+                }
+                if let Some(acc) = account_id {
+                    link_account.execute(params![acc, jid, phone, now])?;
+                }
+                if let Some(gid) = group_id {
+                    link_group.execute(params![gid, jid, now])?;
+                }
+                imported += 1;
+            }
+        }
+
+        let group = match group_id {
+            Some(gid) => {
+                touch_group(&tx, gid, now)?;
+                group_by_id(&tx, gid)?
+            }
+            None => None,
+        };
+        tx.commit()?;
+        Ok(ContactImportResult {
+            imported,
+            invalid,
+            group,
+        })
+    }
+}
+
+fn unix_now() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs() as i64
+}
+
+fn map_group_row(row: &rusqlite::Row) -> rusqlite::Result<ContactGroup> {
+    Ok(ContactGroup {
+        id: row.get(0)?,
+        name: row.get(1)?,
+        description: row.get(2)?,
+        member_count: row.get(3)?,
+        created_at: row.get(4)?,
+        updated_at: row.get(5)?,
+        color: row.get(6)?,
+    })
+}
+
+fn group_by_id(conn: &Connection, group_id: i64) -> Result<Option<ContactGroup>> {
+    conn.query_row(
+        &format!("{GROUP_SELECT} WHERE g.id = ?1"),
+        params![group_id],
+        map_group_row,
+    )
+    .optional()
+    .map_err(Into::into)
+}
+
+fn group_by_name(conn: &Connection, name: &str) -> Result<Option<ContactGroup>> {
+    conn.query_row(
+        &format!("{GROUP_SELECT} WHERE g.name = ?1 COLLATE NOCASE ORDER BY g.id LIMIT 1"),
+        params![name],
+        map_group_row,
+    )
+    .optional()
+    .map_err(Into::into)
+}
+
+fn group_not_found(group_id: i64) -> anyhow::Error {
+    ArchiveError::NotFound(format!("Contact group #{group_id} not found")).into()
+}
+
+fn duplicate_group(name: &str) -> anyhow::Error {
+    ArchiveError::Conflict(format!("A contact group named '{name}' already exists")).into()
+}
+
+fn validate_group_name(raw: &str) -> Result<&str> {
+    let name = raw.trim();
+    if name.is_empty() {
+        return Err(ArchiveError::Invalid("Group name cannot be empty".to_string()).into());
+    }
+    Ok(name)
+}
+
+/// `#rrggbb` (the `#` is optional, case is folded) or blank for "no color chosen".
+fn normalize_group_color(raw: &str) -> Result<Option<String>> {
+    let value = raw.trim();
+    if value.is_empty() {
+        return Ok(None);
+    }
+    let hex = value.strip_prefix('#').unwrap_or(value);
+    if hex.len() != 6 || !hex.chars().all(|c| c.is_ascii_hexdigit()) {
+        return Err(ArchiveError::Invalid(format!(
+            "Group color must be a hex color like #53bdeb, got '{value}'"
+        ))
+        .into());
+    }
+    Ok(Some(format!("#{}", hex.to_ascii_lowercase())))
+}
+
+fn insert_group(
+    conn: &Connection,
+    name: &str,
+    description: Option<&str>,
+    color: Option<&str>,
+    now: i64,
+) -> Result<ContactGroup> {
+    let name = validate_group_name(name)?;
+    let color = match color {
+        Some(raw) => normalize_group_color(raw)?,
+        None => None,
+    };
+    if group_by_name(conn, name)?.is_some() {
+        return Err(duplicate_group(name));
+    }
+    let description = description.map(str::trim).filter(|d| !d.is_empty());
+    conn.execute(
+        "INSERT INTO contact_groups (name, description, color, created_at, updated_at)
+         VALUES (?1, ?2, ?3, ?4, ?4)",
+        params![name, description, color, now],
+    )?;
+    let id = conn.last_insert_rowid();
+    group_by_id(conn, id)?.ok_or_else(|| group_not_found(id))
+}
+
+fn touch_group(conn: &Connection, group_id: i64, now: i64) -> Result<()> {
+    conn.execute(
+        "UPDATE contact_groups SET updated_at = ?1 WHERE id = ?2",
+        params![now, group_id],
+    )?;
+    Ok(())
+}
+
+/// Builds the `FROM ... WHERE ...` part shared by contact listing and counting.
+fn contact_filter_sql(
+    account_id: Option<&str>,
+    query: Option<&str>,
+    group_id: Option<i64>,
+) -> (String, Vec<rusqlite::types::Value>) {
+    use rusqlite::types::Value;
+
+    let mut sql = String::from("FROM contacts c");
+    let mut values = Vec::new();
+    if let Some(acc) = account_id
+        .map(str::trim)
+        .filter(|a| !a.is_empty() && *a != "all")
+    {
+        values.push(Value::Text(acc.to_string()));
+        sql.push_str(&format!(
+            " JOIN account_contacts ac ON ac.contact_id = c.id AND ac.account_id = ?{}",
+            values.len()
+        ));
+    }
+    if let Some(gid) = group_id {
+        values.push(Value::Integer(gid));
+        sql.push_str(&format!(
+            " JOIN contact_group_members gm ON gm.contact_id = c.id AND gm.group_id = ?{}",
+            values.len()
+        ));
+    }
+    if let Some(q) = query.map(str::trim).filter(|q| !q.is_empty()) {
+        values.push(Value::Text(format!("%{q}%")));
+        sql.push_str(&format!(
+            " WHERE (c.full_name LIKE ?{0} OR c.push_name LIKE ?{0} OR c.first_name LIKE ?{0} OR c.phone_number LIKE ?{0} OR c.id LIKE ?{0})",
+            values.len()
+        ));
+    }
+    (sql, values)
+}
+
+/// Fills `groups` for a page of contacts with one query per 500 contacts.
+fn attach_contact_groups(conn: &Connection, contacts: &mut [Contact]) -> Result<()> {
+    let mut by_contact: std::collections::HashMap<String, Vec<GroupTag>> =
+        std::collections::HashMap::new();
+    for chunk in contacts.chunks(500) {
+        let placeholders = vec!["?"; chunk.len()].join(", ");
+        let mut stmt = conn.prepare(&format!(
+            "SELECT m.contact_id, g.id, g.name, g.color
+             FROM contact_group_members m
+             JOIN contact_groups g ON g.id = m.group_id
+             WHERE m.contact_id IN ({placeholders})
+             ORDER BY g.name COLLATE NOCASE ASC, g.id ASC"
+        ))?;
+        let rows = stmt.query_map(
+            rusqlite::params_from_iter(chunk.iter().map(|c| c.id.as_str())),
+            |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    GroupTag {
+                        id: row.get(1)?,
+                        name: row.get(2)?,
+                        color: row.get(3)?,
+                    },
+                ))
+            },
+        )?;
+        for row in rows {
+            let (contact_id, tag) = row?;
+            by_contact.entry(contact_id).or_default().push(tag);
+        }
+    }
+    for contact in contacts.iter_mut() {
+        contact.groups = by_contact.remove(&contact.id).unwrap_or_default();
+    }
+    Ok(())
+}
+
+/// Resolves a contact reference (contact id / JID or phone number) to a stored contact id.
+/// With `create_at`, a valid WhatsApp number without a stored contact creates a bare contact.
+fn resolve_contact_ref(
+    conn: &Connection,
+    raw: &str,
+    create_at: Option<i64>,
+) -> Result<Option<String>> {
+    let target = raw.trim();
+    if target.is_empty() {
+        return Ok(None);
+    }
+    let find = |id: &str, phone: &str| -> rusqlite::Result<Option<String>> {
+        conn.query_row(
+            "SELECT id FROM contacts WHERE id = ?1 OR phone_number = ?2 ORDER BY id = ?1 DESC LIMIT 1",
+            params![id, phone],
+            |row| row.get(0),
+        )
+        .optional()
+    };
+    if let Some(id) = find(target, target)? {
+        return Ok(Some(id));
+    }
+    let is_user_ref = !target.contains('@') || target.ends_with("@s.whatsapp.net");
+    let Some((phone, jid)) = normalize_phone_number(target).filter(|_| is_user_ref) else {
+        return Ok(None);
+    };
+    if let Some(id) = find(&jid, &phone)? {
+        return Ok(Some(id));
+    }
+    let Some(now) = create_at else {
+        return Ok(None);
+    };
+    conn.execute(
+        "INSERT OR IGNORE INTO contacts (id, phone_number, is_custom_name, updated_at)
+         VALUES (?1, ?2, 0, ?3)",
+        params![jid, phone, now],
+    )?;
+    Ok(Some(jid))
+}
+
+/// Resolves a campaign's sender pool (`"all"` or comma-separated ids) to managed accounts.
+fn resolve_managed_senders(conn: &Connection, campaign_account_id: &str) -> Result<Vec<String>> {
+    let managed = conn
+        .prepare("SELECT account_id FROM managed_accounts ORDER BY created_at ASC")?
+        .query_map([], |row| row.get::<_, String>(0))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    if campaign_account_id.trim().eq_ignore_ascii_case("all") {
+        return Ok(managed);
+    }
+    let mut senders = Vec::new();
+    for requested in campaign_account_id.split(',').map(str::trim) {
+        if let Some(acc) = managed
+            .iter()
+            .find(|m| m.eq_ignore_ascii_case(requested))
+            .filter(|m| !senders.contains(*m))
+        {
+            senders.push(acc.clone());
+        }
+    }
+    Ok(senders)
+}
+
+/// Seeds a queued recipient into `contacts` (never replacing an existing name) and links it
+/// to every sender account. Returns 1 when a new contact row was created.
+fn seed_recipient_contact(
+    conn: &Connection,
+    recipient: &NewRecipient,
+    sender_accounts: &[String],
+    now: i64,
+) -> Result<usize> {
+    let jid = recipient.jid.trim();
+    let source = if jid.is_empty() {
+        recipient.phone_number.as_str()
+    } else if jid.ends_with("@s.whatsapp.net") {
+        jid.split(':').next().unwrap_or(jid)
+    } else {
+        // Groups, LIDs, broadcasts and other non-phone JIDs are not seeded.
+        return Ok(0);
+    };
+    let Some((phone, contact_id)) = normalize_phone_number(source) else {
+        return Ok(0);
+    };
+    let name = recipient
+        .display_name
+        .as_deref()
+        .map(str::trim)
+        .filter(|n| !n.is_empty());
+    let first_name = name.and_then(|n| n.split_whitespace().next());
+
+    let created = conn
+        .prepare_cached(
+            "INSERT OR IGNORE INTO contacts (id, full_name, first_name, push_name, phone_number, is_custom_name, updated_at)
+             VALUES (?1, ?2, ?3, NULL, ?4, 0, ?5)",
+        )?
+        .execute(params![contact_id, name, first_name, phone, now])?;
+    if created == 0 && name.is_some() {
+        // Fill a missing name only; synced placeholder names equal to the phone count as missing.
+        conn.prepare_cached(
+            "UPDATE contacts SET full_name = ?2, first_name = ?3
+             WHERE id = ?1 AND is_custom_name = 0
+               AND (full_name IS NULL OR trim(full_name) = '' OR full_name = phone_number)",
+        )?
+        .execute(params![contact_id, name, first_name])?;
+    }
+    let mut link = conn.prepare_cached(
+        "INSERT OR IGNORE INTO account_contacts (account_id, contact_id, phone_number, created_at)
+         VALUES (?1, ?2, ?3, ?4)",
+    )?;
+    for acc in sender_accounts {
+        link.execute(params![acc, contact_id, phone, now])?;
+    }
+    Ok(created)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn test_contact_links_belong_to_managed_accounts() {
+        let dir = tempfile::tempdir().unwrap();
+        let session = dir.path().join("session.db");
+        Connection::open(&session)
+            .unwrap()
+            .execute_batch(
+                "CREATE TABLE lid_pn_mapping (lid TEXT, phone_number TEXT);
+                 INSERT INTO lid_pn_mapping VALUES ('1@lid', '628111'), ('2@lid', '628222');",
+            )
+            .unwrap();
+        let link_as_default = |archive: &Archive| {
+            archive
+                .conn
+                .lock()
+                .unwrap()
+                .execute(
+                    "INSERT INTO account_contacts (account_id, contact_id, phone_number)
+                     VALUES ('default', '628111@s.whatsapp.net', '+628111')",
+                    [],
+                )
+                .unwrap();
+        };
+
+        // Links of an account that is not managed go away on the next open.
+        let db = dir.path().join("archive.db");
+        {
+            let archive = Archive::open(&db).unwrap();
+            archive.add_managed_account("Grlossy", 1).unwrap();
+            assert_eq!(
+                archive.sync_account_contacts("Grlossy", &session).unwrap(),
+                2
+            );
+            link_as_default(&archive);
+            assert_eq!(archive.contact_counts_by_account().unwrap().len(), 2);
+        }
+        let archive = Archive::open(&db).unwrap();
+        assert_eq!(
+            archive.contact_counts_by_account().unwrap(),
+            vec![("Grlossy".to_string(), 2)]
+        );
+
+        // Before any account is registered (legacy install), links are kept.
+        let legacy = dir.path().join("legacy.db");
+        {
+            let archive = Archive::open(&legacy).unwrap();
+            archive.sync_account_contacts("Grlossy", &session).unwrap();
+            link_as_default(&archive);
+        }
+        assert_eq!(
+            Archive::open(&legacy)
+                .unwrap()
+                .contact_counts_by_account()
+                .unwrap(),
+            vec![("Grlossy".to_string(), 2), ("default".to_string(), 1)]
+        );
+    }
 
     #[test]
     fn test_campaign_lifecycle() {
@@ -2278,6 +3135,7 @@ mod tests {
                 phone_number: Some(phone.to_string()),
                 avatar_url: None,
                 updated_at: 100,
+                groups: Vec::new(),
             })
             .unwrap();
 
@@ -2355,6 +3213,7 @@ mod tests {
                 phone_number: Some(phone.to_string()),
                 avatar_url: None,
                 updated_at: 5000,
+                groups: Vec::new(),
             })
             .unwrap();
 
@@ -2362,5 +3221,513 @@ mod tests {
         assert_eq!(preserved.full_name.as_deref(), Some("Budi Santoso"));
         assert_eq!(preserved.first_name.as_deref(), Some("Budi"));
         assert_eq!(preserved.push_name.as_deref(), Some("new_push_name"));
+    }
+
+    fn archive_error(err: anyhow::Error) -> ArchiveError {
+        err.downcast::<ArchiveError>()
+            .expect("expected a typed ArchiveError")
+    }
+
+    fn group_names(contact: &Contact) -> Vec<&str> {
+        contact.groups.iter().map(|g| g.name.as_str()).collect()
+    }
+
+    #[test]
+    fn test_contact_group_crud_membership_and_cascade() {
+        let archive = Archive::in_memory().unwrap();
+        let vip = archive
+            .create_contact_group("  VIP ", Some("Top buyers"), Some(" 53BDEB "), 100)
+            .unwrap();
+        assert_eq!(vip.name, "VIP");
+        assert_eq!(vip.description.as_deref(), Some("Top buyers"));
+        assert_eq!(vip.member_count, 0);
+        assert_eq!(vip.color.as_deref(), Some("#53bdeb"));
+        let alpha = archive
+            .create_contact_group("alpha", None, None, 100)
+            .unwrap();
+
+        assert!(matches!(
+            archive_error(
+                archive
+                    .create_contact_group("vip", None, None, 100)
+                    .unwrap_err()
+            ),
+            ArchiveError::Conflict(_)
+        ));
+        assert!(matches!(
+            archive_error(
+                archive
+                    .create_contact_group("   ", None, None, 100)
+                    .unwrap_err()
+            ),
+            ArchiveError::Invalid(_)
+        ));
+
+        let names: Vec<String> = archive
+            .list_contact_groups()
+            .unwrap()
+            .into_iter()
+            .map(|g| g.name)
+            .collect();
+        assert_eq!(names, vec!["alpha", "VIP"]);
+        assert_eq!(
+            archive
+                .find_contact_group_by_name("vip")
+                .unwrap()
+                .unwrap()
+                .id,
+            vip.id
+        );
+
+        // Existing contact by JID, unknown number (created), and an unresolvable reference.
+        archive
+            .update_contact_name("+447911123456", "Olivia")
+            .unwrap();
+        let change = archive
+            .add_contacts_to_group(
+                vip.id,
+                &[
+                    "447911123456@s.whatsapp.net".to_string(),
+                    "+62 812-3456-789".to_string(),
+                    "not a number".to_string(),
+                ],
+                200,
+            )
+            .unwrap();
+        assert_eq!(change.changed, 2);
+        assert_eq!(change.unresolved, vec!["not a number".to_string()]);
+        archive
+            .add_contacts_to_group(alpha.id, &["+447911123456".to_string()], 200)
+            .unwrap();
+        // Adding again is a no-op.
+        let again = archive
+            .add_contacts_to_group(vip.id, &["628123456789".to_string()], 210)
+            .unwrap();
+        assert_eq!(again.changed, 0);
+
+        let vip_now = archive.get_contact_group(vip.id).unwrap().unwrap();
+        assert_eq!(vip_now.member_count, 2);
+        assert_eq!(vip_now.updated_at, 200);
+
+        let members = archive
+            .list_contacts(None, None, Some(vip.id), 50, 0)
+            .unwrap();
+        assert_eq!(members.len(), 2);
+        assert_eq!(
+            archive
+                .get_contacts_count(None, None, Some(vip.id))
+                .unwrap(),
+            2
+        );
+        assert_eq!(
+            archive
+                .get_contacts_count(None, Some("Olivia"), Some(vip.id))
+                .unwrap(),
+            1
+        );
+        let olivia = archive.get_contact("+447911123456").unwrap().unwrap();
+        assert_eq!(group_names(&olivia), vec!["alpha", "VIP"]);
+        // Tags carry the group's color; groups without one leave it to the dashboard.
+        let tag_colors: Vec<Option<&str>> =
+            olivia.groups.iter().map(|g| g.color.as_deref()).collect();
+        assert_eq!(tag_colors, vec![None, Some("#53bdeb")]);
+        let all = archive.list_contacts(None, None, None, 50, 0).unwrap();
+        let created = all
+            .iter()
+            .find(|c| c.id == "628123456789@s.whatsapp.net")
+            .unwrap();
+        assert_eq!(group_names(created), vec!["VIP"]);
+
+        // Rename / describe, with conflict and not-found handling.
+        let gold = archive
+            .update_contact_group(vip.id, Some("Gold"), Some(""), Some("#F472B6"), 300)
+            .unwrap();
+        assert_eq!(gold.name, "Gold");
+        assert_eq!(gold.description, None);
+        assert_eq!(gold.color.as_deref(), Some("#f472b6"));
+        assert!(matches!(
+            archive_error(
+                archive
+                    .update_contact_group(vip.id, None, None, Some("teal"), 300)
+                    .unwrap_err()
+            ),
+            ArchiveError::Invalid(_)
+        ));
+        let auto = archive
+            .update_contact_group(vip.id, None, None, Some(""), 310)
+            .unwrap();
+        assert_eq!(auto.color, None);
+        assert!(matches!(
+            archive_error(
+                archive
+                    .update_contact_group(vip.id, Some("ALPHA"), None, None, 300)
+                    .unwrap_err()
+            ),
+            ArchiveError::Conflict(_)
+        ));
+        assert!(matches!(
+            archive_error(
+                archive
+                    .update_contact_group(999, Some("x"), None, None, 300)
+                    .unwrap_err()
+            ),
+            ArchiveError::NotFound(_)
+        ));
+
+        // Remove a member by phone number.
+        let removed = archive
+            .remove_contacts_from_group(vip.id, &["+628123456789".to_string()], 400)
+            .unwrap();
+        assert_eq!(removed.changed, 1);
+        assert_eq!(
+            archive
+                .get_contacts_count(None, None, Some(vip.id))
+                .unwrap(),
+            1
+        );
+
+        // Deleting a contact cascades its memberships; a duplicate reference to the same contact
+        // is not reported as unresolved.
+        let deletion = archive
+            .delete_contacts(&[
+                "447911123456@s.whatsapp.net".to_string(),
+                "+447911123456".to_string(),
+                "nope".to_string(),
+            ])
+            .unwrap();
+        assert_eq!(deletion.deleted, 1);
+        assert_eq!(deletion.unresolved, vec!["nope".to_string()]);
+        assert!(archive.get_contact("+447911123456").unwrap().is_none());
+        assert_eq!(
+            archive
+                .get_contact_group(alpha.id)
+                .unwrap()
+                .unwrap()
+                .member_count,
+            0
+        );
+
+        // Deleting a group keeps the contacts.
+        archive
+            .add_contacts_to_group(vip.id, &["+628123456789".to_string()], 500)
+            .unwrap();
+        archive.delete_contact_group(vip.id).unwrap();
+        let survivor = archive.get_contact("+628123456789").unwrap().unwrap();
+        assert!(survivor.groups.is_empty());
+        assert!(matches!(
+            archive_error(archive.delete_contact_group(vip.id).unwrap_err()),
+            ArchiveError::NotFound(_)
+        ));
+        assert!(matches!(
+            archive_error(archive.group_members_as_recipients(vip.id).unwrap_err()),
+            ArchiveError::NotFound(_)
+        ));
+    }
+
+    #[test]
+    fn test_import_contacts_with_group_account_and_names() {
+        let archive = Archive::in_memory().unwrap();
+        archive.add_managed_account("sales", 1).unwrap();
+        // Pre-existing contact whose name must survive an import row without a name.
+        archive
+            .update_contact_name("+14155552671", "Charlie")
+            .unwrap();
+
+        let entries = vec![
+            ContactImportEntry {
+                phone_number: "0812-3456-789".to_string(),
+                name: Some("Budi Santoso".to_string()),
+            },
+            ContactImportEntry {
+                phone_number: "+1 (415) 555-2671".to_string(),
+                name: Some("  ".to_string()),
+            },
+            ContactImportEntry {
+                phone_number: "12345".to_string(),
+                name: None,
+            },
+            ContactImportEntry {
+                phone_number: "628123456789".to_string(),
+                name: Some("Duplicate Row".to_string()),
+            },
+            ContactImportEntry {
+                phone_number: "abc".to_string(),
+                name: None,
+            },
+        ];
+        let options = ContactImportOptions {
+            default_country_code: Some("62".to_string()),
+            account_id: Some("sales".to_string()),
+            group_id: None,
+            new_group_name: Some("Webinar Attendees 2026".to_string()),
+        };
+        let result = archive.import_contacts(&entries, &options, 1000).unwrap();
+        assert_eq!(result.imported, 2);
+        assert_eq!(
+            result.invalid.iter().map(|i| i.row).collect::<Vec<_>>(),
+            vec![2, 4]
+        );
+        assert_eq!(result.invalid[1].reason, "Phone number contains letters");
+        let group = result.group.unwrap();
+        assert_eq!(group.name, "Webinar Attendees 2026");
+        assert_eq!(group.member_count, 2);
+
+        let budi = archive
+            .get_contact("628123456789@s.whatsapp.net")
+            .unwrap()
+            .unwrap();
+        assert_eq!(budi.full_name.as_deref(), Some("Budi Santoso"));
+        assert_eq!(budi.first_name.as_deref(), Some("Budi"));
+        assert_eq!(group_names(&budi), vec!["Webinar Attendees 2026"]);
+        let charlie = archive.get_contact("+14155552671").unwrap().unwrap();
+        assert_eq!(charlie.full_name.as_deref(), Some("Charlie"));
+        assert_eq!(
+            archive
+                .get_contacts_count(Some("sales"), None, None)
+                .unwrap(),
+            2
+        );
+
+        // Imported names are custom names: WhatsApp sync must not overwrite them.
+        archive
+            .upsert_contact(&Contact {
+                id: budi.id.clone(),
+                full_name: Some("WA Name".to_string()),
+                first_name: Some("WA".to_string()),
+                push_name: None,
+                phone_number: budi.phone_number.clone(),
+                avatar_url: None,
+                updated_at: 2000,
+                groups: Vec::new(),
+            })
+            .unwrap();
+        let budi = archive.get_contact(&budi.id).unwrap().unwrap();
+        assert_eq!(budi.full_name.as_deref(), Some("Budi Santoso"));
+
+        // Deleting drops the account link, so importing the number again without an account
+        // does not bring it back under "sales".
+        let deletion = archive
+            .delete_contacts(std::slice::from_ref(&budi.id))
+            .unwrap();
+        assert_eq!(deletion.deleted, 1);
+        assert_eq!(
+            archive
+                .get_contacts_count(Some("sales"), None, None)
+                .unwrap(),
+            1
+        );
+        archive
+            .import_contacts(
+                &[ContactImportEntry {
+                    phone_number: "+628123456789".to_string(),
+                    name: None,
+                }],
+                &ContactImportOptions::default(),
+                2500,
+            )
+            .unwrap();
+        assert_eq!(
+            archive
+                .get_contacts_count(Some("sales"), None, None)
+                .unwrap(),
+            1
+        );
+        assert_eq!(
+            archive
+                .get_contacts_count(None, None, Some(group.id))
+                .unwrap(),
+            1
+        );
+
+        // Into an existing group without a default country code.
+        let into_existing = archive
+            .import_contacts(
+                &[ContactImportEntry {
+                    phone_number: "0812-3456-789".to_string(),
+                    name: None,
+                }],
+                &ContactImportOptions {
+                    group_id: Some(group.id),
+                    ..Default::default()
+                },
+                3000,
+            )
+            .unwrap();
+        assert_eq!(into_existing.imported, 0);
+        assert_eq!(
+            into_existing.invalid[0].reason,
+            "Local number starting with 0 needs a default country code"
+        );
+
+        let invalid_requests = [
+            ContactImportOptions {
+                group_id: Some(group.id),
+                new_group_name: Some("Other".to_string()),
+                ..Default::default()
+            },
+            ContactImportOptions {
+                default_country_code: Some("0062".to_string()),
+                ..Default::default()
+            },
+        ];
+        for options in invalid_requests {
+            assert!(matches!(
+                archive_error(archive.import_contacts(&entries, &options, 1).unwrap_err()),
+                ArchiveError::Invalid(_)
+            ));
+        }
+        for options in [
+            ContactImportOptions {
+                account_id: Some("ghost".to_string()),
+                ..Default::default()
+            },
+            ContactImportOptions {
+                group_id: Some(999),
+                ..Default::default()
+            },
+        ] {
+            assert!(matches!(
+                archive_error(archive.import_contacts(&entries, &options, 1).unwrap_err()),
+                ArchiveError::NotFound(_)
+            ));
+        }
+        assert!(matches!(
+            archive_error(
+                archive
+                    .import_contacts(
+                        &entries,
+                        &ContactImportOptions {
+                            new_group_name: Some("webinar attendees 2026".to_string()),
+                            ..Default::default()
+                        },
+                        1,
+                    )
+                    .unwrap_err()
+            ),
+            ArchiveError::Conflict(_)
+        ));
+    }
+
+    #[test]
+    fn test_add_recipients_seeds_contacts_and_custom_field_keys() {
+        let archive = Archive::in_memory().unwrap();
+        archive.add_managed_account("sales", 1).unwrap();
+        archive.add_managed_account("support", 2).unwrap();
+        archive
+            .update_contact_name("+447911123456", "Olivia Custom")
+            .unwrap();
+        let campaign_id = archive
+            .create_campaign(
+                "sales, Support, ghost",
+                "Seed",
+                "Hi {{name}} {{invoice_no}}",
+                None,
+                10,
+                20,
+                None,
+                1,
+            )
+            .unwrap();
+
+        let recipients = vec![
+            NewRecipient {
+                jid: "628123456789@s.whatsapp.net".to_string(),
+                phone_number: "+628123456789".to_string(),
+                display_name: Some("Budi".to_string()),
+                custom_fields_json: Some(r#"{"invoice_no":"INV-1","discount":"10%"}"#.to_string()),
+            },
+            NewRecipient {
+                jid: "447911123456@s.whatsapp.net".to_string(),
+                phone_number: "+447911123456".to_string(),
+                display_name: Some("Spreadsheet Olivia".to_string()),
+                custom_fields_json: Some(r#"{"invoice_no":"INV-2","company":"ACME"}"#.to_string()),
+            },
+            NewRecipient {
+                jid: "120363000000000000@g.us".to_string(),
+                phone_number: String::new(),
+                display_name: Some("A WhatsApp group".to_string()),
+                custom_fields_json: Some("[1,2]".to_string()),
+            },
+        ];
+        let outcome = archive.add_recipients(campaign_id, &recipients).unwrap();
+        assert_eq!(
+            outcome,
+            AddRecipientsOutcome {
+                added: 3,
+                seeded: 1
+            }
+        );
+        let again = archive.add_recipients(campaign_id, &recipients).unwrap();
+        assert_eq!(
+            again,
+            AddRecipientsOutcome {
+                added: 0,
+                seeded: 0
+            }
+        );
+
+        let budi = archive.get_contact("+628123456789").unwrap().unwrap();
+        assert_eq!(budi.full_name.as_deref(), Some("Budi"));
+        let olivia = archive.get_contact("+447911123456").unwrap().unwrap();
+        assert_eq!(olivia.full_name.as_deref(), Some("Olivia Custom"));
+        assert!(
+            archive
+                .get_contact("120363000000000000@g.us")
+                .unwrap()
+                .is_none()
+        );
+        for account in ["sales", "support"] {
+            assert_eq!(
+                archive
+                    .get_contacts_count(Some(account), None, None)
+                    .unwrap(),
+                2
+            );
+        }
+        assert_eq!(
+            archive
+                .get_contacts_count(Some("ghost"), None, None)
+                .unwrap(),
+            0
+        );
+
+        assert_eq!(
+            archive.campaign_custom_field_keys(campaign_id).unwrap(),
+            vec!["company", "discount", "invoice_no"]
+        );
+
+        // Group members become recipients with their best-known names.
+        let group = archive
+            .create_contact_group("Leads", None, None, 5)
+            .unwrap();
+        archive
+            .add_contacts_to_group(
+                group.id,
+                &["+628123456789".to_string(), "+447911123456".to_string()],
+                5,
+            )
+            .unwrap();
+        let members = archive.group_members_as_recipients(group.id).unwrap();
+        let summary: Vec<(&str, &str, Option<&str>)> = members
+            .iter()
+            .map(|r| {
+                (
+                    r.jid.as_str(),
+                    r.phone_number.as_str(),
+                    r.display_name.as_deref(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            summary,
+            vec![
+                (
+                    "447911123456@s.whatsapp.net",
+                    "+447911123456",
+                    Some("Olivia Custom")
+                ),
+                ("628123456789@s.whatsapp.net", "+628123456789", Some("Budi")),
+            ]
+        );
     }
 }

@@ -4,7 +4,7 @@ import {
   switchView,
   campaigns,
   accounts,
-  contactsTotal,
+  contactsArchiveTotal,
   sidebarCollapsed,
   mobileSidebarOpen,
   setMobileSidebarOpen
@@ -56,16 +56,6 @@ export default function Sidebar() {
 
         {/* Navigation Section */}
         <nav class="flex-1 p-3 flex flex-col gap-1 overflow-y-auto">
-          {/* Section Title: Broadcast Hub */}
-          <Show when={!sidebarCollapsed()}>
-            <div
-              style={{ 'font-size': '12.5px' }}
-              class="px-2 pt-2 pb-1.5 font-bold uppercase tracking-wider text-[#8696a0]"
-            >
-              Broadcast Hub
-            </div>
-          </Show>
-
           {/* 1. Campaigns Nav Item */}
           <Tooltip openDelay={200} placement="right">
             <Tooltip.Trigger as="div" class="w-full block">
@@ -98,7 +88,7 @@ export default function Sidebar() {
                   </Show>
                 </div>
                 <Show when={!sidebarCollapsed()}>
-                  <span class="text-[12px] font-mono px-2 py-0.5 rounded-full bg-[#202c33] text-[#8696a0]">
+                  <span class="text-[12px] tabular-nums px-2 py-0.5 rounded-full bg-[#202c33] text-[#8696a0]">
                     {campaigns().length}
                   </span>
                 </Show>
@@ -107,7 +97,7 @@ export default function Sidebar() {
             <Show when={sidebarCollapsed()}>
               <Tooltip.Portal>
                 <Tooltip.Content class="bg-[#182229] border border-[#2a3942] text-xs px-2.5 py-1 rounded-lg text-[#e9edef] z-50 shadow-xl">
-                  Broadcast Campaigns ({campaigns().length})
+                  Campaigns ({campaigns().length})
                 </Tooltip.Content>
               </Tooltip.Portal>
             </Show>
@@ -137,7 +127,7 @@ export default function Sidebar() {
                   <Smartphone size={17} class="shrink-0" />
                   <Show when={!sidebarCollapsed()}>
                     <span class="truncate" style={{ 'font-size': '14.5px' }}>
-                      Connected Devices
+                      Devices
                     </span>
                   </Show>
                 </div>
@@ -147,7 +137,7 @@ export default function Sidebar() {
                       hasConnectedDevice()
                         ? 'bg-[#00a884]'
                         : hasPairedDevice()
-                          ? 'bg-[#ffbc38] animate-pulse'
+                          ? 'bg-[#ffbc38]'
                           : 'bg-[#f15c6d]'
                     }`}
                   />
@@ -157,7 +147,7 @@ export default function Sidebar() {
             <Show when={sidebarCollapsed()}>
               <Tooltip.Portal>
                 <Tooltip.Content class="bg-[#182229] border border-[#2a3942] text-xs px-2.5 py-1 rounded-lg text-[#e9edef] z-50 shadow-xl">
-                  Connected WhatsApp Devices ({accounts().length})
+                  Devices ({accounts().length})
                 </Tooltip.Content>
               </Tooltip.Portal>
             </Show>
@@ -192,8 +182,8 @@ export default function Sidebar() {
                   </Show>
                 </div>
                 <Show when={!sidebarCollapsed()}>
-                  <span class="text-[12px] font-mono px-2 py-0.5 rounded-full bg-[#202c33] text-[#8696a0]">
-                    {contactsTotal()}
+                  <span class="text-[12px] tabular-nums px-2 py-0.5 rounded-full bg-[#202c33] text-[#8696a0]">
+                    {contactsArchiveTotal()}
                   </span>
                 </Show>
               </a>
@@ -201,7 +191,7 @@ export default function Sidebar() {
             <Show when={sidebarCollapsed()}>
               <Tooltip.Portal>
                 <Tooltip.Content class="bg-[#182229] border border-[#2a3942] text-xs px-2.5 py-1 rounded-lg text-[#e9edef] z-50 shadow-xl">
-                  Contacts ({contactsTotal()})
+                  Contacts ({contactsArchiveTotal()})
                 </Tooltip.Content>
               </Tooltip.Portal>
             </Show>
@@ -210,12 +200,8 @@ export default function Sidebar() {
           {/* Linked WhatsApp Accounts Live Section */}
           <Show when={accounts().length > 0 && !sidebarCollapsed()}>
             <div class="mt-5 pt-3.5 border-t border-[#222d34]/70">
-              <div
-                style={{ 'font-size': '12.5px' }}
-                class="px-2 pb-2 flex items-center justify-between font-bold uppercase tracking-wider text-[#8696a0]"
-              >
-                <span>Active Accounts</span>
-                <span class="w-1.5 h-1.5 rounded-full bg-[#00a884] animate-pulse" />
+              <div style={{ 'font-size': '12.5px' }} class="px-2 pb-2 font-bold text-[#8696a0]">
+                <span>Accounts</span>
               </div>
               <div class="space-y-1">
                 <For each={accounts()}>
@@ -239,10 +225,9 @@ export default function Sidebar() {
                           e.preventDefault();
                           switchView('devices');
                         }}
-                        title="Click to view device details"
                       >
                         <div class="flex items-center gap-2 min-w-0">
-                          <div class="w-6 h-6 rounded-full bg-[#202c33] border border-[#2a3942] flex items-center justify-center text-[10.5px] font-bold text-[#00a884] shrink-0">
+                          <div class="w-6 h-6 rounded-full bg-[#202c33] border border-[#2a3942] flex items-center justify-center text-[11px] font-bold text-[#00a884] shrink-0">
                             {acc.account_id.charAt(0).toUpperCase()}
                           </div>
                           <span class="truncate font-medium" style={{ 'font-size': '14px' }}>
@@ -256,7 +241,7 @@ export default function Sidebar() {
                             }`}
                           />
                           <Show when={acc.is_active}>
-                            <span class="text-[11px] font-bold uppercase tracking-wider text-[#00a884] bg-[#00a884]/15 px-1.5 py-0.5 rounded flex items-center gap-0.5">
+                            <span class="text-[11px] font-bold text-[#00a884] bg-[#00a884]/15 px-1.5 py-0.5 rounded flex items-center gap-0.5">
                               <Check size={9} />
                               Active
                             </span>

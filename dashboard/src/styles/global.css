@@ -96,6 +96,7 @@ html {
 }
 
 :root {
+  color-scheme: dark;
   --bg: #0b141a;
   --sidebar-bg: #111b21;
   --panel-bg: #111b21;
@@ -309,8 +310,6 @@ button.btn-danger:hover svg {
   border-radius: var(--radius-sm);
   font-size: 12px;
   font-weight: 700;
-  text-transform: uppercase;
-  letter-spacing: 0.3px;
   white-space: nowrap;
 }
 
@@ -440,8 +439,6 @@ button.btn-danger:hover svg {
 .metric-label {
   font-size: 12.5px;
   font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.5px;
   color: var(--text-muted);
   margin-bottom: 6px;
 }
@@ -504,8 +501,6 @@ button.btn-danger:hover svg {
   color: var(--text-muted);
   font-weight: 600;
   font-size: 12.5px;
-  text-transform: uppercase;
-  letter-spacing: 0.5px;
   border-bottom: 1px solid var(--border);
   white-space: nowrap;
 }
@@ -514,6 +509,15 @@ button.btn-danger:hover svg {
   padding: 14px 16px;
   border-bottom: 1px solid var(--border);
   vertical-align: middle;
+}
+
+/* Phones: tighter cell padding so a checkbox, a contact and two actions fit without sideways scrolling */
+@media (max-width: 639px) {
+  .data-table th,
+  .data-table td {
+    padding-left: 8px;
+    padding-right: 8px;
+  }
 }
 
 .data-table tr:last-child td {
@@ -833,7 +837,6 @@ button.btn-danger:hover svg {
   font-weight: 600 !important;
   padding: 2px 8px !important;
   border-radius: 9999px !important;
-  letter-spacing: 0.5px;
 }
 
 .typing-dots {
@@ -1166,5 +1169,50 @@ button.btn-cancel:hover {
 @media (max-width: 900px) {
   .content-scrollable {
     padding: 16px;
+  }
+}
+
+/* Modal footer: stays pinned to the bottom of the scrolling modal body (p-6) */
+.modal-footer {
+  position: sticky;
+  /* Sticky offsets resolve against the scrollport inset by the body padding (1.5rem). */
+  bottom: -1.5rem;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  /* On phones the status text takes its own line and the actions wrap below it. */
+  flex-wrap: wrap;
+  gap: 0.5rem 0.75rem;
+  margin: 0 -1.5rem -1.5rem;
+  padding: 0.75rem 1.5rem;
+  background: var(--card-bg);
+  border-top: 1px solid var(--border);
+}
+
+/* Shared keyboard focus ring */
+.focus-ring:focus-visible,
+.btn-accent:focus-visible,
+.btn-cancel:focus-visible,
+.btn-danger:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+button.btn-accent:disabled,
+button.btn-danger:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+  pointer-events: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  ::before,
+  ::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
   }
 }

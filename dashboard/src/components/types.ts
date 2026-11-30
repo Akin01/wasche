@@ -111,6 +111,30 @@ export interface Contact {
   push_name?: string | null;
   business_name?: string | null;
   avatar_url?: string | null;
+  groups?: GroupTag[];
+}
+
+export interface GroupTag {
+  id: number;
+  name: string;
+  /** Chosen `#rrggbb`; absent means the automatic color from the id. */
+  color?: string | null;
+}
+
+export interface ContactGroup {
+  id: number;
+  name: string;
+  description?: string | null;
+  color?: string | null;
+  member_count: number;
+  created_at: number;
+  updated_at: number;
+}
+
+export interface ImportInvalidRow {
+  row: number;
+  phone: string;
+  reason: string;
 }
 
 export interface ToastItem {
@@ -131,6 +155,8 @@ export type ActiveModal =
       preserveState?: boolean;
     }
   | { type: 'add_contacts'; campaignId: number }
+  | { type: 'import_recipients'; campaignId: number }
+  | { type: 'import_contacts' }
   | { type: 'create_campaign'; preserveState?: boolean }
   | { type: 'rename_campaign'; campaignId: number; currentName: string }
   | { type: 'rename_account'; accountId: string; currentName: string }

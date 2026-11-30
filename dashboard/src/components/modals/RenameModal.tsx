@@ -25,28 +25,35 @@ export default function RenameModal(props: {
   return (
     <div class="space-y-4">
       <div>
-        <label class="block text-xs font-semibold uppercase tracking-wider text-[#8696a0] mb-1.5">
-          {props.type === 'edit_contact' ? 'Contact Display Name' : 'New Name / Identifier'}
+        <label for="rename-input" class="block text-xs font-medium text-[#8696a0] mb-1.5">
+          {props.type === 'edit_contact' ? 'Contact display name' : 'New name'}
         </label>
         <input
+          id="rename-input"
           type="text"
           class="w-full bg-[#111b21] border border-[#2a3942] rounded-xl px-3.5 py-2.5 text-sm text-[#e9edef] focus:outline-none focus:border-[#00a884]"
           value={renameInput()}
           onInput={(e) => setRenameInput(e.currentTarget.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') handleSave();
+          }}
         />
       </div>
-      <div class="flex items-center justify-end gap-2.5 pt-4 border-t border-[#222d34]">
+      <div class="modal-footer justify-end!">
         <button
+          type="button"
           class="btn-cancel h-8 px-3.5 text-xs font-medium rounded-lg cursor-pointer"
           onClick={props.onClose}
         >
           Cancel
         </button>
         <button
+          type="button"
           class="btn-accent h-8 px-3.5 text-xs font-medium rounded-lg cursor-pointer"
+          disabled={!renameInput().trim()}
           onClick={handleSave}
         >
-          Save Changes
+          Save changes
         </button>
       </div>
     </div>

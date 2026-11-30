@@ -17,14 +17,16 @@ export default function ConfirmModal(props: {
           <p class="text-xs text-[#8696a0] leading-relaxed">{props.message}</p>
         </div>
       </div>
-      <div class="flex items-center justify-end gap-2.5 pt-4 border-t border-[#222d34]">
+      <div class="modal-footer justify-end!">
         <button
+          type="button"
           class="btn-cancel h-8 px-3.5 text-xs font-medium rounded-lg cursor-pointer"
           onClick={props.onClose}
         >
           Cancel
         </button>
         <button
+          type="button"
           class="btn-danger h-8 px-3.5 text-xs font-medium rounded-lg flex items-center gap-1.5 cursor-pointer"
           onClick={async () => {
             await props.onConfirm();

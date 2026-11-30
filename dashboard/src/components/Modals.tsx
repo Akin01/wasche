@@ -1,4 +1,4 @@
-import { Show } from 'solid-js';
+import { Show, Loading, lazy } from 'solid-js';
 import { Dialog } from '@kobalte/core/dialog';
 import { activeModal, setActiveModal } from './store';
 import { X } from '../icons';
@@ -14,6 +14,11 @@ import ConfirmModal from './modals/ConfirmModal';
 import VideoTrimmerModal from './modals/VideoTrimmerModal';
 import PhotoStudioModal from './modals/PhotoStudioModal';
 
+// The importers pull in the country picker and its data; load them on first open.
+const ImportContactsModal = lazy(() => import('./modals/ImportContactsModal'));
+const ImportRecipientsModal = lazy(() => import('./modals/ImportRecipientsModal'));
+const importFallback = <p class="text-xs text-[#8696a0] py-6 text-center">Loading importer…</p>;
+
 export default function Modals() {
   const modal = () => activeModal();
   const isOpen = () => modal() !== null;
@@ -27,29 +32,44 @@ export default function Modals() {
     if (!m) return '';
     switch (m.type) {
       case 'add_account':
-        return 'Add WhatsApp Account';
+        return 'Add WhatsApp account';
       case 'qr':
-        return `Scan QR Code • ${m.accountId}`;
+        return `Scan QR code • ${m.accountId}`;
       case 'pair_phone':
-        return `Pair by Phone Number • ${m.accountId}`;
+        return `Pair by phone number • ${m.accountId}`;
       case 'direct_message':
-        return m.name ? `Direct Message • ${m.name}` : 'Direct Message';
+        return m.name ? `Direct message • ${m.name}` : 'Direct message';
       case 'add_contacts':
-        return 'Add Target Contacts to Campaign';
+        return 'Add recipients';
+      case 'import_recipients':
+        return 'Import recipients';
+      case 'import_contacts':
+        return 'Import contacts';
       case 'create_campaign':
-        return 'Create Broadcast Campaign';
+        return 'New campaign';
       case 'rename_campaign':
-        return 'Rename Broadcast Campaign';
+        return 'Rename campaign';
       case 'rename_account':
-        return 'Rename WhatsApp Account';
+        return 'Rename WhatsApp account';
       case 'edit_contact':
-        return 'Edit Contact Name';
+        return 'Edit contact name';
       case 'confirm':
         return m.title;
       case 'cut_video':
-        return 'Video Trimmer Studio';
+        return 'Trim video';
       case 'edit_photo':
-        return 'WhatsApp Photo Studio';
+        return 'Edit photo';
+      default:
+        return '';
+    }
+  };
+
+  const getModalDescription = () => {
+    switch (modal()?.type) {
+      case 'import_contacts':
+        return 'Add numbers from a spreadsheet or a pasted list to your contacts, optionally into a group.';
+      case 'import_recipients':
+        return 'Queue spreadsheet rows as campaign recipients. Extra columns become template variables.';
       default:
         return '';
     }
@@ -61,8 +81,12 @@ export default function Modals() {
     switch (m.type) {
       case 'direct_message':
       case 'create_campaign':
-      case 'add_contacts':
         return 'max-w-xl';
+      case 'add_contacts':
+        return 'max-w-3xl';
+      case 'import_contacts':
+      case 'import_recipients':
+        return 'max-w-2xl';
       case 'cut_video':
         return 'max-w-lg';
       case 'edit_photo':
@@ -86,15 +110,24 @@ export default function Modals() {
         <Dialog.Overlay class="fixed inset-0 z-50 bg-black/80 animate-fade" />
         <div class="fixed inset-0 z-50 flex items-center justify-center p-4 pointer-events-none">
           <Dialog.Content
-            class={`pointer-events-auto bg-[#182229] border border-[#2a3942] rounded-2xl shadow-modal w-full overflow-hidden flex flex-col animate-modal ${getMaxWidthClass()}`}
+            class={`pointer-events-auto bg-[#182229] border border-[#2a3942] rounded-2xl shadow-modal w-full max-h-[90vh] overflow-hidden flex flex-col animate-modal ${getMaxWidthClass()}`}
           >
             {/* Header */}
-            <div class="h-14 px-6 border-b border-[#222d34] flex items-center justify-between shrink-0 bg-[#111b21]">
-              <Dialog.Title class="text-base font-bold text-[#e9edef] m-0 tracking-tight truncate">
-                {getModalTitle()}
-              </Dialog.Title>
+            <div class="min-h-14 px-6 py-3 border-b border-[#222d34] flex items-center justify-between gap-4 shrink-0 bg-[#111b21]">
+              <div class="min-w-0">
+                <Dialog.Title class="text-base font-bold text-[#e9edef] m-0 tracking-tight truncate">
+                  {getModalTitle()}
+                </Dialog.Title>
+                <Show when={getModalDescription()}>
+                  <Dialog.Description class="text-xs text-[#8696a0] mt-0.5 mb-0">
+                    {getModalDescription()}
+                  </Dialog.Description>
+                </Show>
+              </div>
               <button
-                class="w-8 h-8 rounded-full flex items-center justify-center text-[#8696a0] hover:text-[#e9edef] hover:bg-[#202c33] transition-colors cursor-pointer border-none bg-transparent"
+                type="button"
+                aria-label="Close"
+                class="focus-ring w-8 h-8 shrink-0 rounded-full flex items-center justify-center text-[#8696a0] hover:text-[#e9edef] hover:bg-[#202c33] transition-colors cursor-pointer border-none bg-transparent"
                 onClick={handleClose}
               >
                 <X size={18} />
@@ -102,7 +135,7 @@ export default function Modals() {
             </div>
 
             {/* Body */}
-            <div class="p-6 overflow-y-auto max-h-[calc(85vh-120px)] space-y-4">
+            <div class="modal-body flex-1 min-h-0 p-6 overflow-y-auto space-y-4">
               <Show when={modal()?.type === 'add_account'}>
                 <AddAccountModal onClose={handleClose} />
               </Show>
@@ -142,6 +175,24 @@ export default function Modals() {
                   campaignId={(modal() as any)?.campaignId || 0}
                   onClose={handleClose}
                 />
+              </Show>
+
+              <Show when={modal()?.type === 'import_recipients'}>
+                <Loading fallback={importFallback}>
+                  <ImportRecipientsModal
+                    campaignId={(() => {
+                      const m = modal();
+                      return m?.type === 'import_recipients' ? m.campaignId : 0;
+                    })()}
+                    onClose={handleClose}
+                  />
+                </Loading>
+              </Show>
+
+              <Show when={modal()?.type === 'import_contacts'}>
+                <Loading fallback={importFallback}>
+                  <ImportContactsModal onClose={handleClose} />
+                </Loading>
               </Show>
 
               <Show when={modal()?.type === 'create_campaign'}>

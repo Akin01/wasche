@@ -1,20 +1,17 @@
 import { createSignal, createMemo, For, Show } from 'solid-js';
-import { campaigns, switchView, controlCampaign, renameCampaign, setActiveModal } from './store';
+import {
+  campaigns,
+  campaignsLoaded,
+  switchView,
+  controlCampaign,
+  renameCampaign,
+  setActiveModal
+} from './store';
 import { Progress } from '@kobalte/core/progress';
 import { Checkbox } from '@kobalte/core/checkbox';
-import {
-  Layers,
-  Play,
-  CheckCircle,
-  Pencil,
-  Trash2,
-  Send,
-  Radio,
-  Plus,
-  Check,
-  X,
-  Search
-} from 'lucide-solid';
+import { Pencil, Trash2, Plus, Check, X, Search } from 'lucide-solid';
+
+const numberFormat = new Intl.NumberFormat();
 
 export default function CampaignsView() {
   const [selectedCampaignIds, setSelectedCampaignIds] = createSignal<number[]>([]);
@@ -66,8 +63,8 @@ export default function CampaignsView() {
     if (ids.length === 0) return;
     setActiveModal({
       type: 'confirm',
-      title: 'Delete Selected Campaigns',
-      message: `Are you sure you want to permanently delete ${ids.length} selected campaign(s)? All associated recipient queues and delivery logs will be deleted. This cannot be undone.`,
+      title: 'Delete selected campaigns',
+      message: `Permanently delete ${ids.length} selected campaign${ids.length === 1 ? '' : 's'}? Their recipient queues and delivery logs will be deleted too. This cannot be undone.`,
       onConfirm: async () => {
         for (const id of ids) {
           await controlCampaign(id, 'delete');
@@ -77,74 +74,56 @@ export default function CampaignsView() {
     });
   };
 
+  const stats = () => [
+    { label: 'Campaigns', value: campaigns().length },
+    { label: 'Running', value: activeCount(), live: activeCount() > 0 },
+    { label: 'Completed', value: completedCount() },
+    { label: 'Messages sent', value: totalSent() }
+  ];
+
   return (
     <div class="space-y-6">
-      {/* Top 4 Macro Summary Cards */}
-      <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        <div class="metric-card">
-          <div class="metric-info">
-            <div class="metric-label">Total Campaigns</div>
-            <div class="metric-val text-xl font-bold text-[#e9edef]">{campaigns().length}</div>
-          </div>
-          <div class="metric-icon-wrap text-[#53bdeb]">
-            <Layers size={20} />
-          </div>
-        </div>
-
-        <div class="metric-card">
-          <div class="metric-info">
-            <div class="metric-label">Running Campaigns</div>
-            <div class="metric-val text-xl font-bold text-[#e9edef] flex items-baseline gap-1.5">
-              <span>{activeCount()}</span>
-              <span class="text-xs font-normal text-[#8696a0]">Active</span>
+      {/* One strip of campaign totals */}
+      <dl class="mt-0 grid grid-cols-2 sm:grid-cols-4 rounded-xl border border-[#2a3942] bg-[#111b21] divide-[#2a3942] max-sm:[&>div:nth-child(odd)]:border-r max-sm:[&>div:nth-child(-n+2)]:border-b sm:divide-x">
+        <For each={stats()}>
+          {(s) => (
+            <div class="px-4 py-3 min-w-0 border-[#2a3942]">
+              <dt class="text-[11px] text-[#8696a0] flex items-center gap-1.5">
+                <Show when={s.live}>
+                  <span class="w-1.5 h-1.5 rounded-full bg-[#00a884]" aria-hidden="true" />
+                </Show>
+                {s.label}
+              </dt>
+              <dd
+                class={`m-0 mt-0.5 text-lg font-semibold tabular-nums ${s.live ? 'text-[#00a884]' : 'text-[#e9edef]'}`}
+              >
+                <Show
+                  when={campaignsLoaded()}
+                  fallback={
+                    <span
+                      class="inline-block w-8 h-5 align-middle rounded bg-[#202c33]"
+                      aria-label="Loading"
+                    />
+                  }
+                >
+                  {numberFormat.format(s.value)}
+                </Show>
+              </dd>
             </div>
-          </div>
-          <div class="metric-icon-wrap text-[#00a884]">
-            <Play size={20} />
-          </div>
-        </div>
+          )}
+        </For>
+      </dl>
 
-        <div class="metric-card">
-          <div class="metric-info">
-            <div class="metric-label">Total Messages Sent</div>
-            <div class="metric-val text-xl font-bold text-[#e9edef] flex items-baseline gap-1.5">
-              <span>{totalSent()}</span>
-              <span class="text-xs font-normal text-[#8696a0]">Sent</span>
-            </div>
-          </div>
-          <div class="metric-icon-wrap text-[#00a884]">
-            <Send size={20} />
-          </div>
-        </div>
-
-        <div class="metric-card">
-          <div class="metric-info">
-            <div class="metric-label">Completed Campaigns</div>
-            <div class="metric-val text-xl font-bold text-[#e9edef]">{completedCount()}</div>
-          </div>
-          <div class="metric-icon-wrap text-[#8696a0]">
-            <CheckCircle size={20} />
-          </div>
-        </div>
-      </div>
-
-      {/* Table Header outside card: 0px left/right padding, flush with cards and table */}
-      <div class="flex items-center justify-between flex-wrap gap-4 px-0">
-        <div class="flex items-center gap-2.5">
-          <Radio size={16} class="text-[#00a884]" />
-          <h2 class="text-sm font-bold text-[#e9edef] tracking-wide">All Broadcast Campaigns</h2>
-          <span class="text-xs px-2 py-0.5 rounded-full bg-[#182229] border border-[#2a3942] text-[#8696a0] font-mono">
-            {filteredCampaigns().length}
-          </span>
-        </div>
-
-        <div class="flex items-center gap-3">
+      {/* Toolbar: search and the primary action (totals live in the strip above) */}
+      <div class="flex items-center justify-between flex-wrap gap-3 px-0">
+        <div class="flex items-center gap-3 min-w-0">
           {/* Search Input Bar */}
-          <div class="relative w-56 sm:w-64">
+          <div class="relative w-64 sm:w-72">
             <Search size={13} class="absolute left-2.5 top-1/2 -translate-y-1/2 text-[#8696a0]" />
             <input
               type="text"
-              placeholder="Search campaigns..."
+              placeholder="Search by name, sender or status"
+              aria-label="Search campaigns"
               class="w-full bg-[#111b21] border border-[#2a3942] rounded-lg pl-8 pr-7 h-8 text-xs text-[#e9edef] placeholder-[#8696a0] focus:outline-none focus:border-[#00a884] transition-colors"
               value={searchQuery()}
               onInput={(e) => setSearchQuery(e.currentTarget.value)}
@@ -152,14 +131,22 @@ export default function CampaignsView() {
             <Show when={searchQuery()}>
               <button
                 type="button"
-                class="absolute right-2 top-1/2 -translate-y-1/2 text-[#8696a0] hover:text-[#e9edef] cursor-pointer"
+                aria-label="Clear search"
+                class="absolute right-2 top-1/2 -translate-y-1/2 w-4 h-4 p-0! border-0! bg-transparent! rounded flex items-center justify-center text-[#8696a0] hover:text-[#e9edef] cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-accent/70"
                 onClick={() => setSearchQuery('')}
               >
                 <X size={12} />
               </button>
             </Show>
           </div>
+          <Show when={searchQuery()}>
+            <span class="text-xs text-[#8696a0] tabular-nums whitespace-nowrap" aria-live="polite">
+              {filteredCampaigns().length} of {campaigns().length}
+            </span>
+          </Show>
+        </div>
 
+        <div class="flex items-center gap-3">
           {/* Create or Multi-Delete Button */}
           <Show
             when={selectedCampaignIds().length > 0}
@@ -214,12 +201,11 @@ export default function CampaignsView() {
                   </Checkbox>
                 </th>
                 <th style={{ width: '50px' }}>#</th>
-                <th>Campaign Name</th>
-                <th>Sender Account</th>
+                <th>Campaign name</th>
+                <th>Sender</th>
                 <th>Status</th>
-                <th style={{ 'min-width': '160px' }}>Delivery Progress</th>
-                <th>Sent / Total</th>
-                <th>Anti-Ban Delay</th>
+                <th style={{ 'min-width': '180px' }}>Delivered</th>
+                <th>Delay</th>
               </tr>
             </thead>
             <tbody>
@@ -227,12 +213,16 @@ export default function CampaignsView() {
                 when={filteredCampaigns().length > 0}
                 fallback={
                   <tr>
-                    <td colspan="8" class="text-center py-12 text-[#8696a0]">
+                    <td colspan="7" class="text-center py-12 text-[#8696a0]">
                       <Show
                         when={searchQuery()}
-                        fallback="No broadcast campaigns found. Click '+ Create Campaign' to get started."
+                        fallback={
+                          campaignsLoaded()
+                            ? 'No campaigns yet. Select Create to start one.'
+                            : 'Loading campaigns…'
+                        }
                       >
-                        No broadcast campaigns match "{searchQuery()}".
+                        No campaigns match "{searchQuery()}".
                       </Show>
                     </td>
                   </tr>
@@ -293,7 +283,7 @@ export default function CampaignsView() {
                                     padding: '0'
                                   }}
                                   class="text-[#8696a0] hover:text-[#00a884] opacity-50 group-hover:opacity-100 transition-opacity cursor-pointer p-0.5 flex items-center"
-                                  title="Rename Campaign inline"
+                                  title="Rename"
                                   onClick={(e) => {
                                     e.stopPropagation();
                                     setEditingId(c.id);
@@ -323,7 +313,7 @@ export default function CampaignsView() {
                               <button
                                 style={{ border: 'none', background: 'transparent' }}
                                 class="text-[#00a884] hover:text-[#06cf9c] cursor-pointer p-1"
-                                title="Save Name"
+                                title="Save"
                                 onClick={() => handleSaveInlineEdit(c.id)}
                               >
                                 <Check size={14} />
@@ -341,44 +331,44 @@ export default function CampaignsView() {
                         </td>
 
                         <td>
-                          <span class="badge">{c.account_id}</span>
-                        </td>
-
-                        <td>
-                          <span class={`pill ${c.status}`}>{c.status}</span>
-                        </td>
-
-                        <td>
-                          <Progress value={pct()} class="w-full">
-                            <Progress.Track class="mini-progress-bar h-2 bg-[#202c33] rounded-full overflow-hidden border border-[#2a3942]">
-                              <Progress.Fill
-                                class="mini-progress-fill h-full bg-linear-to-r from-[#00a884] to-[#00c49f] rounded-full transition-all"
-                                style={{ width: `${pct()}%` }}
-                              />
-                            </Progress.Track>
-                          </Progress>
-                          <span class="text-[11px] text-[#8696a0] mt-1 block">
-                            {c.sent_count}/{c.total_count} ({pct()}%)
+                          <span class="text-xs text-[#d1d7db] whitespace-nowrap">
+                            {c.account_id}
                           </span>
                         </td>
 
                         <td>
-                          <code class="text-xs">
-                            {c.sent_count} / {c.total_count}
-                          </code>
+                          <span class={`pill capitalize ${c.status}`}>{c.status}</span>
+                        </td>
+
+                        <td>
+                          <Progress
+                            value={pct()}
+                            class="w-full"
+                            aria-label={`${c.sent_count} of ${c.total_count} delivered`}
+                          >
+                            <Progress.Track class="mini-progress-bar h-1.5 bg-[#2a3942]! rounded-full overflow-hidden">
+                              <Progress.Fill
+                                class="mini-progress-fill h-full bg-[#00a884] rounded-full transition-all"
+                                style={{ width: `${pct()}%` }}
+                              />
+                            </Progress.Track>
+                          </Progress>
+                          <div class="flex items-baseline justify-between gap-3 mt-1.5 text-xs tabular-nums whitespace-nowrap">
+                            <span class="text-[#e9edef]">
+                              {c.sent_count} / {c.total_count}
+                            </span>
+                            <span class="text-[#8696a0]">{pct()}%</span>
+                          </div>
                           <Show when={(c.total_sent_all_runs ?? 0) > c.sent_count}>
-                            <span
-                              class="text-[10px] text-[#8696a0] block font-mono mt-0.5"
-                              title="Total messages sent across all historical runs of this campaign"
-                            >
-                              {c.total_sent_all_runs} across runs
+                            <span class="text-[11px] text-[#8696a0] block tabular-nums whitespace-nowrap">
+                              {numberFormat.format(c.total_sent_all_runs ?? 0)} sent in all runs
                             </span>
                           </Show>
                         </td>
 
                         <td>
-                          <span class="text-xs text-[#8696a0]">
-                            {c.min_delay_secs}s &ndash; {c.max_delay_secs}s
+                          <span class="text-xs text-[#8696a0] tabular-nums whitespace-nowrap">
+                            {c.min_delay_secs}&ndash;{c.max_delay_secs}s
                           </span>
                         </td>
                       </tr>

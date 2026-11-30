@@ -51,6 +51,8 @@ pub struct QrInfo {
 }
 
 pub struct WhatsAppEngine {
+    /// Managed account this engine belongs to; contact syncs link to it. Updated on rename.
+    account_id: std::sync::RwLock<String>,
     archive: Archive,
     session_db_path: PathBuf,
     client: Arc<RwLock<Option<Arc<Client>>>>,
@@ -72,11 +74,13 @@ impl wa_events::EventHandler for EngineEventHandler {
 
 impl WhatsAppEngine {
     pub fn new(
+        account_id: &str,
         session_db_path: PathBuf,
         archive: Archive,
     ) -> (Arc<Self>, mpsc::UnboundedReceiver<Arc<wa_events::Event>>) {
         let (tx, rx) = mpsc::unbounded_channel();
         let engine = Arc::new(Self {
+            account_id: std::sync::RwLock::new(account_id.to_string()),
             archive,
             session_db_path,
             client: Arc::new(RwLock::new(None)),
@@ -87,6 +91,14 @@ impl WhatsAppEngine {
         });
 
         (engine, rx)
+    }
+
+    pub fn account_id(&self) -> String {
+        self.account_id.read().unwrap().clone()
+    }
+
+    pub fn set_account_id(&self, account_id: &str) {
+        *self.account_id.write().unwrap() = account_id.to_string();
     }
 
     pub async fn shutdown(&self) {
@@ -239,8 +251,9 @@ impl WhatsAppEngine {
                 if let Some(client) = client_guard.clone() {
                     let archive = self.archive.clone();
                     let session_path = self.session_db_path.clone();
+                    let account_id = self.account_id();
                     tokio::spawn(async move {
-                        let _ = archive.sync_from_session_db(&session_path);
+                        let _ = archive.sync_account_contacts(&account_id, &session_path);
                         info!(
                             "Triggering WhatsApp peer AppState contact sync (CriticalUnblockLow)"
                         );
@@ -290,6 +303,7 @@ impl WhatsAppEngine {
                     phone_number: phone_opt,
                     avatar_url: None,
                     updated_at: now,
+                    groups: Vec::new(),
                 };
                 let _ = self.archive.upsert_contact(&contact);
             }
@@ -314,6 +328,7 @@ impl WhatsAppEngine {
                                 phone_number: phone_opt,
                                 avatar_url: None,
                                 updated_at: now,
+                                groups: Vec::new(),
                             };
                             let _ = self.archive.upsert_contact(&contact);
                         }
@@ -637,7 +652,7 @@ impl WhatsAppEngine {
         let archive = self.archive.clone();
         let session_path = self.session_db_path.clone();
 
-        let _ = archive.sync_from_session_db(&session_path);
+        let _ = archive.sync_account_contacts(&self.account_id(), &session_path);
 
         tokio::spawn(async move {
             info!("Triggering WhatsApp peer AppState contact sync (CriticalUnblockLow)");

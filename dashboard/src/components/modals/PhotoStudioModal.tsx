@@ -1,16 +1,36 @@
 import { createSignal, onSettled, Show, For } from 'solid-js';
 import { showToast, setActiveModal, saveEditedPhoto, activeModal } from '../store';
-import { Paintbrush, Crop, Sparkles, Type, Undo2, RotateCw, RotateCcw, Check } from '../../icons';
+import {
+  Paintbrush,
+  Crop,
+  Sparkles,
+  Type,
+  Undo2,
+  RotateCw,
+  RotateCcw,
+  Check,
+  Trash2,
+  X
+} from '../../icons';
+import {
+  GHOST_BTN,
+  HD_PHOTO_LONG_SIDE,
+  ICON_BTN,
+  isHdPhoto,
+  PRIMARY_BTN,
+  SD_PHOTO_LONG_SIDE,
+  toggleState
+} from './shared';
+import Segmented from '../Segmented';
 
-export interface TextSticker {
+/** A text layer over the photo, kept editable until the photo is saved. */
+interface TextSticker {
+  id: number;
   text: string;
+  /** Center, as fractions of the canvas. */
   x: number;
   y: number;
   color: string;
-  fontSize: number;
-  align: 'left' | 'center' | 'right';
-  hasBg: boolean;
-  isDragging?: boolean;
 }
 
 export default function PhotoStudioModal(props: {
@@ -28,18 +48,40 @@ export default function PhotoStudioModal(props: {
   const [photoOriginalImg, setPhotoOriginalImg] = createSignal<HTMLImageElement | null>(null);
   const [photoTool, setPhotoTool] = createSignal<'brush' | 'crop' | 'filter' | 'text'>('brush');
   const [brushColor, setBrushColor] = createSignal('#25d366');
-  const [brushSize, setBrushSize] = createSignal(6);
+  const [brushSize, setBrushSize] = createSignal(7);
   const [cropRatio, setCropRatio] = createSignal<'free' | '1:1' | '4:5' | '16:9'>('free');
   const [cropBox, setCropBox] = createSignal({ x: 5, y: 5, w: 90, h: 90 });
   const [photoFilter, setPhotoFilter] = createSignal<'normal' | 'vivid' | 'bw' | 'warm' | 'cool'>(
     'normal'
   );
-  const [textCaption, setTextCaption] = createSignal('');
+  /** Text layers: moved, re-typed and deleted freely; drawn into the image only on save. */
+  const [stickers, setStickers] = createSignal<TextSticker[]>([]);
+  const [selectedId, setSelectedId] = createSignal<number | null>(null);
+  /** Text typed while no layer is selected; "Add text" turns it into a layer. */
+  const [draft, setDraft] = createSignal('');
+  let stickerSeq = 0;
+  let textInputRef: HTMLInputElement | undefined;
+  /** On-screen width of the canvas, to size the layers like the saved text. */
+  const [displayW, setDisplayW] = createSignal(0);
+  let canvasObserver: ResizeObserver | undefined;
   const [isSavingPhoto, setIsSavingPhoto] = createSignal(false);
   const [photoPreserveHd, setPhotoPreserveHd] = createSignal(true);
+  /** HD only means something when the original is larger than standard quality. */
+  const canHd = () => {
+    const img = photoOriginalImg();
+    return !!img && isHdPhoto(img.naturalWidth, img.naturalHeight);
+  };
   const [photoHistory, setPhotoHistory] = createSignal<ImageData[]>([]);
   const [isDrawing, setIsDrawing] = createSignal(false);
+  const [dims, setDims] = createSignal<{ w: number; h: number } | null>(null);
   let currentLoadedImg: HTMLImageElement | null = null;
+
+  const syncDims = () => {
+    const c = photoCanvasRef();
+    if (c) setDims({ w: c.width, h: c.height });
+  };
+  /** The first snapshot is the loaded photo; anything after it can be undone. */
+  const canUndo = () => photoHistory().length > 1;
 
   const pushPhotoHistory = () => {
     const canvas = photoCanvasRef();
@@ -52,6 +94,7 @@ export default function PhotoStudioModal(props: {
     } catch {}
   };
 
+  /** Restores the snapshot taken right before the last change. */
   const undoPhoto = () => {
     const hist = photoHistory();
     if (hist.length <= 1) return;
@@ -59,17 +102,20 @@ export default function PhotoStudioModal(props: {
     if (!canvas) return;
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
-    const nextHist = hist.slice(0, -1);
-    const prev = nextHist[nextHist.length - 1];
-    if (prev) {
-      canvas.width = prev.width;
-      canvas.height = prev.height;
-      ctx.putImageData(prev, 0, 0);
-      setPhotoHistory(nextHist);
-    }
+    const prev = hist[hist.length - 1];
+    canvas.width = prev.width;
+    canvas.height = prev.height;
+    ctx.putImageData(prev, 0, 0);
+    setPhotoHistory(hist.slice(0, -1));
+    syncDims();
   };
 
-  const renderImageToCanvas = (img: HTMLImageElement, canvasEl?: HTMLCanvasElement | null) => {
+  /** `hd` is passed in: a value just set on `photoPreserveHd` may not be readable yet. */
+  const renderImageToCanvas = (
+    img: HTMLImageElement,
+    canvasEl?: HTMLCanvasElement | null,
+    hd: boolean = photoPreserveHd()
+  ) => {
     const canvas = canvasEl || photoCanvasRef();
     if (!canvas || !img) return;
     const ctx = canvas.getContext('2d');
@@ -77,7 +123,7 @@ export default function PhotoStudioModal(props: {
 
     let w = img.naturalWidth || img.width || 800;
     let h = img.naturalHeight || img.height || 600;
-    const maxDim = photoPreserveHd() ? 4096 : 800;
+    const maxDim = hd ? HD_PHOTO_LONG_SIDE : SD_PHOTO_LONG_SIDE;
     if (w > maxDim || h > maxDim) {
       if (w > h) {
         h = Math.round((h * maxDim) / w);
@@ -97,32 +143,35 @@ export default function PhotoStudioModal(props: {
     } catch (e) {
       console.warn('Initial photo snapshot warning', e);
     }
+    setDims({ w, h });
   };
 
-  const resetPhoto = () => {
+  const resetPhoto = (hd: boolean = photoPreserveHd()) => {
     const img = photoOriginalImg() || currentLoadedImg;
     const canvas = photoCanvasRef();
     if (!img || !canvas) return;
-    renderImageToCanvas(img, canvas);
+    renderImageToCanvas(img, canvas, hd);
     setPhotoFilter('normal');
     setCropRatio('free');
+    setStickers([]);
+    setSelectedId(null);
   };
 
   const initPhotoCanvas = (imageUrl: string, canvasEl?: HTMLCanvasElement | null) => {
     const img = new window.Image();
     img.crossOrigin = 'anonymous';
-    img.onload = () => {
-      currentLoadedImg = img;
-      setPhotoOriginalImg(img);
-      renderImageToCanvas(img, canvasEl);
+    // A photo saved without HD reopens without HD: the state comes from its size.
+    const onLoaded = (loaded: HTMLImageElement) => {
+      currentLoadedImg = loaded;
+      setPhotoOriginalImg(loaded);
+      const hd = isHdPhoto(loaded.naturalWidth, loaded.naturalHeight);
+      setPhotoPreserveHd(hd);
+      renderImageToCanvas(loaded, canvasEl, hd);
     };
+    img.onload = () => onLoaded(img);
     img.onerror = () => {
       const fallbackImg = new window.Image();
-      fallbackImg.onload = () => {
-        currentLoadedImg = fallbackImg;
-        setPhotoOriginalImg(fallbackImg);
-        renderImageToCanvas(fallbackImg, canvasEl);
-      };
+      fallbackImg.onload = () => onLoaded(fallbackImg);
       fallbackImg.src = imageUrl;
     };
     img.src = imageUrl;
@@ -150,6 +199,9 @@ export default function PhotoStudioModal(props: {
     ctx.rotate((90 * Math.PI) / 180);
     ctx.drawImage(offscreen, -oldW / 2, -oldH / 2);
     ctx.setTransform(1, 0, 0, 1, 0, 0);
+    syncDims();
+    // Layers turn with the photo: a point (x, y) lands at (1 - y, x).
+    setStickers((list) => list.map((s) => ({ ...s, x: 1 - s.y, y: s.x })));
   };
 
   const snapCropRatio = (ratio: 'free' | '1:1' | '4:5' | '16:9') => {
@@ -164,10 +216,8 @@ export default function PhotoStudioModal(props: {
       return;
     }
 
-    let targetRatio = 1;
-    if (ratio === '1:1') targetRatio = 1;
-    else if (ratio === '4:5') targetRatio = 4 / 5;
-    else if (ratio === '16:9') targetRatio = 16 / 9;
+    // From the argument: reading cropRatio() right after setting it returns the old value.
+    const targetRatio = cropRatioValue(ratio) ?? 1;
 
     const canvasAspect = curW / curH;
     let boxW = 80;
@@ -181,14 +231,8 @@ export default function PhotoStudioModal(props: {
       boxH = (boxW / targetRatio) * canvasAspect;
     }
 
-    const boxX = Math.round((100 - boxW) / 2);
-    const boxY = Math.round((100 - boxH) / 2);
-    setCropBox({
-      x: Math.max(2, boxX),
-      y: Math.max(2, boxY),
-      w: Math.min(96, Math.round(boxW)),
-      h: Math.min(96, Math.round(boxH))
-    });
+    // Unrounded: rounding the percentages put the snapped box slightly off its ratio.
+    setCropBox({ x: (100 - boxW) / 2, y: (100 - boxH) / 2, w: boxW, h: boxH });
   };
 
   const applyCropNow = () => {
@@ -210,9 +254,28 @@ export default function PhotoStudioModal(props: {
     ctx.putImageData(croppedData, 0, 0);
 
     setCropBox({ x: 5, y: 5, w: 90, h: 90 });
-    showToast('Crop applied successfully', 'success');
+    syncDims();
+    // Keep layers over the same spot of the photo; ones cut off are pulled back to the edge.
+    const clamp = (v: number) => Math.max(0, Math.min(1, v));
+    setStickers((list) =>
+      list.map((s) => ({
+        ...s,
+        x: clamp((s.x * 100 - box.x) / box.w),
+        y: clamp((s.y * 100 - box.y) / box.h)
+      }))
+    );
+    showToast('Crop applied', 'success');
   };
 
+  /** Width / height of a crop ratio, or null for free. */
+  const cropRatioValue = (r = cropRatio()) =>
+    r === '1:1' ? 1 : r === '4:5' ? 4 / 5 : r === '16:9' ? 16 / 9 : null;
+
+  /**
+   * Corner drag with the opposite corner fixed. With a ratio chosen the box keeps it: the size
+   * follows whichever axis the pointer moved further (growing or shrinking), then fits the photo.
+   * The box is in percent of the photo, so the ratio is converted with the photo's own aspect.
+   */
   const handleCornerResize = (e: PointerEvent, corner: 'tl' | 'tr' | 'bl' | 'br') => {
     e.stopPropagation();
     const target = e.currentTarget as HTMLElement;
@@ -225,35 +288,37 @@ export default function PhotoStudioModal(props: {
     const startX = e.clientX;
     const startY = e.clientY;
     const init = { ...cropBox() };
+    const signX = corner === 'tr' || corner === 'br' ? 1 : -1;
+    const signY = corner === 'bl' || corner === 'br' ? 1 : -1;
+    const anchorX = signX > 0 ? init.x : init.x + init.w;
+    const anchorY = signY > 0 ? init.y : init.y + init.h;
+    const availW = signX > 0 ? 100 - anchorX : anchorX;
+    const availH = signY > 0 ? 100 - anchorY : anchorY;
+    const MIN = 10;
+    const ratio = cropRatioValue();
+    // h% = w% * k keeps the pixel ratio: (w% * W) / (h% * H) = ratio.
+    const k = ratio ? rect.width / (ratio * rect.height) : 1;
 
     const onMove = (ev: PointerEvent) => {
       const dx = ((ev.clientX - startX) / rect.width) * 100;
       const dy = ((ev.clientY - startY) / rect.height) * 100;
-      let { x, y, w, h } = init;
-
-      if (corner === 'br') {
-        w = Math.max(10, Math.min(100 - x, init.w + dx));
-        h = Math.max(10, Math.min(100 - y, init.h + dy));
-      } else if (corner === 'bl') {
-        const nextX = Math.max(0, Math.min(init.x + init.w - 10, init.x + dx));
-        w = init.w + (init.x - nextX);
-        x = nextX;
-        h = Math.max(10, Math.min(100 - y, init.h + dy));
-      } else if (corner === 'tr') {
-        const nextY = Math.max(0, Math.min(init.y + init.h - 10, init.y + dy));
-        h = init.h + (init.y - nextY);
-        y = nextY;
-        w = Math.max(10, Math.min(100 - x, init.w + dx));
-      } else if (corner === 'tl') {
-        const nextX = Math.max(0, Math.min(init.x + init.w - 10, init.x + dx));
-        const nextY = Math.max(0, Math.min(init.y + init.h - 10, init.y + dy));
-        w = init.w + (init.x - nextX);
-        h = init.h + (init.y - nextY);
-        x = nextX;
-        y = nextY;
+      let w = init.w + signX * dx;
+      let h = init.h + signY * dy;
+      if (ratio) {
+        w = Math.abs(w - init.w) >= Math.abs(h / k - init.w) ? w : h / k;
+        w = Math.min(w, availW, availH / k);
+        w = Math.max(w, Math.min(Math.max(MIN, MIN / k), availW, availH / k));
+        h = w * k;
+      } else {
+        w = Math.max(MIN, Math.min(availW, w));
+        h = Math.max(MIN, Math.min(availH, h));
       }
-
-      setCropBox({ x, y, w, h });
+      setCropBox({
+        x: signX > 0 ? anchorX : anchorX - w,
+        y: signY > 0 ? anchorY : anchorY - h,
+        w,
+        h
+      });
     };
 
     const onUp = () => {
@@ -309,370 +374,410 @@ export default function PhotoStudioModal(props: {
     ctx.putImageData(imgData, 0, 0);
   };
 
-  const stampText = () => {
-    const text = textCaption().trim();
-    if (!text) return;
-    const canvas = photoCanvasRef();
-    if (!canvas) return;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return;
+  /** Text font size in canvas pixels, shared by the on-screen layer and the saved image. */
+  const captionFontSize = (canvasWidth: number) => Math.max(18, Math.round(canvasWidth / 24));
+  const FONT_STACK = '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
 
-    pushPhotoHistory();
-    const fontSize = Math.max(18, Math.round(canvas.width / 24));
-    ctx.font = `bold ${fontSize}px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif`;
+  const drawSticker = (ctx: CanvasRenderingContext2D, w: number, h: number, s: TextSticker) => {
+    const text = s.text.trim();
+    if (!text) return;
+    const fontSize = captionFontSize(w);
+    ctx.font = `bold ${fontSize}px ${FONT_STACK}`;
     const textWidth = ctx.measureText(text).width;
     const pad = 14;
-    const x = Math.round((canvas.width - textWidth) / 2);
-    const y = Math.round(canvas.height - 45);
-
-    // Semi-transparent pill backdrop
+    const boxH = fontSize + 16;
+    const cx = Math.round(s.x * w);
+    const cy = Math.round(s.y * h);
+    const x = Math.round(cx - textWidth / 2);
     ctx.fillStyle = 'rgba(0, 0, 0, 0.7)';
     ctx.beginPath();
-    ctx.roundRect(x - pad, y - fontSize, textWidth + pad * 2, fontSize + 16, 8);
+    ctx.roundRect(x - pad, cy - boxH / 2, textWidth + pad * 2, boxH, 8);
     ctx.fill();
-
-    // Text with chosen color
-    ctx.fillStyle = brushColor();
+    ctx.fillStyle = s.color;
     ctx.textBaseline = 'middle';
-    ctx.fillText(text, x, y - fontSize / 2 + 8);
-    setTextCaption('');
-    showToast('Caption stamped onto photo', 'info');
+    ctx.fillText(text, x, cy);
+  };
+
+  /** The image to save: the canvas plus every text layer, without touching the canvas. */
+  const flattened = (canvas: HTMLCanvasElement): HTMLCanvasElement => {
+    const layers = stickers().filter((s) => s.text.trim());
+    if (layers.length === 0) return canvas;
+    const out = document.createElement('canvas');
+    out.width = canvas.width;
+    out.height = canvas.height;
+    const ctx = out.getContext('2d');
+    if (!ctx) return canvas;
+    ctx.drawImage(canvas, 0, 0);
+    for (const s of layers) drawSticker(ctx, out.width, out.height, s);
+    return out;
+  };
+
+  const selectedSticker = () => stickers().find((s) => s.id === selectedId()) ?? null;
+  const updateSticker = (id: number, patch: Partial<TextSticker>) =>
+    setStickers((list) => list.map((s) => (s.id === id ? { ...s, ...patch } : s)));
+  const deleteSticker = (id: number) => {
+    setStickers((list) => list.filter((s) => s.id !== id));
+    if (selectedId() === id) setSelectedId(null);
+  };
+  /** Leaves the selected layer, dropping it if its text was cleared. */
+  const deselectSticker = () => {
+    const s = selectedSticker();
+    if (s && !s.text.trim()) deleteSticker(s.id);
+    setSelectedId(null);
+  };
+  const selectSticker = (id: number) => {
+    if (selectedId() !== id) deselectSticker();
+    setSelectedId(id);
+  };
+  const addSticker = () => {
+    const text = draft().trim();
+    if (!text) return;
+    const id = ++stickerSeq;
+    // New layers stack upward from the bottom so they don't land on each other.
+    const y = Math.max(0.1, 0.85 - (stickers().length % 8) * 0.1);
+    setStickers((list) => [...list, { id, text, x: 0.5, y, color: brushColor() }]);
+    setSelectedId(id);
+    setDraft('');
+  };
+  /** The input edits the selected layer's text, or the draft for a new one. */
+  const inputText = () => selectedSticker()?.text ?? draft();
+  const onTextInput = (value: string) => {
+    const s = selectedSticker();
+    if (s) updateSticker(s.id, { text: value });
+    else setDraft(value);
+  };
+  /** Colors apply to the selected layer (and become the color for new layers). */
+  const pickColor = (color: string) => {
+    setBrushColor(color);
+    const s = selectedSticker();
+    if (photoTool() === 'text' && s) updateSticker(s.id, { color });
+  };
+  const activeColor = () =>
+    photoTool() === 'text' ? (selectedSticker()?.color ?? brushColor()) : brushColor();
+
+  const startStickerDrag = (e: PointerEvent, id: number) => {
+    e.preventDefault();
+    e.stopPropagation();
+    selectSticker(id);
+    const target = e.currentTarget as HTMLElement;
+    try {
+      target.setPointerCapture(e.pointerId);
+    } catch {}
+    const canvas = photoCanvasRef();
+    // Read by id: the selection set just above may not be visible yet in this tick.
+    const s = stickers().find((st) => st.id === id);
+    if (!canvas || !s) return;
+    const r = canvas.getBoundingClientRect();
+    // Keep the grab offset so the layer doesn't jump to the pointer.
+    const offX = (e.clientX - r.left) / r.width - s.x;
+    const offY = (e.clientY - r.top) / r.height - s.y;
+    const onMove = (ev: PointerEvent) =>
+      updateSticker(id, {
+        x: Math.max(0, Math.min(1, (ev.clientX - r.left) / r.width - offX)),
+        y: Math.max(0, Math.min(1, (ev.clientY - r.top) / r.height - offY))
+      });
+    const onUp = () => {
+      target.removeEventListener('pointermove', onMove);
+      target.removeEventListener('pointerup', onUp);
+      target.removeEventListener('pointercancel', onUp);
+    };
+    target.addEventListener('pointermove', onMove);
+    target.addEventListener('pointerup', onUp);
+    target.addEventListener('pointercancel', onUp);
+  };
+
+  /** Arrows move (Shift: farther), Delete removes, Enter or F2 edits the text. */
+  const onStickerKey = (e: KeyboardEvent, id: number) => {
+    const step = e.shiftKey ? 0.05 : 0.01;
+    const delta: Record<string, [number, number]> = {
+      ArrowLeft: [-step, 0],
+      ArrowRight: [step, 0],
+      ArrowUp: [0, -step],
+      ArrowDown: [0, step]
+    };
+    const d = delta[e.key];
+    if (d) {
+      e.preventDefault();
+      selectSticker(id);
+      const s = stickers().find((st) => st.id === id);
+      if (s)
+        updateSticker(id, {
+          x: Math.max(0, Math.min(1, s.x + d[0])),
+          y: Math.max(0, Math.min(1, s.y + d[1]))
+        });
+    } else if (e.key === 'Delete' || e.key === 'Backspace') {
+      e.preventDefault();
+      deleteSticker(id);
+    } else if (e.key === 'Enter' || e.key === 'F2') {
+      e.preventDefault();
+      selectSticker(id);
+      textInputRef?.focus();
+    } else if (e.key === 'Escape' && selectedId() === id) {
+      e.stopPropagation();
+      deselectSticker();
+    }
   };
 
   onSettled(() => {
     requestAnimationFrame(() => {
       initPhotoCanvas(props.data.imageUrl, photoCanvasRef());
     });
+    // Ctrl/Cmd+Z undoes, except while typing a caption.
+    const onKey = (e: KeyboardEvent) => {
+      if (!(e.ctrlKey || e.metaKey) || e.key.toLowerCase() !== 'z' || e.shiftKey) return;
+      const t = e.target as HTMLElement | null;
+      if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA')) return;
+      e.preventDefault();
+      undoPhoto();
+    };
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('keydown', onKey);
+      canvasObserver?.disconnect();
+    };
   });
+
+  const TOOLS = [
+    { id: 'brush', label: 'Draw', icon: Paintbrush, hint: 'Draw on the photo' },
+    { id: 'crop', label: 'Crop', icon: Crop, hint: 'Crop and rotate' },
+    { id: 'text', label: 'Text', icon: Type, hint: 'Stamp a caption' },
+    { id: 'filter', label: 'Filters', icon: Sparkles, hint: 'Color presets' }
+  ] as const;
+  const COLORS = [
+    { value: '#ffffff', name: 'White' },
+    { value: '#25d366', name: 'Green' },
+    { value: '#ffd700', name: 'Yellow' },
+    { value: '#ff9800', name: 'Orange' },
+    { value: '#ff3b30', name: 'Red' },
+    { value: '#00bcd4', name: 'Cyan' },
+    { value: '#9c27b0', name: 'Purple' }
+  ];
+  const SIZES = [
+    { value: 3, label: 'Fine', dot: 4 },
+    { value: 7, label: 'Medium', dot: 8 },
+    { value: 15, label: 'Bold', dot: 12 }
+  ];
+  const RATIOS = [
+    { value: 'free', label: 'Free' },
+    { value: '1:1', label: '1:1' },
+    { value: '4:5', label: '4:5' },
+    { value: '16:9', label: '16:9' }
+  ] as const;
+  const FILTERS = [
+    { value: 'normal', label: 'Original' },
+    { value: 'vivid', label: 'Vivid' },
+    { value: 'bw', label: 'Mono' },
+    { value: 'warm', label: 'Warm' },
+    { value: 'cool', label: 'Cool' }
+  ] as const;
+
+  const LABEL = 'text-[11px] text-[#8696a0] font-medium';
+
+  /** Color picker shared by Draw and Text: both paint with `brushColor`. */
+  const colorSwatches = (label: string) => (
+    <div role="group" aria-label={label} class="flex items-center gap-2">
+      <span class={LABEL}>Color</span>
+      <For each={COLORS}>
+        {(c) => (
+          <button
+            type="button"
+            aria-label={c.name}
+            aria-pressed={activeColor() === c.value ? 'true' : 'false'}
+            title={c.name}
+            class={`w-6 h-6 p-0! rounded-full! border! border-black/30! cursor-pointer transition-transform outline-none focus-visible:ring-2 focus-visible:ring-accent/70 ${
+              activeColor() === c.value
+                ? 'ring-2 ring-white ring-offset-2 ring-offset-[#111b21]'
+                : 'hover:scale-110'
+            }`}
+            style={{ background: c.value }}
+            onClick={() => pickColor(c.value)}
+          />
+        )}
+      </For>
+    </div>
+  );
 
   return (
     <div class="space-y-3.5">
-      {/* Top Studio Toolbar */}
-      <div class="bg-[#111b21] border border-[#2a3942] rounded-xl p-2.5 flex items-center justify-between flex-wrap gap-2 text-xs">
-        {/* Tool Selector Tabs */}
-        <div class="flex items-center gap-1">
-          <button
-            type="button"
-            class={`px-2.5 py-1 rounded-lg font-medium flex items-center gap-1.5 transition-colors cursor-pointer text-xs ${
-              photoTool() === 'brush'
-                ? 'bg-[#00a884] text-white shadow-xs'
-                : 'bg-[#202c33] text-[#8696a0] hover:text-[#e9edef]'
-            }`}
-            onClick={() => setPhotoTool('brush')}
-          >
-            <Paintbrush size={13} />
-            <span>Doodle / Brush</span>
-          </button>
-          <button
-            type="button"
-            class={`px-2.5 py-1 rounded-lg font-medium flex items-center gap-1.5 transition-colors cursor-pointer text-xs ${
-              photoTool() === 'crop'
-                ? 'bg-[#00a884] text-white shadow-xs'
-                : 'bg-[#202c33] text-[#8696a0] hover:text-[#e9edef]'
-            }`}
-            onClick={() => setPhotoTool('crop')}
-          >
-            <Crop size={13} />
-            <span>Crop & Rotate</span>
-          </button>
-          <button
-            type="button"
-            class={`px-2.5 py-1 rounded-lg font-medium flex items-center gap-1.5 transition-colors cursor-pointer text-xs ${
-              photoTool() === 'text'
-                ? 'bg-[#00a884] text-white shadow-xs'
-                : 'bg-[#202c33] text-[#8696a0] hover:text-[#e9edef]'
-            }`}
-            onClick={() => setPhotoTool('text')}
-          >
-            <Type size={13} />
-            <span>Caption</span>
-          </button>
-          <button
-            type="button"
-            class={`px-2.5 py-1 rounded-lg font-medium flex items-center gap-1.5 transition-colors cursor-pointer text-xs ${
-              photoTool() === 'filter'
-                ? 'bg-[#00a884] text-white shadow-xs'
-                : 'bg-[#202c33] text-[#8696a0] hover:text-[#e9edef]'
-            }`}
-            onClick={() => setPhotoTool('filter')}
-          >
-            <Sparkles size={13} />
-            <span>Filters</span>
-          </button>
-        </div>
+      {/* Toolbar: tools on the left, history and resolution on the right */}
+      <div class="flex items-center justify-between flex-wrap gap-2">
+        <Segmented
+          label="Editing tool"
+          options={TOOLS.map((t) => ({ value: t.id, label: t.label, icon: t.icon, title: t.hint }))}
+          value={photoTool()}
+          onChange={(id) => {
+            if (id !== 'text') deselectSticker();
+            setPhotoTool(id);
+          }}
+        />
 
-        {/* Undo & Reset Action Buttons */}
         <div class="flex items-center gap-1.5">
           <button
             type="button"
-            class="px-2 py-1 rounded-lg bg-[#202c33] hover:bg-[#2a3942] text-[#8696a0] hover:text-[#e9edef] border border-[#2a3942] flex items-center gap-1 text-[11px] cursor-pointer transition-colors"
-            title="Undo last action"
+            class={ICON_BTN}
+            aria-label="Undo"
+            title="Undo (Ctrl+Z)"
+            disabled={!canUndo()}
             onClick={undoPhoto}
           >
-            <Undo2 size={12} />
-            <span>Undo</span>
+            <Undo2 size={14} />
           </button>
           <button
             type="button"
-            class="px-2 py-1 rounded-lg bg-[#202c33] hover:bg-[#2a3942] text-[#8696a0] hover:text-[#e9edef] border border-[#2a3942] flex items-center gap-1 text-[11px] cursor-pointer transition-colors"
-            title="Reset to original photo"
-            onClick={resetPhoto}
+            class={ICON_BTN}
+            aria-label="Reset to the original photo"
+            title="Reset to the original photo"
+            disabled={!canUndo()}
+            onClick={() => resetPhoto()}
           >
-            <RotateCcw size={12} />
-            <span>Reset</span>
+            <RotateCcw size={14} />
           </button>
           <button
             type="button"
-            class={`px-2.5 py-1 rounded-lg border text-xs font-bold transition-all flex items-center gap-1 cursor-pointer select-none ${
+            aria-pressed={photoPreserveHd() ? 'true' : 'false'}
+            disabled={!canHd()}
+            class={`h-8 px-2.5 rounded-lg! text-[11px]! font-bold! flex items-center gap-1 cursor-pointer border! transition-colors outline-none focus-visible:ring-2 focus-visible:ring-accent/70 disabled:opacity-40 disabled:cursor-default ${toggleState(
               photoPreserveHd()
-                ? 'bg-[#00a884]/20 border-[#00a884] text-[#00a884] shadow-xs'
-                : 'bg-[#202c33] border-[#2a3942] text-[#8696a0] hover:text-[#e9edef]'
-            }`}
+            )}`}
+            title={
+              !canHd()
+                ? `This photo is ${SD_PHOTO_LONG_SIDE} px or smaller, so it is always sent in standard quality.`
+                : photoPreserveHd()
+                  ? `Sent in HD (up to ${HD_PHOTO_LONG_SIDE} px). Turn off for standard quality (${SD_PHOTO_LONG_SIDE} px); this resets edits.`
+                  : `Standard quality (${SD_PHOTO_LONG_SIDE} px). Turn on to send in HD; this resets edits.`
+            }
             onClick={() => {
               const next = !photoPreserveHd();
               setPhotoPreserveHd(next);
-              resetPhoto();
-              showToast(
-                next
-                  ? 'HD Resolution Enabled (Original Quality)'
-                  : 'Standard Resolution (800px max)',
-                'info'
-              );
+              resetPhoto(next);
             }}
-            title={
-              photoPreserveHd()
-                ? 'Preserve Full HD Photo Resolution (Click to toggle Standard)'
-                : 'Standard Resolution (Click to toggle HD)'
-            }
           >
-            <span>HD</span>
             <Show when={photoPreserveHd()}>
               <Check size={11} stroke-width={3} />
             </Show>
+            <span>HD</span>
           </button>
         </div>
       </div>
 
-      {/* Secondary Tool Controls Bar */}
-      <div class="bg-[#111b21] border border-[#2a3942] rounded-xl p-2.5 text-xs">
-        {/* BRUSH OPTIONS */}
+      {/* Options for the selected tool */}
+      <div class="min-h-11 bg-[#111b21] border border-[#2a3942] rounded-xl px-3 py-2 text-xs flex items-center">
         <Show when={photoTool() === 'brush'}>
-          <div class="flex items-center justify-between flex-wrap gap-2">
-            <div class="flex items-center gap-1.5">
-              <span class="text-[11px] text-[#8696a0] font-medium mr-1">Colors:</span>
-              <For
-                each={['#ffffff', '#25d366', '#ffd700', '#ff9800', '#ff3b30', '#00bcd4', '#9c27b0']}
-              >
-                {(color) => (
-                  <button
-                    type="button"
-                    class={`w-5 h-5 rounded-full transition-transform cursor-pointer ${
-                      brushColor() === color
-                        ? 'scale-125 ring-2 ring-white shadow-md'
-                        : 'hover:scale-110'
-                    }`}
-                    style={{ background: color }}
-                    onClick={() => setBrushColor(color)}
-                  />
-                )}
-              </For>
-            </div>
-
+          <div class="w-full flex items-center justify-between flex-wrap gap-x-4 gap-y-2">
+            {colorSwatches('Brush color')}
             <div class="flex items-center gap-2">
-              <span class="text-[11px] text-[#8696a0] font-medium">Size:</span>
-              <div class="flex items-center gap-1">
-                <button
-                  type="button"
-                  class={`px-2 py-0.5 rounded text-[10px] font-medium cursor-pointer border ${
-                    brushSize() === 3
-                      ? 'bg-[#00a884] text-white border-[#00a884]'
-                      : 'bg-[#202c33] text-[#8696a0] border-[#2a3942]'
-                  }`}
-                  onClick={() => setBrushSize(3)}
-                >
-                  Fine
-                </button>
-                <button
-                  type="button"
-                  class={`px-2 py-0.5 rounded text-[10px] font-medium cursor-pointer border ${
-                    brushSize() === 7
-                      ? 'bg-[#00a884] text-white border-[#00a884]'
-                      : 'bg-[#202c33] text-[#8696a0] border-[#2a3942]'
-                  }`}
-                  onClick={() => setBrushSize(7)}
-                >
-                  Medium
-                </button>
-                <button
-                  type="button"
-                  class={`px-2 py-0.5 rounded text-[10px] font-medium cursor-pointer border ${
-                    brushSize() === 15
-                      ? 'bg-[#00a884] text-white border-[#00a884]'
-                      : 'bg-[#202c33] text-[#8696a0] border-[#2a3942]'
-                  }`}
-                  onClick={() => setBrushSize(15)}
-                >
-                  Bold
-                </button>
-              </div>
+              <span class={LABEL}>Size</span>
+              <Segmented
+                label="Brush size"
+                options={SIZES.map((s) => ({
+                  value: s.value,
+                  label: (
+                    <span class="flex items-center gap-1.5">
+                      <span
+                        aria-hidden="true"
+                        class="rounded-full shrink-0"
+                        style={{
+                          width: `${s.dot}px`,
+                          height: `${s.dot}px`,
+                          background: brushColor()
+                        }}
+                      />
+                      {s.label}
+                    </span>
+                  )
+                }))}
+                value={brushSize()}
+                onChange={setBrushSize}
+              />
             </div>
           </div>
         </Show>
 
-        {/* CROP & ROTATE OPTIONS */}
         <Show when={photoTool() === 'crop'}>
-          <div class="flex items-center justify-between flex-wrap gap-2">
-            <div class="flex items-center gap-1.5">
-              <span class="text-[11px] text-[#8696a0] font-medium mr-1">Aspect Ratio:</span>
-              <button
-                type="button"
-                class={`px-2.5 py-1 rounded-lg text-xs font-medium cursor-pointer border transition-colors ${
-                  cropRatio() === 'free'
-                    ? 'bg-[#00a884] text-white border-[#00a884]'
-                    : 'bg-[#202c33] text-[#8696a0] border-[#2a3942]'
-                }`}
-                onClick={() => snapCropRatio('free')}
-              >
-                Free
-              </button>
-              <button
-                type="button"
-                class={`px-2.5 py-1 rounded-lg text-xs font-medium cursor-pointer border transition-colors ${
-                  cropRatio() === '1:1'
-                    ? 'bg-[#00a884] text-white border-[#00a884]'
-                    : 'bg-[#202c33] text-[#8696a0] border-[#2a3942]'
-                }`}
-                onClick={() => snapCropRatio('1:1')}
-              >
-                1:1 Square
-              </button>
-              <button
-                type="button"
-                class={`px-2.5 py-1 rounded-lg text-xs font-medium cursor-pointer border transition-colors ${
-                  cropRatio() === '4:5'
-                    ? 'bg-[#00a884] text-white border-[#00a884]'
-                    : 'bg-[#202c33] text-[#8696a0] border-[#2a3942]'
-                }`}
-                onClick={() => snapCropRatio('4:5')}
-              >
-                4:5 Portrait
-              </button>
-              <button
-                type="button"
-                class={`px-2.5 py-1 rounded-lg text-xs font-medium cursor-pointer border transition-colors ${
-                  cropRatio() === '16:9'
-                    ? 'bg-[#00a884] text-white border-[#00a884]'
-                    : 'bg-[#202c33] text-[#8696a0] border-[#2a3942]'
-                }`}
-                onClick={() => snapCropRatio('16:9')}
-              >
-                16:9 Wide
-              </button>
-            </div>
-
+          <div class="w-full flex items-center justify-between flex-wrap gap-x-4 gap-y-2">
             <div class="flex items-center gap-2">
-              <button
-                type="button"
-                class="px-2.5 py-1 rounded-lg bg-[#202c33] hover:bg-[#2a3942] text-[#e9edef] hover:text-[#00a884] border border-[#2a3942] flex items-center gap-1.5 text-xs font-medium transition-colors cursor-pointer"
-                onClick={rotatePhoto90}
-              >
+              <span class={LABEL}>Aspect</span>
+              <Segmented
+                label="Crop aspect ratio"
+                options={RATIOS}
+                value={cropRatio()}
+                onChange={snapCropRatio}
+              />
+            </div>
+            <div class="flex items-center gap-1.5">
+              <button type="button" class={GHOST_BTN} onClick={rotatePhoto90}>
                 <RotateCw size={13} />
                 <span>Rotate 90&deg;</span>
               </button>
-              <button
-                type="button"
-                class="px-3 py-1 rounded-lg bg-[#00a884] hover:bg-[#02906f] text-white flex items-center gap-1.5 text-xs font-semibold shadow-xs transition-colors cursor-pointer"
-                onClick={applyCropNow}
-              >
+              <button type="button" class={PRIMARY_BTN} onClick={applyCropNow}>
                 <Check size={13} stroke-width={2.5} />
-                <span>Apply Crop</span>
+                <span>Apply crop</span>
               </button>
             </div>
           </div>
         </Show>
 
-        {/* TEXT CAPTION OPTIONS */}
         <Show when={photoTool() === 'text'}>
-          <div class="flex items-center gap-2">
-            <input
-              type="text"
-              placeholder="Type caption to stamp on photo..."
-              class="flex-1 bg-[#182229] border border-[#2a3942] focus:border-[#00a884] rounded-lg px-3 py-1.5 text-xs text-[#e9edef]"
-              value={textCaption()}
-              onInput={(e) => setTextCaption(e.currentTarget.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter') stampText();
-              }}
-            />
-            <button
-              type="button"
-              class="px-3 py-1.5 rounded-lg bg-[#00a884] hover:bg-[#02906f] text-white text-xs font-medium cursor-pointer transition-colors"
-              onClick={stampText}
-            >
-              Stamp Text
-            </button>
+          <div class="w-full flex items-center gap-x-4 gap-y-2 flex-wrap">
+            <div class="flex-1 min-w-56 flex items-center gap-2">
+              <input
+                ref={textInputRef}
+                type="text"
+                aria-label={selectedSticker() ? 'Edit the selected text' : 'New text'}
+                placeholder={selectedSticker() ? 'Text' : 'Type text, then Add'}
+                class="flex-1 min-w-0 h-7 bg-[#182229] border border-[#2a3942] focus:border-[#00a884] rounded-md px-2.5 text-xs text-[#e9edef] outline-none"
+                value={inputText()}
+                onInput={(e) => onTextInput(e.currentTarget.value)}
+                onKeyDown={(e) => {
+                  if (e.key !== 'Enter') return;
+                  if (selectedSticker()) deselectSticker();
+                  else addSticker();
+                }}
+              />
+              <Show
+                when={selectedSticker()}
+                fallback={
+                  <button
+                    type="button"
+                    class={PRIMARY_BTN}
+                    disabled={!draft().trim()}
+                    onClick={addSticker}
+                  >
+                    Add text
+                  </button>
+                }
+              >
+                {(s) => (
+                  <>
+                    <button
+                      type="button"
+                      class={`${GHOST_BTN} hover:text-[#f15c6d]! hover:border-[#f15c6d]/40!`}
+                      onClick={() => deleteSticker(s().id)}
+                    >
+                      <Trash2 size={13} />
+                      <span>Delete</span>
+                    </button>
+                    <button type="button" class={PRIMARY_BTN} onClick={deselectSticker}>
+                      Done
+                    </button>
+                  </>
+                )}
+              </Show>
+            </div>
+            {colorSwatches('Text color')}
           </div>
         </Show>
 
-        {/* FILTERS OPTIONS */}
         <Show when={photoTool() === 'filter'}>
-          <div class="flex items-center gap-2">
-            <span class="text-[11px] text-[#8696a0] font-medium mr-1">Preset:</span>
-            <button
-              type="button"
-              class={`px-2.5 py-1 rounded-lg text-xs font-medium cursor-pointer border transition-colors ${
-                photoFilter() === 'normal'
-                  ? 'bg-[#00a884] text-white border-[#00a884]'
-                  : 'bg-[#202c33] text-[#8696a0] border-[#2a3942]'
-              }`}
-              onClick={() => applyPhotoFilter('normal')}
-            >
-              Original
-            </button>
-            <button
-              type="button"
-              class={`px-2.5 py-1 rounded-lg text-xs font-medium cursor-pointer border transition-colors ${
-                photoFilter() === 'vivid'
-                  ? 'bg-[#00a884] text-white border-[#00a884]'
-                  : 'bg-[#202c33] text-[#8696a0] border-[#2a3942]'
-              }`}
-              onClick={() => applyPhotoFilter('vivid')}
-            >
-              Vivid
-            </button>
-            <button
-              type="button"
-              class={`px-2.5 py-1 rounded-lg text-xs font-medium cursor-pointer border transition-colors ${
-                photoFilter() === 'bw'
-                  ? 'bg-[#00a884] text-white border-[#00a884]'
-                  : 'bg-[#202c33] text-[#8696a0] border-[#2a3942]'
-              }`}
-              onClick={() => applyPhotoFilter('bw')}
-            >
-              B&W Mono
-            </button>
-            <button
-              type="button"
-              class={`px-2.5 py-1 rounded-lg text-xs font-medium cursor-pointer border transition-colors ${
-                photoFilter() === 'warm'
-                  ? 'bg-[#00a884] text-white border-[#00a884]'
-                  : 'bg-[#202c33] text-[#8696a0] border-[#2a3942]'
-              }`}
-              onClick={() => applyPhotoFilter('warm')}
-            >
-              Warm
-            </button>
-            <button
-              type="button"
-              class={`px-2.5 py-1 rounded-lg text-xs font-medium cursor-pointer border transition-colors ${
-                photoFilter() === 'cool'
-                  ? 'bg-[#00a884] text-white border-[#00a884]'
-                  : 'bg-[#202c33] text-[#8696a0] border-[#2a3942]'
-              }`}
-              onClick={() => applyPhotoFilter('cool')}
-            >
-              Cool
-            </button>
+          <div class="flex items-center gap-2 flex-wrap">
+            <span class={LABEL}>Preset</span>
+            <Segmented
+              label="Color preset"
+              options={FILTERS}
+              value={photoFilter()}
+              onChange={applyPhotoFilter}
+            />
+            <span class="text-[11px] text-[#8696a0]">Presets start from the original photo.</span>
           </div>
         </Show>
       </div>
@@ -688,6 +793,11 @@ export default function PhotoStudioModal(props: {
           <canvas
             ref={(el) => {
               setPhotoCanvasRef(el);
+              canvasObserver?.disconnect();
+              canvasObserver = new ResizeObserver(([entry]) =>
+                setDisplayW(entry.contentRect.width)
+              );
+              canvasObserver.observe(el);
               if (currentLoadedImg) {
                 renderImageToCanvas(currentLoadedImg, el);
               } else {
@@ -701,6 +811,11 @@ export default function PhotoStudioModal(props: {
               photoTool() === 'brush' ? 'cursor-crosshair' : 'cursor-default'
             }`}
             onPointerDown={(e) => {
+              if (photoTool() === 'text') {
+                // Clicking the photo outside a layer leaves the selected one.
+                deselectSticker();
+                return;
+              }
               if (photoTool() !== 'brush') return;
               const canvas = photoCanvasRef();
               if (!canvas) return;
@@ -758,6 +873,72 @@ export default function PhotoStudioModal(props: {
             onPointerCancel={() => setIsDrawing(false)}
           />
 
+          {/* Text layers: select, drag, re-type or delete them until the photo is saved */}
+          <Show when={dims()}>
+            {(d) => {
+              const scale = () => (displayW() || d().w) / d().w;
+              const font = () => captionFontSize(d().w) * scale();
+              const editable = () => photoTool() === 'text';
+              return (
+                // Keyed by id: moving or re-typing a layer updates its element instead of
+                // replacing it, so a drag keeps its pointer capture.
+                <For each={stickers()} keyed={(st) => st.id}>
+                  {(s) => {
+                    const id = s().id;
+                    const selected = () => editable() && selectedId() === id;
+                    return (
+                      <div
+                        role="button"
+                        tabindex={editable() ? 0 : -1}
+                        aria-label={`Text "${s().text}". Drag or use the arrow keys to move; Enter edits, Delete removes.`}
+                        aria-pressed={selected() ? 'true' : 'false'}
+                        class={`absolute whitespace-nowrap font-bold leading-none touch-none select-none outline-none ${
+                          editable()
+                            ? 'cursor-move focus-visible:ring-2 focus-visible:ring-accent'
+                            : 'pointer-events-none'
+                        } ${selected() ? 'ring-2 ring-dashed ring-white/80' : ''}`}
+                        style={{
+                          left: `${s().x * 100}%`,
+                          top: `${s().y * 100}%`,
+                          transform: 'translate(-50%, -50%)',
+                          color: s().color,
+                          background: 'rgba(0, 0, 0, 0.7)',
+                          'font-size': `${font()}px`,
+                          padding: `${8 * scale()}px ${14 * scale()}px`,
+                          'border-radius': `${8 * scale()}px`,
+                          'font-family': FONT_STACK
+                        }}
+                        onPointerDown={(e) => editable() && startStickerDrag(e, id)}
+                        onDblClick={() => {
+                          if (!editable()) return;
+                          selectSticker(id);
+                          textInputRef?.focus();
+                        }}
+                        onKeyDown={(e) => onStickerKey(e, id)}
+                      >
+                        {s().text.trim() || ' '}
+                        <Show when={selected()}>
+                          <button
+                            type="button"
+                            aria-label="Delete this text"
+                            title="Delete"
+                            class="absolute -top-2.5 -right-2.5 w-5 h-5 p-0! rounded-full! flex items-center justify-center border-none! bg-[#f15c6d]! text-white! cursor-pointer shadow"
+                            onPointerDown={(e) => e.stopPropagation()}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              deleteSticker(id);
+                            }}
+                          >
+                            <X size={11} stroke-width={3} />
+                          </button>
+                        </Show>
+                      </div>
+                    );
+                  }}
+                </For>
+              );
+            }}
+          </Show>
           {/* Interactive Crop Resizer Overlay */}
           <Show when={photoTool() === 'crop'}>
             <div class="absolute inset-0 pointer-events-auto select-none overflow-hidden rounded">
@@ -845,22 +1026,22 @@ export default function PhotoStudioModal(props: {
                 <div
                   class="absolute -top-1.5 -left-1.5 w-4 h-4 border-t-2 border-l-2 border-white cursor-nw-resize z-20"
                   onPointerDown={(e) => handleCornerResize(e, 'tl')}
-                  title="Resize Crop Box"
+                  title="Resize crop"
                 />
                 <div
                   class="absolute -top-1.5 -right-1.5 w-4 h-4 border-t-2 border-r-2 border-white cursor-ne-resize z-20"
                   onPointerDown={(e) => handleCornerResize(e, 'tr')}
-                  title="Resize Crop Box"
+                  title="Resize crop"
                 />
                 <div
                   class="absolute -bottom-1.5 -left-1.5 w-4 h-4 border-b-2 border-l-2 border-white cursor-sw-resize z-20"
                   onPointerDown={(e) => handleCornerResize(e, 'bl')}
-                  title="Resize Crop Box"
+                  title="Resize crop"
                 />
                 <div
                   class="absolute -bottom-1.5 -right-1.5 w-4 h-4 border-b-2 border-r-2 border-white cursor-se-resize z-20"
                   onPointerDown={(e) => handleCornerResize(e, 'br')}
-                  title="Resize Crop Box"
+                  title="Resize crop"
                 />
               </div>
             </div>
@@ -869,70 +1050,86 @@ export default function PhotoStudioModal(props: {
       </div>
 
       {/* Footer Controls */}
-      <div class="flex items-center justify-end gap-2.5 pt-3 border-t border-[#222d34]">
-        <button
-          type="button"
-          class="btn-cancel h-8 px-3.5 text-xs font-medium rounded-lg cursor-pointer"
-          onClick={props.onClose}
-        >
-          Cancel
-        </button>
-        <button
-          type="button"
-          class="btn-accent h-8 px-4 text-xs font-medium rounded-lg flex items-center gap-1.5 cursor-pointer shadow-sm disabled:opacity-50"
-          disabled={isSavingPhoto()}
-          onClick={async () => {
-            const canvas = photoCanvasRef();
-            if (!canvas) return;
-            setIsSavingPhoto(true);
-            try {
-              const quality = photoPreserveHd() ? 0.96 : 0.88;
-              const dataUrl = canvas.toDataURL('image/jpeg', quality);
-              const modalInfo = props.data;
-              if (modalInfo?.campaignId) {
-                const ok = await saveEditedPhoto(
-                  modalInfo.campaignId,
-                  modalInfo.fileName || '',
-                  dataUrl
-                );
-                if (ok) setActiveModal(null);
-              } else if (modalInfo?.onSave) {
-                let thumbB64: string | undefined;
-                try {
-                  const thumbCanvas = document.createElement('canvas');
-                  thumbCanvas.width = 120;
-                  thumbCanvas.height = 120;
-                  const thumbCtx = thumbCanvas.getContext('2d');
-                  thumbCtx?.drawImage(canvas, 0, 0, 120, 120);
-                  thumbB64 = thumbCanvas.toDataURL('image/jpeg', 0.8).split(',')[1];
-                } catch {}
-                await modalInfo.onSave(dataUrl, thumbB64 || '');
-                if (activeModal()?.type === 'edit_photo') {
-                  if (modalInfo.returnToDirectMessage) {
-                    setActiveModal({
-                      type: 'direct_message',
-                      preserveState: true
-                    });
-                  } else if (modalInfo.returnToCreateCampaign) {
-                    setActiveModal({
-                      type: 'create_campaign',
-                      preserveState: true
-                    });
-                  } else {
-                    setActiveModal(null);
+      <div class="flex items-center justify-between gap-2.5 pt-3 border-t border-[#222d34]">
+        <span class="text-[11px] text-[#8696a0] tabular-nums">
+          <Show when={dims()}>
+            {(d) => (
+              <>
+                {`${d().w} × ${d().h} px · `}
+                <span class={isHdPhoto(d().w, d().h) ? 'text-[#00a884] font-semibold' : ''}>
+                  {isHdPhoto(d().w, d().h) ? 'HD' : 'Standard quality'}
+                </span>
+              </>
+            )}
+          </Show>
+        </span>
+        <div class="flex items-center gap-2.5">
+          <button
+            type="button"
+            class="btn-cancel h-8 px-3.5 text-xs font-medium rounded-lg cursor-pointer"
+            onClick={props.onClose}
+          >
+            Cancel
+          </button>
+          <button
+            type="button"
+            class="btn-accent h-8 px-4 text-xs font-medium rounded-lg flex items-center gap-1.5 cursor-pointer shadow-sm disabled:opacity-50"
+            disabled={isSavingPhoto()}
+            onClick={async () => {
+              const canvas = photoCanvasRef();
+              if (!canvas) return;
+              setIsSavingPhoto(true);
+              try {
+                // Text layers are drawn into the saved copy only.
+                const out = flattened(canvas);
+                const quality = photoPreserveHd() ? 0.96 : 0.88;
+                const dataUrl = out.toDataURL('image/jpeg', quality);
+                const modalInfo = props.data;
+                if (modalInfo?.campaignId) {
+                  const ok = await saveEditedPhoto(
+                    modalInfo.campaignId,
+                    modalInfo.fileName || '',
+                    dataUrl
+                  );
+                  if (ok) setActiveModal(null);
+                } else if (modalInfo?.onSave) {
+                  let thumbB64: string | undefined;
+                  try {
+                    const thumbCanvas = document.createElement('canvas');
+                    thumbCanvas.width = 120;
+                    thumbCanvas.height = 120;
+                    const thumbCtx = thumbCanvas.getContext('2d');
+                    thumbCtx?.drawImage(out, 0, 0, 120, 120);
+                    thumbB64 = thumbCanvas.toDataURL('image/jpeg', 0.8).split(',')[1];
+                  } catch {}
+                  await modalInfo.onSave(dataUrl, thumbB64 || '');
+                  if (activeModal()?.type === 'edit_photo') {
+                    if (modalInfo.returnToDirectMessage) {
+                      setActiveModal({
+                        type: 'direct_message',
+                        preserveState: true
+                      });
+                    } else if (modalInfo.returnToCreateCampaign) {
+                      setActiveModal({
+                        type: 'create_campaign',
+                        preserveState: true
+                      });
+                    } else {
+                      setActiveModal(null);
+                    }
                   }
+                } else {
+                  setActiveModal(null);
                 }
-              } else {
-                setActiveModal(null);
+              } finally {
+                setIsSavingPhoto(false);
               }
-            } finally {
-              setIsSavingPhoto(false);
-            }
-          }}
-        >
-          <Check size={14} />
-          <span>{isSavingPhoto() ? 'Saving Photo...' : 'Apply & Save Photo'}</span>
-        </button>
+            }}
+          >
+            <Check size={14} />
+            <span>{isSavingPhoto() ? 'Saving photo…' : 'Save photo'}</span>
+          </button>
+        </div>
       </div>
     </div>
   );

@@ -34,7 +34,7 @@ export default function QrScanModal(props: {
     try {
       await fetch(`/api/accounts/${encodeURIComponent(accId)}/reset-pairing`, { method: 'POST' });
       if (manual) {
-        showToast('Pairing session reset. Generating fresh QR...', 'info');
+        showToast('Pairing session reset. Generating a new QR code…', 'info');
       }
       const res = await fetch(`/api/accounts/${encodeURIComponent(accId)}/qr`);
       if (res.ok) {
@@ -59,7 +59,7 @@ export default function QrScanModal(props: {
           const data = await res.json();
           if (data?.status === 'Connected') {
             stopQrTimers();
-            showToast(`Account '${accId}' successfully connected!`, 'success');
+            showToast(`Account '${accId}' connected`, 'success');
             await fetchAccounts();
             setActiveModal(null);
             return;
@@ -119,11 +119,11 @@ export default function QrScanModal(props: {
           when={qrData()?.svg_qr}
           fallback={
             <div class="flex items-center gap-2 px-3 py-1 rounded-full bg-[#182229] border border-[#2a3942] text-xs mb-4 select-none">
-              <span class="w-2 h-2 rounded-full bg-[#ffbc38] animate-ping" />
+              <span class="w-2 h-2 rounded-full bg-[#ffbc38] animate-pulse" />
               <span class="text-[#8696a0]">
                 {qrData()?.status === 'Connecting'
-                  ? 'Connecting to WhatsApp...'
-                  : 'Initializing pairing session...'}
+                  ? 'Connecting to WhatsApp…'
+                  : 'Starting pairing session…'}
               </span>
             </div>
           }
@@ -134,9 +134,9 @@ export default function QrScanModal(props: {
                 qrCountdown() <= 5 ? 'bg-[#ffbc38] animate-ping' : 'bg-[#00a884]'
               }`}
             />
-            <span class="text-[#8696a0]">Auto-rotates in:</span>
+            <span class="text-[#8696a0]">New code in</span>
             <span
-              class={`font-mono font-bold ${
+              class={`font-bold tabular-nums ${
                 qrCountdown() <= 5 ? 'text-[#ffbc38]' : 'text-[#e9edef]'
               }`}
             >
@@ -149,18 +149,16 @@ export default function QrScanModal(props: {
           when={qrData()?.svg_qr}
           fallback={
             <div class="py-12 flex flex-col items-center justify-center gap-3 text-xs text-[#8696a0]">
-              <div class="w-12 h-12 rounded-full bg-[#202c33] border border-[#2a3942] flex items-center justify-center text-[#00a884] animate-pulse">
+              <div class="w-12 h-12 rounded-full bg-[#202c33] border border-[#2a3942] flex items-center justify-center text-[#00a884]">
                 <QrCode size={24} />
               </div>
               <span class="font-medium text-[#e9edef]">
                 {qrData()?.status === 'Connecting'
-                  ? 'Handshake in progress with WhatsApp servers...'
-                  : 'Waiting for WhatsApp pairing session...'}
+                  ? 'Connecting to WhatsApp'
+                  : 'Waiting for a pairing session'}
               </span>
-              <span class="text-[11px] text-[#8696a0]/80">
-                {qrData()?.status === 'Connecting'
-                  ? 'TLS secure channel connected, requesting live QR code...'
-                  : 'Generating live pairing code'}
+              <span class="text-[11px] text-[#8696a0]">
+                {qrData()?.status === 'Connecting' ? 'Requesting QR code' : 'Generating QR code'}
               </span>
             </div>
           }
@@ -188,7 +186,9 @@ export default function QrScanModal(props: {
                 <div class="w-10 h-10 rounded-full bg-[#111b21] flex items-center justify-center shadow-md">
                   <RefreshCw size={20} class="text-[#00a884] animate-spin" />
                 </div>
-                <span class="text-xs font-bold text-[#111b21] tracking-tight">Rotating QR...</span>
+                <span class="text-xs font-bold text-[#111b21] tracking-tight">
+                  Refreshing QR code…
+                </span>
               </div>
             </Show>
           </div>
