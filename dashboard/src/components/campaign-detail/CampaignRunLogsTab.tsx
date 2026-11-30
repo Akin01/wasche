@@ -595,8 +595,8 @@ export default function CampaignRunLogsTab(props: {
                     </div>
                   </div>
 
-                  {/* Right: Key Metrics Strip (Delivered, Total Fails, Progress).
-                      Phones: three equal columns across the card, each value on one line. */}
+                  {/* Right: Key Metrics Strip (Delivered, Failed, Progress). Values stand alone:
+                      the percentage is Progress's job. Phones: three equal columns. */}
                   <div class="flex items-center gap-8 max-sm:grid max-sm:grid-cols-3 max-sm:gap-3 max-sm:w-full max-sm:pt-3 max-sm:border-t max-sm:border-[#222d34]">
                     {/* Delivered Metric */}
                     <div class="text-right max-sm:text-left">
@@ -605,16 +605,13 @@ export default function CampaignRunLogsTab(props: {
                       </div>
                       <div class="text-base font-bold text-[#00a884] font-mono mt-0.5 whitespace-nowrap">
                         {run().sent_count} / {run().total_count}
-                        <span class="text-xs font-normal text-[#8696a0] font-sans ml-1">
-                          ({pct()}%)
-                        </span>
                       </div>
                     </div>
 
-                    {/* Total Fails Metric */}
+                    {/* Failed Metric */}
                     <div class="text-right max-sm:text-left">
                       <div class="text-[10px] font-bold uppercase tracking-wider text-[#8696a0]">
-                        Total Fails
+                        Failed
                       </div>
                       <div
                         class={`text-base font-bold font-mono mt-0.5 whitespace-nowrap ${
@@ -622,9 +619,6 @@ export default function CampaignRunLogsTab(props: {
                         }`}
                       >
                         {run().failed_count}
-                        <span class="text-xs font-normal text-[#8696a0] font-sans ml-1 max-sm:hidden">
-                          {run().failed_count > 0 ? 'Failed' : 'Zero fails'}
-                        </span>
                       </div>
                     </div>
 
