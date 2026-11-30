@@ -1,26 +1,35 @@
-// Deterministic badge colors for contact groups, keyed by group id.
+// Badge colors for contact groups: the group's chosen color, else one derived from its id.
 
-const GROUP_PALETTE = [
-  '#00a884',
-  '#53bdeb',
-  '#ffbc38',
-  '#f15c6d',
-  '#a78bfa',
-  '#06cf9c',
-  '#fb923c',
-  '#f472b6',
-  '#38bdf8',
-  '#facc15'
+/** Preset swatches offered by the color picker, also used for the automatic colors. */
+export const GROUP_PALETTE: { name: string; value: string }[] = [
+  { name: 'Green', value: '#00a884' },
+  { name: 'Sky', value: '#53bdeb' },
+  { name: 'Amber', value: '#ffbc38' },
+  { name: 'Red', value: '#f15c6d' },
+  { name: 'Violet', value: '#a78bfa' },
+  { name: 'Mint', value: '#06cf9c' },
+  { name: 'Orange', value: '#fb923c' },
+  { name: 'Pink', value: '#f472b6' },
+  { name: 'Blue', value: '#38bdf8' },
+  { name: 'Yellow', value: '#facc15' }
 ];
 
-export function groupColor(id: number): string {
+/** The color a group gets when none is chosen. */
+export function autoGroupColor(id: number): string {
   const idx = (Math.imul(id, 2654435761) >>> 0) % GROUP_PALETTE.length;
-  return GROUP_PALETTE[idx];
+  return GROUP_PALETTE[idx].value;
+}
+
+export function groupColor(group: { id: number; color?: string | null }): string {
+  return group.color || autoGroupColor(group.id);
 }
 
 /** Inline style for a group chip: tinted background, colored border and text. */
-export function groupChipStyle(id: number): Record<string, string> {
-  const color = groupColor(id);
+export function groupChipStyle(group: {
+  id: number;
+  color?: string | null;
+}): Record<string, string> {
+  const color = groupColor(group);
   return {
     background: `${color}1f`,
     border: `1px solid ${color}66`,

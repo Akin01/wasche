@@ -117,12 +117,15 @@ export interface Contact {
 export interface GroupTag {
   id: number;
   name: string;
+  /** Chosen `#rrggbb`; absent means the automatic color from the id. */
+  color?: string | null;
 }
 
 export interface ContactGroup {
   id: number;
   name: string;
   description?: string | null;
+  color?: string | null;
   member_count: number;
   created_at: number;
   updated_at: number;

@@ -412,7 +412,7 @@ export default function ContactsView() {
                   {(g) => (
                     <span
                       class="w-2 h-2 rounded-[3px] shrink-0"
-                      style={{ background: groupColor(g().id) }}
+                      style={{ background: groupColor(g()) }}
                     />
                   )}
                 </Show>
@@ -478,7 +478,7 @@ export default function ContactsView() {
                     {(g) => (
                       <span
                         class="w-2.5 h-2.5 rounded-[3px] shrink-0"
-                        style={{ background: groupColor(g().id) }}
+                        style={{ background: groupColor(g()) }}
                       />
                     )}
                   </Show>
@@ -523,7 +523,7 @@ export default function ContactsView() {
                           >
                             <span
                               class="w-2 h-2 rounded-[3px] shrink-0"
-                              style={{ background: groupColor(g.id) }}
+                              style={{ background: groupColor(g) }}
                             />
                             <span class="flex-1 truncate">{g.name}</span>
                             <span class="tabular-nums text-text-muted">{g.member_count}</span>
@@ -589,7 +589,7 @@ export default function ContactsView() {
                                 >
                                   <span
                                     class="w-2 h-2 rounded-[3px] shrink-0"
-                                    style={{ background: groupColor(g.id) }}
+                                    style={{ background: groupColor(g) }}
                                   />
                                   <span class="truncate">{g.name}</span>
                                 </button>
@@ -968,7 +968,7 @@ export default function ContactsView() {
                                         <button
                                           type="button"
                                           class="h-4.5 px-1.5! gap-0! rounded-md! text-[10px]! font-medium flex items-center min-w-0 max-w-full cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-accent/70"
-                                          style={groupChipStyle(g.id)}
+                                          style={groupChipStyle(g)}
                                           title={`Show ${g.name}`}
                                           onClick={() => handleGroupFilter(g.id)}
                                         >

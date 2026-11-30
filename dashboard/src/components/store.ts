@@ -313,6 +313,28 @@ export async function renameContactGroup(id: number, name: string): Promise<bool
   return false;
 }
 
+/** Sets a group's color (`#rrggbb`), or `null` to go back to the automatic one. */
+export async function setContactGroupColor(id: number, color: string | null): Promise<boolean> {
+  try {
+    const res = await fetch(`/api/contact-groups/${id}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ color })
+    });
+    const data = await res.json();
+    if (res.ok && data.success) {
+      // Contacts carry their groups' colors in their badges, so the list reloads too.
+      await Promise.all([fetchContactGroups(), refreshContactsView()]);
+      return true;
+    }
+    showToast(data.error || 'Failed to change group color', 'error');
+  } catch (e: unknown) {
+    const msg = e instanceof Error ? e.message : String(e);
+    showToast(`Error changing group color: ${msg}`, 'error');
+  }
+  return false;
+}
+
 export async function deleteContactGroup(id: number): Promise<boolean> {
   try {
     const res = await fetch(`/api/contact-groups/${id}`, { method: 'DELETE' });

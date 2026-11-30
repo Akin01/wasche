@@ -410,7 +410,7 @@ export default function AddContactsModal(props: { campaignId: number; onClose: (
                                 {(g) => (
                                   <span
                                     class="h-4.5 px-1.5 rounded-md text-[10px] font-medium flex items-center"
-                                    style={groupChipStyle(g.id)}
+                                    style={groupChipStyle(g)}
                                   >
                                     {g.name}
                                   </span>

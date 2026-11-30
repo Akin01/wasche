@@ -247,7 +247,7 @@ export default function ImportContactsModal(props: { onClose: () => void }) {
                     value: String(g.id),
                     label: g.name,
                     detail: String(g.member_count),
-                    swatch: groupColor(g.id)
+                    swatch: groupColor(g)
                   })),
                   { value: 'new', label: 'New group…' }
                 ]}

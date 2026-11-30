@@ -1,8 +1,24 @@
 import { createSignal, Show, For } from 'solid-js';
+import { Popover } from '@kobalte/core/popover';
 import type { ContactGroup } from './types';
-import { createContactGroup, deleteContactGroup, renameContactGroup } from './store';
-import { groupColor } from './groups';
-import { Check, ChevronDown, PanelLeftClose, Pencil, Plus, Trash2, Users, X } from '../icons';
+import {
+  createContactGroup,
+  deleteContactGroup,
+  renameContactGroup,
+  setContactGroupColor
+} from './store';
+import { GROUP_PALETTE, autoGroupColor, groupColor } from './groups';
+import {
+  Check,
+  ChevronDown,
+  Palette,
+  PanelLeftClose,
+  Pencil,
+  Plus,
+  Trash2,
+  Users,
+  X
+} from '../icons';
 
 const OPEN_STORAGE_KEY = 'wasche_group_tree_open';
 const ROOT_KEY = 'all';
@@ -22,11 +38,13 @@ const ICON_BTN_CLASS =
   'w-8 h-8 sm:w-6 sm:h-6 p-0! shrink-0 rounded-md! flex items-center justify-center text-text-muted hover:text-text-main bg-transparent! hover:bg-[#2a3942]! border-none! cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-accent/70';
 const INPUT_CLASS =
   'flex-1 min-w-0 h-7 bg-[#0b141a] border border-accent rounded-md px-2 text-xs text-text-main placeholder-text-muted outline-none';
+const SWATCH_CLASS =
+  'h-6 w-full p-0! rounded-md! border-none! cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-white/80 flex items-center justify-center text-[#0b141a]! disabled:opacity-60';
 
 /**
  * Contact groups as a two-level tree: "All contacts" at the root, each group a leaf.
  * Implements the WAI-ARIA tree pattern (roving tabindex, arrow keys, Home/End).
- * With `manageable`, groups can be created, renamed and deleted in place.
+ * With `manageable`, groups can be created, renamed, recolored and deleted in place.
  */
 export default function GroupTree(props: {
   groups: ContactGroup[];
@@ -45,6 +63,7 @@ export default function GroupTree(props: {
   const [renamingId, setRenamingId] = createSignal<number | null>(null);
   const [renameValue, setRenameValue] = createSignal('');
   const [confirmDeleteId, setConfirmDeleteId] = createSignal<number | null>(null);
+  const [colorPickId, setColorPickId] = createSignal<number | null>(null);
   const [busy, setBusy] = createSignal(false);
   let treeRef: HTMLUListElement | undefined;
 
@@ -112,7 +131,12 @@ export default function GroupTree(props: {
         break;
       case 'Delete':
         if (!props.manageable || key === ROOT_KEY) return;
-        setConfirmDeleteId(Number(key.slice(2)));
+        openDeleteConfirm(Number(key.slice(2)));
+        break;
+      case 'c':
+      case 'C':
+        if (!props.manageable || key === ROOT_KEY || e.ctrlKey || e.metaKey || e.altKey) return;
+        openColorPicker(Number(key.slice(2)));
         break;
       default:
         return;
@@ -123,6 +147,7 @@ export default function GroupTree(props: {
   const startRename = (group: ContactGroup | undefined) => {
     if (!group) return;
     setConfirmDeleteId(null);
+    setColorPickId(null);
     setRenameValue(group.name);
     setRenamingId(group.id);
   };
@@ -162,9 +187,55 @@ export default function GroupTree(props: {
     const ok = await deleteContactGroup(group.id);
     setBusy(false);
     if (ok) {
-      setConfirmDeleteId(null);
+      closePopovers(false);
       focusItem(ROOT_KEY);
     }
+  };
+
+  /**
+   * Moves focus into the open popover, onto its safe starting control ("Keep", or the current
+   * color). Two frames: one for the portal to render, one for it to be positioned.
+   */
+  const focusPopover = () =>
+    requestAnimationFrame(() =>
+      requestAnimationFrame(() =>
+        document.querySelector<HTMLElement>('[data-group-popover] [data-autofocus]')?.focus()
+      )
+    );
+
+  const openDeleteConfirm = (id: number) => {
+    setRenamingId(null);
+    setColorPickId(null);
+    setConfirmDeleteId(id);
+    focusPopover();
+  };
+
+  const openColorPicker = (id: number) => {
+    setRenamingId(null);
+    setConfirmDeleteId(null);
+    setColorPickId(id);
+    focusPopover();
+  };
+
+  /**
+   * Closes the delete confirmation or color picker and, unless told otherwise, puts focus back
+   * on the row it belongs to (after a frame: the row may just have been re-rendered).
+   */
+  const closePopovers = (refocus = true) => {
+    const id = confirmDeleteId() ?? colorPickId();
+    setConfirmDeleteId(null);
+    setColorPickId(null);
+    if (refocus && id !== null) requestAnimationFrame(() => focusItem(groupKey(id)));
+  };
+
+  /** `null` goes back to the automatic color. */
+  const submitColor = async (group: ContactGroup, color: string | null) => {
+    if (busy()) return;
+    if ((group.color ?? null) === color) return closePopovers();
+    setBusy(true);
+    const ok = await setContactGroupColor(group.id, color);
+    setBusy(false);
+    if (ok) closePopovers();
   };
 
   const rowStateClass = (selected: boolean) =>
@@ -298,117 +369,220 @@ export default function GroupTree(props: {
                 {(g) => {
                   const key = groupKey(g.id);
                   const selected = () => props.selectedId === g.id;
+                  const popoverOpen = () => confirmDeleteId() === g.id || colorPickId() === g.id;
+                  let rowEl: HTMLDivElement | undefined;
                   return (
                     <li role="none">
                       <Show
                         when={renamingId() === g.id}
                         fallback={
-                          <Show
-                            when={confirmDeleteId() === g.id}
-                            fallback={
-                              <div
-                                data-key={key}
-                                role="treeitem"
-                                aria-level={2}
-                                aria-selected={selected() ? 'true' : 'false'}
-                                tabindex={tabStop() === key ? 0 : -1}
-                                class={`group/row ${ROW_CLASS} ${rowStateClass(selected())}`}
-                                title={g.description || undefined}
-                                onClick={() => {
-                                  setFocusKey(key);
-                                  props.onSelect(g.id);
-                                }}
-                                onKeyDown={(e) => handleKeyDown(e, key)}
-                              >
-                                <span
-                                  class="w-2 h-2 rounded-[3px] shrink-0"
-                                  style={{ background: groupColor(g.id) }}
-                                />
-                                <span class="flex-1 min-w-0 truncate">{g.name}</span>
-                                <Show when={props.manageable}>
-                                  <span class="hidden items-center gap-0.5 group-hover/row:flex group-focus-within/row:flex">
-                                    <button
-                                      type="button"
-                                      tabindex={-1}
-                                      class={ICON_BTN_CLASS}
-                                      aria-label={`Rename ${g.name}`}
-                                      title="Rename (F2)"
-                                      onClick={(e) => {
-                                        e.stopPropagation();
-                                        startRename(g);
-                                      }}
-                                    >
-                                      <Pencil size={12} />
-                                    </button>
-                                    <button
-                                      type="button"
-                                      tabindex={-1}
-                                      class={`${ICON_BTN_CLASS} hover:text-danger!`}
-                                      aria-label={`Delete ${g.name}`}
-                                      title="Delete (Del)"
-                                      onClick={(e) => {
-                                        e.stopPropagation();
-                                        setRenamingId(null);
-                                        setConfirmDeleteId(g.id);
-                                      }}
-                                    >
-                                      <Trash2 size={12} />
-                                    </button>
-                                  </span>
-                                </Show>
-                                <span
-                                  class={`tabular-nums text-[11px] text-text-muted min-w-4 text-right ${
-                                    props.manageable
-                                      ? 'group-hover/row:hidden group-focus-within/row:hidden'
-                                      : ''
-                                  }`}
-                                >
-                                  {g.member_count}
-                                </span>
-                              </div>
-                            }
-                          >
+                          <>
                             <div
-                              role="alertdialog"
-                              aria-label={`Delete group ${g.name}`}
-                              class="rounded-lg border border-danger/40 bg-danger/10 p-2 space-y-2"
+                              ref={rowEl}
+                              data-key={key}
+                              role="treeitem"
+                              aria-level={2}
+                              aria-selected={selected() ? 'true' : 'false'}
+                              tabindex={tabStop() === key ? 0 : -1}
+                              class={`group/row ${ROW_CLASS} ${rowStateClass(selected())} ${
+                                popoverOpen() ? 'ring-1 ring-[#2a3942]' : ''
+                              }`}
+                              title={g.description || undefined}
+                              onClick={() => {
+                                setFocusKey(key);
+                                props.onSelect(g.id);
+                              }}
+                              onKeyDown={(e) => handleKeyDown(e, key)}
                             >
-                              <p class="text-xs text-text-main leading-snug">
-                                Delete <strong class="font-semibold">{g.name}</strong>?{' '}
-                                {g.member_count === 0
-                                  ? 'It has no members.'
-                                  : `Its ${g.member_count} contact${g.member_count === 1 ? '' : 's'} stay in the archive.`}
-                              </p>
-                              <div class="flex justify-end gap-1.5">
-                                <button
-                                  type="button"
-                                  class="btn-cancel h-7! px-2.5! text-[11px] font-medium rounded-md cursor-pointer"
-                                  ref={(el) => queueMicrotask(() => el.focus())}
-                                  onClick={() => {
-                                    setConfirmDeleteId(null);
-                                    focusItem(key);
-                                  }}
-                                  onKeyDown={(e) => {
-                                    if (e.key === 'Escape') {
+                              <span
+                                class="w-2 h-2 rounded-[3px] shrink-0"
+                                style={{ background: groupColor(g) }}
+                              />
+                              <span class="flex-1 min-w-0 truncate">{g.name}</span>
+                              <Show when={props.manageable}>
+                                <span class="hidden items-center gap-0.5 group-hover/row:flex group-focus-within/row:flex">
+                                  <button
+                                    type="button"
+                                    tabindex={-1}
+                                    class={ICON_BTN_CLASS}
+                                    aria-label={`Change color of ${g.name}`}
+                                    aria-haspopup="dialog"
+                                    title="Color (C)"
+                                    onClick={(e) => {
                                       e.stopPropagation();
-                                      setConfirmDeleteId(null);
-                                      focusItem(key);
-                                    }
-                                  }}
-                                >
-                                  Keep
-                                </button>
-                                <button
-                                  type="button"
-                                  class="btn-danger h-7! px-2.5! text-[11px] font-medium rounded-md cursor-pointer"
-                                  disabled={busy()}
-                                  onClick={() => submitDelete(g)}
-                                >
-                                  Delete group
-                                </button>
-                              </div>
+                                      openColorPicker(g.id);
+                                    }}
+                                  >
+                                    <Palette size={12} />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    tabindex={-1}
+                                    class={ICON_BTN_CLASS}
+                                    aria-label={`Rename ${g.name}`}
+                                    title="Rename (F2)"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      startRename(g);
+                                    }}
+                                  >
+                                    <Pencil size={12} />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    tabindex={-1}
+                                    class={`${ICON_BTN_CLASS} hover:text-danger!`}
+                                    aria-label={`Delete ${g.name}`}
+                                    aria-haspopup="dialog"
+                                    title="Delete (Del)"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      openDeleteConfirm(g.id);
+                                    }}
+                                  >
+                                    <Trash2 size={12} />
+                                  </button>
+                                </span>
+                              </Show>
+                              <span
+                                class={`tabular-nums text-[11px] text-text-muted min-w-4 text-right ${
+                                  props.manageable
+                                    ? 'group-hover/row:hidden group-focus-within/row:hidden'
+                                    : ''
+                                }`}
+                              >
+                                {g.member_count}
+                              </span>
                             </div>
-                          </Show>
+
+                            {/* Delete confirmation and color picker, anchored to the row. */}
+                            <Show when={props.manageable}>
+                              <Popover
+                                open={popoverOpen()}
+                                onOpenChange={(open) => {
+                                  if (!open) closePopovers();
+                                }}
+                                anchorRef={() => rowEl}
+                                // Beside the panel when it sits next to the table (lg), below
+                                // the row when the panel spans the screen.
+                                placement={
+                                  matchMedia('(min-width: 64rem)').matches
+                                    ? 'right-start'
+                                    : 'bottom-end'
+                                }
+                                gutter={8}
+                              >
+                                <Popover.Portal>
+                                  <Popover.Content
+                                    role={confirmDeleteId() === g.id ? 'alertdialog' : 'dialog'}
+                                    aria-label={
+                                      confirmDeleteId() === g.id
+                                        ? `Delete group ${g.name}`
+                                        : `Color for ${g.name}`
+                                    }
+                                    class="z-50 w-60 rounded-xl border border-[#2a3942] bg-[#182229] shadow-dropdown p-3 space-y-2.5 outline-none animate-popover"
+                                    data-group-popover=""
+                                    // Focus is placed by focusPopover() once the content renders.
+                                    onOpenAutoFocus={(e) => e.preventDefault()}
+                                    // Focus goes back to the row through closePopovers().
+                                    onCloseAutoFocus={(e) => e.preventDefault()}
+                                  >
+                                    <Show
+                                      when={confirmDeleteId() === g.id}
+                                      fallback={
+                                        <>
+                                          <p class="text-xs text-text-main leading-snug m-0">
+                                            Color for{' '}
+                                            <strong class="font-semibold">{g.name}</strong>
+                                          </p>
+                                          <div class="grid grid-cols-6 gap-1.5">
+                                            <button
+                                              type="button"
+                                              aria-pressed={g.color ? 'false' : 'true'}
+                                              aria-label="Automatic color"
+                                              title="Automatic"
+                                              data-autofocus={g.color ? undefined : ''}
+                                              disabled={busy()}
+                                              class={`${SWATCH_CLASS} text-[9px]! font-semibold!`}
+                                              style={{ background: autoGroupColor(g.id) }}
+                                              onClick={() => submitColor(g, null)}
+                                            >
+                                              {g.color ? 'A' : <Check size={12} strokeWidth={3} />}
+                                            </button>
+                                            <For each={GROUP_PALETTE}>
+                                              {(swatch) => {
+                                                const chosen = () => g.color === swatch.value;
+                                                return (
+                                                  <button
+                                                    type="button"
+                                                    aria-pressed={chosen() ? 'true' : 'false'}
+                                                    aria-label={swatch.name}
+                                                    title={swatch.name}
+                                                    data-autofocus={chosen() ? '' : undefined}
+                                                    disabled={busy()}
+                                                    class={SWATCH_CLASS}
+                                                    style={{ background: swatch.value }}
+                                                    onClick={() => submitColor(g, swatch.value)}
+                                                  >
+                                                    <Show when={chosen()}>
+                                                      <Check size={12} strokeWidth={3} />
+                                                    </Show>
+                                                  </button>
+                                                );
+                                              }}
+                                            </For>
+                                          </div>
+                                          <label class="flex items-center gap-2 text-[11px] text-text-muted cursor-pointer">
+                                            <input
+                                              type="color"
+                                              class="w-7 h-6 p-0! border-none! bg-transparent! rounded cursor-pointer"
+                                              value={groupColor(g)}
+                                              data-autofocus={
+                                                g.color &&
+                                                !GROUP_PALETTE.some((s) => s.value === g.color)
+                                                  ? ''
+                                                  : undefined
+                                              }
+                                              disabled={busy()}
+                                              onChange={(e) =>
+                                                submitColor(g, e.currentTarget.value)
+                                              }
+                                            />
+                                            Custom color
+                                          </label>
+                                        </>
+                                      }
+                                    >
+                                      <p class="text-xs text-text-main leading-snug m-0">
+                                        Delete <strong class="font-semibold">{g.name}</strong>?{' '}
+                                        {g.member_count === 0
+                                          ? 'It has no members.'
+                                          : `Its ${g.member_count} contact${g.member_count === 1 ? '' : 's'} stay in the archive.`}
+                                      </p>
+                                      <div class="flex justify-end gap-1.5">
+                                        <button
+                                          type="button"
+                                          data-autofocus=""
+                                          class="btn-cancel h-7! px-2.5! text-[11px] font-medium rounded-md cursor-pointer"
+                                          onClick={() => closePopovers()}
+                                        >
+                                          Keep
+                                        </button>
+                                        <button
+                                          type="button"
+                                          class="btn-danger h-7! px-2.5! text-[11px] font-medium rounded-md cursor-pointer"
+                                          disabled={busy()}
+                                          onClick={() => submitDelete(g)}
+                                        >
+                                          Delete group
+                                        </button>
+                                      </div>
+                                    </Show>
+                                  </Popover.Content>
+                                </Popover.Portal>
+                              </Popover>
+                            </Show>
+                          </>
                         }
                       >
                         <div class="flex items-center gap-1 h-8 px-1">
