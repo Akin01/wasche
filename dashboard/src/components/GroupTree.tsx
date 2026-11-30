@@ -584,7 +584,7 @@ export default function GroupTree(props: {
                                                 !GROUP_PALETTE.some((s) => s.value === g.color);
                                               return (
                                                 <label
-                                                  class={`${OPTION_ROW_CLASS} relative focus-within:ring-2 focus-within:ring-accent/70`}
+                                                  class={`${OPTION_ROW_CLASS} relative focus-within:bg-[#202c33]!`}
                                                 >
                                                   <span
                                                     aria-hidden="true"
