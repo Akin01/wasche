@@ -17,6 +17,7 @@ import {
   refreshContactsView,
   addContactsToGroup,
   removeContactsFromGroup,
+  deleteContacts,
   createContactGroup,
   accounts,
   fetchContacts,
@@ -202,6 +203,33 @@ export default function ContactsView() {
       if (!group) return false;
       setNewGroupName('');
       return addContactsToGroup(group.id, selectedIds());
+    });
+  };
+
+  const DELETE_NOTE =
+    'They are removed from the contacts archive and from their groups. Recipients already queued in campaigns are kept. Contacts saved in a linked phone can come back on the next sync.';
+
+  const confirmDeleteSelected = () => {
+    const ids = selectedIds();
+    if (ids.length === 0) return;
+    setBulkMenu(null);
+    setActiveModal({
+      type: 'confirm',
+      title: ids.length === 1 ? 'Delete contact' : `Delete ${ids.length} contacts`,
+      message: `Delete ${ids.length} selected contact${ids.length === 1 ? '' : 's'}? ${DELETE_NOTE}`,
+      onConfirm: () => runBulk(() => deleteContacts(ids))
+    });
+  };
+
+  const confirmDeleteOne = (c: Contact) => {
+    const key = contactKey(c);
+    setActiveModal({
+      type: 'confirm',
+      title: 'Delete contact',
+      message: `Delete ${contactName(c)}? ${DELETE_NOTE}`,
+      onConfirm: async () => {
+        if (await deleteContacts([key])) setSelectedIds((prev) => prev.filter((id) => id !== key));
+      }
     });
   };
 
@@ -413,6 +441,16 @@ export default function ContactsView() {
 
                 <button
                   type="button"
+                  disabled={bulkBusy()}
+                  class="btn-danger h-8! px-3! text-xs! font-medium rounded-lg flex items-center gap-1.5 cursor-pointer"
+                  onClick={confirmDeleteSelected}
+                >
+                  <Trash2 size={12} />
+                  <span>Delete</span>
+                </button>
+
+                <button
+                  type="button"
                   class="h-8 px-2 text-xs! font-medium text-text-muted hover:text-text-main cursor-pointer border-none! bg-transparent! rounded-md! focus-visible:ring-2 focus-visible:ring-accent/70 outline-none"
                   onClick={() => setSelectedIds([])}
                 >
@@ -560,7 +598,7 @@ export default function ContactsView() {
                   <th class="hidden md:table-cell">Phone number</th>
                   {/* JID derives from the phone number; shown only where it fits beside the tree. */}
                   <th class="hidden 2xl:table-cell">WhatsApp JID</th>
-                  <th style={{ 'text-align': 'right', width: '104px' }}>
+                  <th style={{ 'text-align': 'right', width: '140px' }}>
                     <span class="sr-only">Actions</span>
                   </th>
                 </tr>
@@ -806,6 +844,15 @@ export default function ContactsView() {
                                 }
                               >
                                 <Send size={13} />
+                              </button>
+                              <button
+                                type="button"
+                                class="token-chip-btn hover:text-[#f15c6d]!"
+                                aria-label={`Delete ${contactName(c)}`}
+                                title="Delete contact"
+                                onClick={() => confirmDeleteOne(c)}
+                              >
+                                <Trash2 size={13} />
                               </button>
                             </div>
                           </td>

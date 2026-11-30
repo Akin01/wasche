@@ -382,6 +382,30 @@ export async function removeContactsFromGroup(
   return false;
 }
 
+/** Deletes contacts from the archive (group memberships and account links go with them). */
+export async function deleteContacts(contactIds: string[]): Promise<boolean> {
+  if (contactIds.length === 0) return false;
+  try {
+    const res = await fetch('/api/contacts/delete', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ contact_ids: contactIds })
+    });
+    const data = await res.json();
+    if (res.ok && data.success) {
+      const deleted: number = data.deleted ?? 0;
+      showToast(`Deleted ${deleted} contact${deleted === 1 ? '' : 's'}`, 'success');
+      await Promise.all([fetchContactGroups(), refreshContactsView()]);
+      return true;
+    }
+    showToast(data.error || 'Failed to delete contacts', 'error');
+  } catch (e: unknown) {
+    const msg = e instanceof Error ? e.message : String(e);
+    showToast(`Error deleting contacts: ${msg}`, 'error');
+  }
+  return false;
+}
+
 export interface ContactImportResult {
   imported: number;
   invalid: ImportInvalidRow[];
