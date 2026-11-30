@@ -339,6 +339,11 @@ pub struct ListContactsParams {
     pub account_id: Option<String>,
     #[schemars(description = "Maximum number of contacts to return (default: 50)")]
     pub limit: Option<usize>,
+    #[schemars(
+        description = "Number of matching contacts to skip, for paging through large lists (default: 0). The response's `total` is the number of matches."
+    )]
+    #[serde(default)]
+    pub offset: Option<usize>,
     #[schemars(description = "Optional contact group ID: only list members of this group")]
     #[serde(default)]
     pub group_id: Option<i64>,
@@ -536,6 +541,12 @@ pub struct GetContactAvatarParams {
 
 #[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
 pub struct ListCampaignRunsParams {
+    #[schemars(description = "ID of the broadcast campaign")]
+    pub campaign_id: i64,
+}
+
+#[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
+pub struct CampaignIdParams {
     #[schemars(description = "ID of the broadcast campaign")]
     pub campaign_id: i64,
 }
@@ -1299,18 +1310,20 @@ impl WascheMcpServer {
     }
 
     #[tool(
-        description = "Search or list contacts stored in the WhatsApp archive, optionally filtered by account and/or contact group (group_id or group_name). Each contact lists the groups it belongs to."
+        description = "Search or list contacts stored in the WhatsApp archive, optionally filtered by account and/or contact group (group_id or group_name). Returns `contacts` (each with the groups it belongs to) and `total` matches; page with limit and offset."
     )]
     pub async fn whatsapp_list_contacts(
         &self,
         Parameters(params): Parameters<ListContactsParams>,
     ) -> Result<String, String> {
         let limit = params.limit.unwrap_or(50);
+        let offset = params.offset.unwrap_or(0);
         let group_id = self.resolve_group(params.group_id, params.group_name.as_deref())?;
         if self.bridge_port.is_some() {
             let mut path = format!(
-                "/api/contacts?limit={}&query={}&account_id={}",
+                "/api/contacts?limit={}&offset={}&query={}&account_id={}",
                 limit,
+                offset,
                 crate::web::percent_encode_str(params.query.as_deref().unwrap_or("")),
                 crate::web::percent_encode_str(params.account_id.as_deref().unwrap_or(""))
             );
@@ -1319,19 +1332,47 @@ impl WascheMcpServer {
             }
             return self.bridge_get(&path);
         }
-        let sidecar = self.sidecar.as_ref().unwrap();
-        let contacts = sidecar
-            .archive()
-            .list_contacts(
-                params.account_id.as_deref(),
-                params.query.as_deref(),
-                group_id,
-                limit,
-                0,
-            )
+        let archive = self.sidecar.as_ref().unwrap().archive();
+        let account_id = params.account_id.as_deref().filter(|a| !a.is_empty());
+        let query = params.query.as_deref().filter(|q| !q.is_empty());
+        let contacts = archive
+            .list_contacts(account_id, query, group_id, limit, offset)
             .map_err(|e| format!("Database error querying contacts: {}", e))?;
+        let total = archive
+            .get_contacts_count(account_id, query, group_id)
+            .map_err(|e| format!("Database error counting contacts: {}", e))?;
 
-        serde_json::to_string_pretty(&contacts).map_err(|e| e.to_string())
+        // Same shape as `GET /api/contacts`, so direct and bridge mode answer alike.
+        serde_json::to_string_pretty(&serde_json::json!({
+            "contacts": contacts,
+            "total": total,
+            "account_id": account_id.unwrap_or("all"),
+        }))
+        .map_err(|e| e.to_string())
+    }
+
+    #[tool(
+        description = "List the WhatsApp accounts that have contacts in the archive, with how many contacts each one has."
+    )]
+    pub async fn whatsapp_list_contact_accounts(&self) -> Result<String, String> {
+        if self.bridge_port.is_some() {
+            return self.bridge_get("/api/contacts/accounts");
+        }
+        let counts = self
+            .sidecar
+            .as_ref()
+            .unwrap()
+            .archive()
+            .contact_counts_by_account()
+            .map_err(|e| format!("Database error counting contacts: {}", e))?;
+        let accounts: Vec<_> = counts
+            .into_iter()
+            .map(|(account_id, contact_count)| {
+                serde_json::json!({ "account_id": account_id, "contact_count": contact_count })
+            })
+            .collect();
+        serde_json::to_string_pretty(&serde_json::json!({ "accounts": accounts }))
+            .map_err(|e| e.to_string())
     }
 
     #[tool(
@@ -2024,6 +2065,40 @@ impl WascheMcpServer {
             .list_runs_for_campaign(params.campaign_id)
             .map_err(|e| e.to_string())?;
         serde_json::to_string_pretty(&runs).map_err(|e| e.to_string())
+    }
+
+    #[tool(
+        description = "List the template variables a campaign can use: the built-in {name}, {first_name}, {phone} and {jid}, plus every imported column its recipients carry (e.g. {invoice_no}). Use them in whatsapp_update_campaign_template."
+    )]
+    pub async fn whatsapp_list_campaign_variables(
+        &self,
+        Parameters(params): Parameters<CampaignIdParams>,
+    ) -> Result<String, String> {
+        let fields: Vec<String> = if self.bridge_port.is_some() {
+            let json = self.bridge_get(&format!(
+                "/api/campaigns/{}/custom-fields",
+                params.campaign_id
+            ))?;
+            let val: serde_json::Value = serde_json::from_str(&json).map_err(|e| e.to_string())?;
+            serde_json::from_value(val["fields"].clone()).map_err(|e| e.to_string())?
+        } else {
+            let archive = self.sidecar.as_ref().unwrap().archive();
+            if archive
+                .get_campaign(params.campaign_id)
+                .map_err(|e| e.to_string())?
+                .is_none()
+            {
+                return Err(format!("Campaign #{} not found", params.campaign_id));
+            }
+            archive
+                .campaign_custom_field_keys(params.campaign_id)
+                .map_err(|e| e.to_string())?
+        };
+        serde_json::to_string_pretty(&serde_json::json!({
+            "builtin": ["name", "first_name", "phone", "jid"],
+            "fields": fields,
+        }))
+        .map_err(|e| e.to_string())
     }
 
     #[tool(

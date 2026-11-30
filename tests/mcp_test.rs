@@ -205,6 +205,7 @@ async fn test_mcp_contacts_list() {
             query: Some("Alice".to_string()),
             account_id: None,
             limit: Some(10),
+            offset: None,
             group_id: None,
             group_name: None,
         }))
@@ -889,6 +890,7 @@ async fn test_mcp_contact_group_tools() {
             query: None,
             account_id: None,
             limit: None,
+            offset: None,
             group_id: None,
             group_name: Some("VIP Clients".to_string()),
         }))
@@ -1025,7 +1027,8 @@ async fn test_mcp_import_contacts_from_csv_file() {
         .unwrap();
     assert_eq!(budi.full_name.as_deref(), Some("Budi"));
 
-    // Inline contacts into the existing group by name.
+    // Inline contacts into the existing group by name, linked to the 'sales' account.
+    archive.add_managed_account("sales", 1).unwrap();
     let inline = server
         .whatsapp_import_contacts(Parameters(ImportContactsParams {
             file_path: None,
@@ -1036,7 +1039,7 @@ async fn test_mcp_import_contacts_from_csv_file() {
             phone_column: None,
             name_column: None,
             default_country_code: None,
-            account_id: None,
+            account_id: Some("sales".to_string()),
             group_id: None,
             group_name: Some("webinar attendees 2026".to_string()),
             new_group_name: None,
@@ -1044,6 +1047,29 @@ async fn test_mcp_import_contacts_from_csv_file() {
         .await
         .unwrap();
     assert!(inline.contains("now 3 member(s)"), "{inline}");
+
+    let accounts = server.whatsapp_list_contact_accounts().await.unwrap();
+    let accounts: serde_json::Value = serde_json::from_str(&accounts).unwrap();
+    assert_eq!(
+        accounts["accounts"],
+        serde_json::json!([{ "account_id": "sales", "contact_count": 1 }])
+    );
+
+    // Paging: the second of three group members, with the full match count.
+    let page = server
+        .whatsapp_list_contacts(Parameters(ListContactsParams {
+            query: None,
+            account_id: None,
+            limit: Some(1),
+            offset: Some(1),
+            group_id: None,
+            group_name: Some("Webinar Attendees 2026".to_string()),
+        }))
+        .await
+        .unwrap();
+    let page: serde_json::Value = serde_json::from_str(&page).unwrap();
+    assert_eq!(page["total"], 3);
+    assert_eq!(page["contacts"].as_array().unwrap().len(), 1);
 
     let missing_column = server
         .whatsapp_import_contacts(Parameters(ImportContactsParams {
@@ -1118,6 +1144,17 @@ async fn test_mcp_import_campaign_recipients_from_csv_file() {
         archive.campaign_custom_field_keys(campaign_id).unwrap(),
         vec!["company", "invoice_no"]
     );
+    let vars = server
+        .whatsapp_list_campaign_variables(Parameters(CampaignIdParams { campaign_id }))
+        .await
+        .unwrap();
+    let vars: serde_json::Value = serde_json::from_str(&vars).unwrap();
+    assert_eq!(vars["fields"], serde_json::json!(["company", "invoice_no"]));
+    assert_eq!(vars["builtin"][0], "name");
+    let missing = server
+        .whatsapp_list_campaign_variables(Parameters(CampaignIdParams { campaign_id: 9999 }))
+        .await;
+    assert!(missing.unwrap_err().contains("not found"));
     // Seeded into the contacts archive.
     assert!(archive.get_contact("+14155552671").unwrap().is_some());
 }
@@ -1187,6 +1224,7 @@ async fn test_mcp_bridge_mode_groups_and_import() {
             query: Some("Doe, Jane".to_string()),
             account_id: None,
             limit: Some(5),
+            offset: None,
             group_id: None,
             group_name: Some("Resellers".to_string()),
         }))
@@ -1213,6 +1251,14 @@ async fn test_mcp_bridge_mode_groups_and_import() {
         archive.campaign_custom_field_keys(campaign_id).unwrap(),
         vec!["company", "invoice_no"]
     );
+    let vars = bridge
+        .whatsapp_list_campaign_variables(Parameters(CampaignIdParams { campaign_id }))
+        .await
+        .unwrap();
+    let vars: serde_json::Value = serde_json::from_str(&vars).unwrap();
+    assert_eq!(vars["fields"], serde_json::json!(["company", "invoice_no"]));
+    let accounts = bridge.whatsapp_list_contact_accounts().await.unwrap();
+    assert!(accounts.contains("\"accounts\""), "{accounts}");
 
     let by_group = bridge
         .whatsapp_add_campaign_recipients(Parameters(AddCampaignRecipientsParams {
