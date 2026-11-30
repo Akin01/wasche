@@ -6,15 +6,8 @@ import {
   setActiveModal,
   activeModal
 } from '../store';
-import {
-  formatBytes,
-  GHOST_BTN,
-  PRIMARY_BTN,
-  SEG_BTN,
-  SEG_GROUP,
-  segState,
-  toggleState
-} from './shared';
+import { formatBytes, GHOST_BTN, PRIMARY_BTN, toggleState } from './shared';
+import Segmented from '../Segmented';
 import {
   Scissors,
   Play,
@@ -261,6 +254,16 @@ export default function VideoTrimmerModal(props: {
     setEndTime(Math.min(sec, videoDuration()));
     seekVideo(0);
   };
+  /** Presets shorter than the video, then Full (`Infinity`). */
+  const presetOptions = () => [
+    ...PRESETS.filter((p) => p.sec < videoDuration()).map((p) => ({
+      value: p.sec,
+      label: p.label,
+      title: p.hint
+    })),
+    { value: Infinity, label: 'Full', title: 'The whole video' }
+  ];
+  const activePreset = () => presetOptions().find((o) => isPreset(o.value))?.value ?? null;
 
   /** Arrow keys nudge a focused handle by 0.1 s (Shift: 1 s); Home/End jump to its limit. */
   const handleKey = (e: KeyboardEvent, which: 'start' | 'end') => {
@@ -485,30 +488,12 @@ export default function VideoTrimmerModal(props: {
             </span>
           </div>
           <div class="flex items-center gap-1.5">
-            <div role="group" aria-label="Length preset" class={SEG_GROUP}>
-              <For each={PRESETS.filter((p) => p.sec < videoDuration())}>
-                {(p) => (
-                  <button
-                    type="button"
-                    title={p.hint}
-                    aria-pressed={isPreset(p.sec) ? 'true' : 'false'}
-                    class={`${SEG_BTN} ${segState(isPreset(p.sec))}`}
-                    onClick={() => applyPreset(p.sec)}
-                  >
-                    {p.label}
-                  </button>
-                )}
-              </For>
-              <button
-                type="button"
-                title="The whole video"
-                aria-pressed={isPreset(Infinity) ? 'true' : 'false'}
-                class={`${SEG_BTN} ${segState(isPreset(Infinity))}`}
-                onClick={() => applyPreset(Infinity)}
-              >
-                Full
-              </button>
-            </div>
+            <Segmented
+              label="Length preset"
+              options={presetOptions()}
+              value={activePreset()}
+              onChange={applyPreset}
+            />
             <button
               type="button"
               aria-pressed={videoPreserveHd() ? 'true' : 'false'}

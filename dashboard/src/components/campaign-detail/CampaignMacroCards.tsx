@@ -35,6 +35,7 @@ import {
   History
 } from '../../icons';
 import { MaskedPhone } from '../MaskedPhone';
+import Segmented from '../Segmented';
 
 export default function CampaignMacroCards(props: {
   campaign: Campaign;
@@ -662,67 +663,26 @@ export default function CampaignMacroCards(props: {
         </div>
       </div>
 
-      {/* Subviews Tabs (Target Contacts / Message Template / Run Logs) with Smooth Moving Transition */}
+      {/* Subviews: Target Contacts / Message Template / Run Logs */}
       <div class="mb-4">
-        <div class="relative inline-flex items-center p-1 bg-[#111b21] border border-[#222d34] rounded-xl overflow-hidden text-xs w-full max-w-[560px]">
-          {/* Smooth hardware-accelerated animated sliding active background pill */}
-          <div
-            class="absolute top-1 bottom-1 rounded-lg transition-all duration-250 ease-out pointer-events-none z-0"
-            style={{
-              width: 'calc((100% - 8px) / 3)',
-              left: '4px',
-              transform:
-                props.detailTab === 'contacts'
-                  ? 'translateX(0%)'
-                  : props.detailTab === 'template'
-                    ? 'translateX(100%)'
-                    : 'translateX(200%)',
-              background: '#202c33',
-              border: '1px solid #00a884',
-              'box-shadow': '0 2px 8px rgba(0, 0, 0, 0.4), inset 0 0 0 1px rgba(0, 168, 132, 0.2)'
-            }}
-          />
-
-          <button
-            type="button"
-            style={{ border: 'none', background: 'transparent' }}
-            class={`relative z-10 flex-1 h-8 px-2.5 text-xs font-semibold rounded-lg flex items-center justify-center gap-1.5 cursor-pointer transition-colors duration-150 select-none ${
-              props.detailTab === 'contacts'
-                ? 'text-[#e9edef]'
-                : 'text-[#8696a0] hover:text-[#e9edef]'
-            }`}
-            onClick={() => props.setDetailTab('contacts')}
-          >
-            <Users size={14} class={props.detailTab === 'contacts' ? 'text-[#00a884]' : ''} />
-            <span class="truncate">Target Contacts ({props.recipients.length})</span>
-          </button>
-
-          <button
-            type="button"
-            style={{ border: 'none', background: 'transparent' }}
-            class={`relative z-10 flex-1 h-8 px-2.5 text-xs font-semibold rounded-lg flex items-center justify-center gap-1.5 cursor-pointer transition-colors duration-150 select-none ${
-              props.detailTab === 'template'
-                ? 'text-[#e9edef]'
-                : 'text-[#8696a0] hover:text-[#e9edef]'
-            }`}
-            onClick={() => props.setDetailTab('template')}
-          >
-            <FileText size={14} class={props.detailTab === 'template' ? 'text-[#00a884]' : ''} />
-            <span class="truncate">Message Template</span>
-          </button>
-
-          <button
-            type="button"
-            style={{ border: 'none', background: 'transparent' }}
-            class={`relative z-10 flex-1 h-8 px-2.5 text-xs font-semibold rounded-lg flex items-center justify-center gap-1.5 cursor-pointer transition-colors duration-150 select-none ${
-              props.detailTab === 'runs' ? 'text-[#e9edef]' : 'text-[#8696a0] hover:text-[#e9edef]'
-            }`}
-            onClick={() => props.setDetailTab('runs')}
-          >
-            <History size={14} class={props.detailTab === 'runs' ? 'text-[#00a884]' : ''} />
-            <span class="truncate">Run Logs ({props.runs.length})</span>
-          </button>
-        </div>
+        <Segmented
+          mode="tabs"
+          size="md"
+          fill
+          label="Campaign sections"
+          class="w-full max-w-[560px]"
+          options={[
+            {
+              value: 'contacts' as const,
+              icon: Users,
+              label: `Target Contacts (${props.recipients.length})`
+            },
+            { value: 'template' as const, icon: FileText, label: 'Message Template' },
+            { value: 'runs' as const, icon: History, label: `Run Logs (${props.runs.length})` }
+          ]}
+          value={props.detailTab}
+          onChange={props.setDetailTab}
+        />
       </div>
     </>
   );

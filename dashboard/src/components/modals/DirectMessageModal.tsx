@@ -43,6 +43,7 @@ import {
   RefreshCw
 } from '../../icons';
 import { phoneText } from '../MaskedPhone';
+import Segmented from '../Segmented';
 
 export default function DirectMessageModal(props: {
   preserveState?: boolean;
@@ -185,56 +186,18 @@ export default function DirectMessageModal(props: {
           <label class="block text-xs font-semibold uppercase tracking-wider text-[#8696a0]">
             Message Composition
           </label>
-          {/* Segmented Switch: Editor vs Live Preview Tabs */}
-          <div class="relative inline-flex items-center w-52 p-1 bg-[#0b141a] border border-[#222d34] rounded-xl text-xs select-none shadow-inner">
-            {/* Smooth sliding active background pill - consistent dark slate design */}
-            <div
-              class="absolute top-1 bottom-1 rounded-lg transition-all duration-200 ease-out pointer-events-none"
-              style={{
-                left: dmTab() === 'editor' ? '4px' : 'calc(50%)',
-                width: 'calc(50% - 4px)',
-                background: '#1f2c34',
-                border: '1px solid rgba(255, 255, 255, 0.08)',
-                'box-shadow': '0 2px 8px rgba(0,0,0,0.5)'
-              }}
-            />
-            <button
-              type="button"
-              style={{
-                border: 'none',
-                background: 'transparent',
-                outline: 'none',
-                'box-shadow': 'none'
-              }}
-              class={`relative z-10 flex-1 py-1.5 rounded-lg text-xs flex items-center justify-center gap-1.5 cursor-pointer transition-colors duration-150 ${
-                dmTab() === 'editor'
-                  ? 'text-[#00a884] font-bold'
-                  : 'text-[#8696a0] hover:text-[#e9edef] font-medium'
-              }`}
-              onClick={() => setDmTab('editor')}
-            >
-              <Type size={13} class={dmTab() === 'editor' ? 'text-[#00a884]' : 'text-[#8696a0]'} />
-              <span>Editor</span>
-            </button>
-            <button
-              type="button"
-              style={{
-                border: 'none',
-                background: 'transparent',
-                outline: 'none',
-                'box-shadow': 'none'
-              }}
-              class={`relative z-10 flex-1 py-1.5 rounded-lg text-xs flex items-center justify-center gap-1.5 cursor-pointer transition-colors duration-150 ${
-                dmTab() === 'preview'
-                  ? 'text-[#00a884] font-bold'
-                  : 'text-[#8696a0] hover:text-[#e9edef] font-medium'
-              }`}
-              onClick={() => setDmTab('preview')}
-            >
-              <Eye size={13} class={dmTab() === 'preview' ? 'text-[#00a884]' : 'text-[#8696a0]'} />
-              <span>Preview</span>
-            </button>
-          </div>
+          <Segmented
+            mode="tabs"
+            fill
+            label="Message view"
+            class="w-52"
+            options={[
+              { value: 'editor' as const, icon: Type, label: 'Editor' },
+              { value: 'preview' as const, icon: Eye, label: 'Preview' }
+            ]}
+            value={dmTab()}
+            onChange={setDmTab}
+          />
         </div>
 
         {/* Hidden Inputs for Direct Message Files */}

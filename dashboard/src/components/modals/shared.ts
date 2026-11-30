@@ -60,18 +60,8 @@ export const TAGS = [
   { label: 'Custom', token: '{key}' }
 ];
 
-// Controls shared by the Photo Studio and Video Trimmer. `!` beats the unlayered global
-// `button` styles in global.css.
-/** One option of a segmented control; combine with `segState`. */
-export const SEG_BTN =
-  'h-7 px-2.5 rounded-md! text-xs! font-medium! flex items-center gap-1.5 cursor-pointer border! transition-colors outline-none focus-visible:ring-2 focus-visible:ring-accent/70 disabled:opacity-40 disabled:cursor-default';
-export const segState = (on: boolean) =>
-  on
-    ? 'bg-[#00a884]/15! border-[#00a884]/50! text-[#00a884]!'
-    : 'bg-transparent! border-transparent! text-[#8696a0]! hover:text-[#e9edef]! hover:bg-[#202c33]!';
-/** Track around a segmented control. */
-export const SEG_GROUP =
-  'flex items-center gap-0.5 p-0.5 rounded-lg bg-[#0b141a] border border-[#2a3942]';
+// Buttons shared by the Photo Studio, Video Trimmer and attachment list. `!` beats the
+// unlayered global `button` styles in global.css. Segmented choices use `Segmented.tsx`.
 export const ICON_BTN =
   'w-8 h-8 p-0! rounded-lg! flex items-center justify-center border! border-[#2a3942]! bg-[#202c33]! text-[#d1d7db]! hover:text-[#e9edef]! hover:bg-[#2a3942]! disabled:opacity-40 disabled:cursor-default disabled:hover:bg-[#202c33]! cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-accent/70';
 /** Secondary text button with an optional icon. */
