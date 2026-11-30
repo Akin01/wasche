@@ -2,7 +2,7 @@ import { createSignal, Show, For } from 'solid-js';
 import type { ContactGroup } from './types';
 import { createContactGroup, deleteContactGroup, renameContactGroup } from './store';
 import { groupColor } from './groups';
-import { Check, ChevronDown, Pencil, Plus, Trash2, Users, X } from '../icons';
+import { Check, ChevronDown, PanelLeftClose, Pencil, Plus, Trash2, Users, X } from '../icons';
 
 const OPEN_STORAGE_KEY = 'wasche_group_tree_open';
 const ROOT_KEY = 'all';
@@ -35,6 +35,8 @@ export default function GroupTree(props: {
   totalCount: number;
   manageable?: boolean;
   emptyHint?: string;
+  /** Shows a collapse button in the header that calls this. */
+  onCollapse?: () => void;
 }) {
   const [open, setOpen] = createSignal(readOpenState());
   const [focusKey, setFocusKey] = createSignal<string | null>(null);
@@ -176,20 +178,35 @@ export default function GroupTree(props: {
         <span id="group-tree-label" class="text-xs font-semibold text-text-main">
           Groups
         </span>
-        <Show when={props.manageable}>
-          <button
-            type="button"
-            class={ICON_BTN_CLASS}
-            aria-label="New group"
-            title="New group"
-            onClick={() => {
-              setCreating(true);
-              setOpenPersisted(true);
-            }}
-          >
-            <Plus size={14} />
-          </button>
-        </Show>
+        <div class="flex items-center gap-0.5">
+          <Show when={props.manageable}>
+            <button
+              type="button"
+              class={ICON_BTN_CLASS}
+              aria-label="New group"
+              title="New group"
+              onClick={() => {
+                setCreating(true);
+                setOpenPersisted(true);
+              }}
+            >
+              <Plus size={14} />
+            </button>
+          </Show>
+          <Show when={props.onCollapse}>
+            {(collapse) => (
+              <button
+                type="button"
+                class={ICON_BTN_CLASS}
+                aria-label="Collapse groups panel"
+                title="Collapse groups panel"
+                onClick={() => collapse()()}
+              >
+                <PanelLeftClose size={14} />
+              </button>
+            )}
+          </Show>
+        </div>
       </div>
 
       <ul
