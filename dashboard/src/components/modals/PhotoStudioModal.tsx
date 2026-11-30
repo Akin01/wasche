@@ -216,10 +216,8 @@ export default function PhotoStudioModal(props: {
       return;
     }
 
-    let targetRatio = 1;
-    if (ratio === '1:1') targetRatio = 1;
-    else if (ratio === '4:5') targetRatio = 4 / 5;
-    else if (ratio === '16:9') targetRatio = 16 / 9;
+    // From the argument: reading cropRatio() right after setting it returns the old value.
+    const targetRatio = cropRatioValue(ratio) ?? 1;
 
     const canvasAspect = curW / curH;
     let boxW = 80;
@@ -233,14 +231,8 @@ export default function PhotoStudioModal(props: {
       boxH = (boxW / targetRatio) * canvasAspect;
     }
 
-    const boxX = Math.round((100 - boxW) / 2);
-    const boxY = Math.round((100 - boxH) / 2);
-    setCropBox({
-      x: Math.max(2, boxX),
-      y: Math.max(2, boxY),
-      w: Math.min(96, Math.round(boxW)),
-      h: Math.min(96, Math.round(boxH))
-    });
+    // Unrounded: rounding the percentages put the snapped box slightly off its ratio.
+    setCropBox({ x: (100 - boxW) / 2, y: (100 - boxH) / 2, w: boxW, h: boxH });
   };
 
   const applyCropNow = () => {
@@ -275,6 +267,15 @@ export default function PhotoStudioModal(props: {
     showToast('Crop applied', 'success');
   };
 
+  /** Width / height of a crop ratio, or null for free. */
+  const cropRatioValue = (r = cropRatio()) =>
+    r === '1:1' ? 1 : r === '4:5' ? 4 / 5 : r === '16:9' ? 16 / 9 : null;
+
+  /**
+   * Corner drag with the opposite corner fixed. With a ratio chosen the box keeps it: the size
+   * follows whichever axis the pointer moved further (growing or shrinking), then fits the photo.
+   * The box is in percent of the photo, so the ratio is converted with the photo's own aspect.
+   */
   const handleCornerResize = (e: PointerEvent, corner: 'tl' | 'tr' | 'bl' | 'br') => {
     e.stopPropagation();
     const target = e.currentTarget as HTMLElement;
@@ -287,35 +288,37 @@ export default function PhotoStudioModal(props: {
     const startX = e.clientX;
     const startY = e.clientY;
     const init = { ...cropBox() };
+    const signX = corner === 'tr' || corner === 'br' ? 1 : -1;
+    const signY = corner === 'bl' || corner === 'br' ? 1 : -1;
+    const anchorX = signX > 0 ? init.x : init.x + init.w;
+    const anchorY = signY > 0 ? init.y : init.y + init.h;
+    const availW = signX > 0 ? 100 - anchorX : anchorX;
+    const availH = signY > 0 ? 100 - anchorY : anchorY;
+    const MIN = 10;
+    const ratio = cropRatioValue();
+    // h% = w% * k keeps the pixel ratio: (w% * W) / (h% * H) = ratio.
+    const k = ratio ? rect.width / (ratio * rect.height) : 1;
 
     const onMove = (ev: PointerEvent) => {
       const dx = ((ev.clientX - startX) / rect.width) * 100;
       const dy = ((ev.clientY - startY) / rect.height) * 100;
-      let { x, y, w, h } = init;
-
-      if (corner === 'br') {
-        w = Math.max(10, Math.min(100 - x, init.w + dx));
-        h = Math.max(10, Math.min(100 - y, init.h + dy));
-      } else if (corner === 'bl') {
-        const nextX = Math.max(0, Math.min(init.x + init.w - 10, init.x + dx));
-        w = init.w + (init.x - nextX);
-        x = nextX;
-        h = Math.max(10, Math.min(100 - y, init.h + dy));
-      } else if (corner === 'tr') {
-        const nextY = Math.max(0, Math.min(init.y + init.h - 10, init.y + dy));
-        h = init.h + (init.y - nextY);
-        y = nextY;
-        w = Math.max(10, Math.min(100 - x, init.w + dx));
-      } else if (corner === 'tl') {
-        const nextX = Math.max(0, Math.min(init.x + init.w - 10, init.x + dx));
-        const nextY = Math.max(0, Math.min(init.y + init.h - 10, init.y + dy));
-        w = init.w + (init.x - nextX);
-        h = init.h + (init.y - nextY);
-        x = nextX;
-        y = nextY;
+      let w = init.w + signX * dx;
+      let h = init.h + signY * dy;
+      if (ratio) {
+        w = Math.abs(w - init.w) >= Math.abs(h / k - init.w) ? w : h / k;
+        w = Math.min(w, availW, availH / k);
+        w = Math.max(w, Math.min(Math.max(MIN, MIN / k), availW, availH / k));
+        h = w * k;
+      } else {
+        w = Math.max(MIN, Math.min(availW, w));
+        h = Math.max(MIN, Math.min(availH, h));
       }
-
-      setCropBox({ x, y, w, h });
+      setCropBox({
+        x: signX > 0 ? anchorX : anchorX - w,
+        y: signY > 0 ? anchorY : anchorY - h,
+        w,
+        h
+      });
     };
 
     const onUp = () => {
