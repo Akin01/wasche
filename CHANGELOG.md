@@ -25,6 +25,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - `POST /api/contacts/import` and MCP Tool `whatsapp_import_contacts` (`.csv`, `.xlsx`, `.xls`, or inline list) with optional account link and assignment to an existing or new group.
   - Campaign recipient import from spreadsheets (dashboard **Import CSV / Excel** and MCP Tool `whatsapp_import_campaign_recipients`). Extra columns are stored as template variables under their snake_case header (`Invoice No` → `{{invoice_no}}`). `GET /api/campaigns/:id/custom-fields` feeds clickable variable pills in the Template tab.
   - Campaign recipients (added manually, by group, or by import) are saved to `contacts` and `account_contacts` for the campaign's sender accounts, without overwriting existing names.
+  - Dummy dataset in `tests/fixtures/` (`contacts.csv`, `contacts.xlsx`, `campaign-recipients.csv`, all with numbers from ranges reserved for fiction), covered by `tests/fixtures_test.rs`. `node scripts/seed-demo.js <base_url>` loads it into a running daemon as grouped contacts plus one draft campaign.
 
 ### Changed
 - `whatsapp_add_campaign_recipients` and `POST /api/campaigns/:id/recipients` skip and report invalid phone numbers instead of rejecting the whole batch. The response reports `added`, `seeded`, and `invalid`.
