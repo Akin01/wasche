@@ -6,7 +6,14 @@ import {
   setActiveModal,
   activeModal
 } from '../store';
-import { formatBytes, GHOST_BTN, PRIMARY_BTN, toggleState } from './shared';
+import {
+  formatBytes,
+  GHOST_BTN,
+  isHdVideo,
+  PRIMARY_BTN,
+  SD_VIDEO_SHORT_SIDE,
+  toggleState
+} from './shared';
 import Segmented from '../Segmented';
 import {
   Scissors,
@@ -47,6 +54,8 @@ export default function VideoTrimmerModal(props: {
   const [videoPlaying, setVideoPlaying] = createSignal(false);
   const [videoMuted, setVideoMuted] = createSignal(false);
   const [videoPreserveHd, setVideoPreserveHd] = createSignal(true);
+  /** Whether the source is above standard quality at all; set when metadata loads. */
+  const [canHd, setCanHd] = createSignal(false);
   const [startTime, setStartTime] = createSignal(0);
   const [endTime, setEndTime] = createSignal(30);
   const [filmstripFrames, setFilmstripFrames] = createSignal<string[]>([]);
@@ -73,6 +82,10 @@ export default function VideoTrimmerModal(props: {
     setVideoDuration(dur);
     setStartTime(0);
     setEndTime(dur);
+    // A video cut without HD reopens without HD: the state comes from its resolution.
+    const hd = isHdVideo(v.videoWidth, v.videoHeight);
+    setCanHd(hd);
+    setVideoPreserveHd(hd);
     generateFilmstrip(v, dur);
   };
 
@@ -497,14 +510,17 @@ export default function VideoTrimmerModal(props: {
             <button
               type="button"
               aria-pressed={videoPreserveHd() ? 'true' : 'false'}
-              class={`h-8 px-2.5 rounded-lg! text-[11px]! font-bold! flex items-center gap-1 cursor-pointer border! transition-colors outline-none focus-visible:ring-2 focus-visible:ring-accent/70 ${toggleState(
+              disabled={!canHd()}
+              class={`h-8 px-2.5 rounded-lg! text-[11px]! font-bold! flex items-center gap-1 cursor-pointer border! transition-colors outline-none focus-visible:ring-2 focus-visible:ring-accent/70 disabled:opacity-40 disabled:cursor-default ${toggleState(
                 videoPreserveHd()
               )}`}
               onClick={() => setVideoPreserveHd(!videoPreserveHd())}
               title={
-                videoPreserveHd()
-                  ? 'Keeps the original resolution. Click for a smaller, compressed file.'
-                  : 'Compressed to a smaller resolution. Click to keep the original.'
+                !canHd()
+                  ? `This video is ${SD_VIDEO_SHORT_SIDE}p or smaller, so it is always sent in standard quality.`
+                  : videoPreserveHd()
+                    ? 'Sent in HD at the original resolution. Click for standard quality (480p, smaller file).'
+                    : `Standard quality: scaled down to ${SD_VIDEO_SHORT_SIDE}p. Click to keep HD.`
               }
             >
               <Show when={videoPreserveHd()}>

@@ -60,6 +60,15 @@ export const TAGS = [
   { label: 'Custom', token: '{key}' }
 ];
 
+// HD is a property of the file: WhatsApp's standard quality caps photos at 1600 px on the
+// long side and videos at 480p, so anything larger goes out in HD. The editors downscale to
+// these sizes when HD is off, and read the HD state back from the file when reopened.
+export const SD_PHOTO_LONG_SIDE = 1600;
+export const HD_PHOTO_LONG_SIDE = 4096;
+export const SD_VIDEO_SHORT_SIDE = 480;
+export const isHdPhoto = (w: number, h: number) => Math.max(w, h) > SD_PHOTO_LONG_SIDE;
+export const isHdVideo = (w: number, h: number) => Math.min(w, h) > SD_VIDEO_SHORT_SIDE;
+
 // Buttons shared by the Photo Studio, Video Trimmer and attachment list. `!` beats the
 // unlayered global `button` styles in global.css. Segmented choices use `Segmented.tsx`.
 export const ICON_BTN =

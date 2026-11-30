@@ -11,7 +11,7 @@ import {
 } from '../store';
 import type { Recipient } from '../types';
 import { normalizeHeaderKey } from '../import/spreadsheet';
-import { GHOST_BTN, ICON_BTN } from '../modals/shared';
+import { GHOST_BTN, ICON_BTN, isHdPhoto, isHdVideo } from '../modals/shared';
 import Segmented from '../Segmented';
 import {
   FileText,
@@ -32,12 +32,22 @@ import {
   Search
 } from '../../icons';
 
-// WhatsApp's standard quality caps photos at 1600 px on the long side and videos at 480p;
-// anything above goes out in HD.
-const SD_PHOTO_LONG_SIDE = 1600;
-const SD_VIDEO_SHORT_SIDE = 480;
-const isHdPhoto = (w: number, h: number) => Math.max(w, h) > SD_PHOTO_LONG_SIDE;
-const isHdVideo = (w: number, h: number) => Math.min(w, h) > SD_VIDEO_SHORT_SIDE;
+/**
+ * Reports an image's or video's intrinsic size: on load, and right away if it already
+ * loaded (a cached image can finish before the load listener is attached).
+ */
+function watchMediaSize(
+  el: HTMLImageElement | HTMLVideoElement,
+  set: (size: { w: number; h: number }) => void
+) {
+  const read = () => {
+    const w = el instanceof HTMLVideoElement ? el.videoWidth : el.naturalWidth;
+    const h = el instanceof HTMLVideoElement ? el.videoHeight : el.naturalHeight;
+    if (w && h) set({ w, h });
+  };
+  el.addEventListener(el instanceof HTMLVideoElement ? 'loadedmetadata' : 'load', read);
+  requestAnimationFrame(read);
+}
 
 /** WhatsApp-style "HD" mark on a media preview, with the resolution on hover. */
 function HdBadge(props: { w: number; h: number }) {
@@ -971,12 +981,7 @@ export default function CampaignTemplateTab(props: {
                                   src={att.url}
                                   alt="Media Preview"
                                   class="w-full h-full object-cover"
-                                  onLoad={(e) =>
-                                    setSize({
-                                      w: e.currentTarget.naturalWidth,
-                                      h: e.currentTarget.naturalHeight
-                                    })
-                                  }
+                                  ref={(el) => watchMediaSize(el, setSize)}
                                 />
                                 <Show when={size() && isHdPhoto(size()!.w, size()!.h)}>
                                   <HdBadge w={size()!.w} h={size()!.h} />
@@ -1022,12 +1027,7 @@ export default function CampaignTemplateTab(props: {
                               preload="metadata"
                               playsinline
                               class="w-full h-auto max-h-52 rounded-xl object-contain bg-black cursor-pointer"
-                              onLoadedMetadata={(e) =>
-                                setSize({
-                                  w: e.currentTarget.videoWidth,
-                                  h: e.currentTarget.videoHeight
-                                })
-                              }
+                              ref={(el) => watchMediaSize(el, setSize)}
                             />
                             <Show when={size() && isHdVideo(size()!.w, size()!.h)}>
                               <HdBadge w={size()!.w} h={size()!.h} />

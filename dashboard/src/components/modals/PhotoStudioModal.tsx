@@ -12,7 +12,15 @@ import {
   Trash2,
   X
 } from '../../icons';
-import { GHOST_BTN, ICON_BTN, PRIMARY_BTN, toggleState } from './shared';
+import {
+  GHOST_BTN,
+  HD_PHOTO_LONG_SIDE,
+  ICON_BTN,
+  isHdPhoto,
+  PRIMARY_BTN,
+  SD_PHOTO_LONG_SIDE,
+  toggleState
+} from './shared';
 import Segmented from '../Segmented';
 
 /** A text layer over the photo, kept editable until the photo is saved. */
@@ -58,6 +66,11 @@ export default function PhotoStudioModal(props: {
   let canvasObserver: ResizeObserver | undefined;
   const [isSavingPhoto, setIsSavingPhoto] = createSignal(false);
   const [photoPreserveHd, setPhotoPreserveHd] = createSignal(true);
+  /** HD only means something when the original is larger than standard quality. */
+  const canHd = () => {
+    const img = photoOriginalImg();
+    return !!img && isHdPhoto(img.naturalWidth, img.naturalHeight);
+  };
   const [photoHistory, setPhotoHistory] = createSignal<ImageData[]>([]);
   const [isDrawing, setIsDrawing] = createSignal(false);
   const [dims, setDims] = createSignal<{ w: number; h: number } | null>(null);
@@ -97,7 +110,12 @@ export default function PhotoStudioModal(props: {
     syncDims();
   };
 
-  const renderImageToCanvas = (img: HTMLImageElement, canvasEl?: HTMLCanvasElement | null) => {
+  /** `hd` is passed in: a value just set on `photoPreserveHd` may not be readable yet. */
+  const renderImageToCanvas = (
+    img: HTMLImageElement,
+    canvasEl?: HTMLCanvasElement | null,
+    hd: boolean = photoPreserveHd()
+  ) => {
     const canvas = canvasEl || photoCanvasRef();
     if (!canvas || !img) return;
     const ctx = canvas.getContext('2d');
@@ -105,7 +123,7 @@ export default function PhotoStudioModal(props: {
 
     let w = img.naturalWidth || img.width || 800;
     let h = img.naturalHeight || img.height || 600;
-    const maxDim = photoPreserveHd() ? 4096 : 800;
+    const maxDim = hd ? HD_PHOTO_LONG_SIDE : SD_PHOTO_LONG_SIDE;
     if (w > maxDim || h > maxDim) {
       if (w > h) {
         h = Math.round((h * maxDim) / w);
@@ -128,11 +146,11 @@ export default function PhotoStudioModal(props: {
     setDims({ w, h });
   };
 
-  const resetPhoto = () => {
+  const resetPhoto = (hd: boolean = photoPreserveHd()) => {
     const img = photoOriginalImg() || currentLoadedImg;
     const canvas = photoCanvasRef();
     if (!img || !canvas) return;
-    renderImageToCanvas(img, canvas);
+    renderImageToCanvas(img, canvas, hd);
     setPhotoFilter('normal');
     setCropRatio('free');
     setStickers([]);
@@ -142,18 +160,18 @@ export default function PhotoStudioModal(props: {
   const initPhotoCanvas = (imageUrl: string, canvasEl?: HTMLCanvasElement | null) => {
     const img = new window.Image();
     img.crossOrigin = 'anonymous';
-    img.onload = () => {
-      currentLoadedImg = img;
-      setPhotoOriginalImg(img);
-      renderImageToCanvas(img, canvasEl);
+    // A photo saved without HD reopens without HD: the state comes from its size.
+    const onLoaded = (loaded: HTMLImageElement) => {
+      currentLoadedImg = loaded;
+      setPhotoOriginalImg(loaded);
+      const hd = isHdPhoto(loaded.naturalWidth, loaded.naturalHeight);
+      setPhotoPreserveHd(hd);
+      renderImageToCanvas(loaded, canvasEl, hd);
     };
+    img.onload = () => onLoaded(img);
     img.onerror = () => {
       const fallbackImg = new window.Image();
-      fallbackImg.onload = () => {
-        currentLoadedImg = fallbackImg;
-        setPhotoOriginalImg(fallbackImg);
-        renderImageToCanvas(fallbackImg, canvasEl);
-      };
+      fallbackImg.onload = () => onLoaded(fallbackImg);
       fallbackImg.src = imageUrl;
     };
     img.src = imageUrl;
@@ -607,24 +625,28 @@ export default function PhotoStudioModal(props: {
             aria-label="Reset to the original photo"
             title="Reset to the original photo"
             disabled={!canUndo()}
-            onClick={resetPhoto}
+            onClick={() => resetPhoto()}
           >
             <RotateCcw size={14} />
           </button>
           <button
             type="button"
             aria-pressed={photoPreserveHd() ? 'true' : 'false'}
-            class={`h-8 px-2.5 rounded-lg! text-[11px]! font-bold! flex items-center gap-1 cursor-pointer border! transition-colors outline-none focus-visible:ring-2 focus-visible:ring-accent/70 ${toggleState(
+            disabled={!canHd()}
+            class={`h-8 px-2.5 rounded-lg! text-[11px]! font-bold! flex items-center gap-1 cursor-pointer border! transition-colors outline-none focus-visible:ring-2 focus-visible:ring-accent/70 disabled:opacity-40 disabled:cursor-default ${toggleState(
               photoPreserveHd()
             )}`}
             title={
-              photoPreserveHd()
-                ? 'Full resolution (up to 4096 px). Click for standard 800 px; this resets edits.'
-                : 'Standard resolution (800 px). Click for full resolution; this resets edits.'
+              !canHd()
+                ? `This photo is ${SD_PHOTO_LONG_SIDE} px or smaller, so it is always sent in standard quality.`
+                : photoPreserveHd()
+                  ? `Sent in HD (up to ${HD_PHOTO_LONG_SIDE} px). Click for standard quality (${SD_PHOTO_LONG_SIDE} px); this resets edits.`
+                  : `Standard quality (${SD_PHOTO_LONG_SIDE} px). Click to send in HD; this resets edits.`
             }
             onClick={() => {
-              setPhotoPreserveHd(!photoPreserveHd());
-              resetPhoto();
+              const next = !photoPreserveHd();
+              setPhotoPreserveHd(next);
+              resetPhoto(next);
             }}
           >
             <Show when={photoPreserveHd()}>
@@ -1027,7 +1049,16 @@ export default function PhotoStudioModal(props: {
       {/* Footer Controls */}
       <div class="flex items-center justify-between gap-2.5 pt-3 border-t border-[#222d34]">
         <span class="text-[11px] text-[#8696a0] tabular-nums">
-          <Show when={dims()}>{(d) => `${d().w} × ${d().h} px`}</Show>
+          <Show when={dims()}>
+            {(d) => (
+              <>
+                {`${d().w} × ${d().h} px · `}
+                <span class={isHdPhoto(d().w, d().h) ? 'text-[#00a884] font-semibold' : ''}>
+                  {isHdPhoto(d().w, d().h) ? 'HD' : 'Standard quality'}
+                </span>
+              </>
+            )}
+          </Show>
         </span>
         <div class="flex items-center gap-2.5">
           <button
