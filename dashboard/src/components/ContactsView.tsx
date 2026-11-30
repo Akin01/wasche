@@ -163,10 +163,10 @@ export default function ContactsView() {
     fetchContacts(contactsSearchQuery(), acc, false, selectedGroupForContacts());
   };
 
-  /** Linked accounts plus any account that still has contacts but is no longer linked. */
+  /** Linked accounts with their contact counts (links of removed accounts are pruned server-side). */
   const devices = (): DeviceItem[] => {
     const counts = accountContactCounts();
-    const linked = accounts().map((a) => {
+    return accounts().map((a) => {
       const status = getAccountStatusState(a.status);
       return {
         id: a.account_id,
@@ -175,11 +175,6 @@ export default function ContactsView() {
         status
       };
     });
-    const known = new Set(linked.map((d) => d.id));
-    const unlinked = Object.keys(counts)
-      .filter((id) => !known.has(id))
-      .map((id) => ({ id, count: counts[id], online: false, status: 'Not linked' }));
-    return [...linked, ...unlinked];
   };
 
   const handleGroupFilter = (groupId: number | null) => {
