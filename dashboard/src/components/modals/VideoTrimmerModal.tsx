@@ -6,7 +6,15 @@ import {
   setActiveModal,
   activeModal
 } from '../store';
-import { formatBytes } from './shared';
+import {
+  formatBytes,
+  GHOST_BTN,
+  PRIMARY_BTN,
+  SEG_BTN,
+  SEG_GROUP,
+  segState,
+  toggleState
+} from './shared';
 import {
   Scissors,
   Play,
@@ -19,6 +27,14 @@ import {
   RefreshCw,
   Film
 } from '../../icons';
+
+const PRESETS = [
+  { label: '15s', sec: 15, hint: 'First 15 seconds' },
+  { label: '30s', sec: 30, hint: 'First 30 seconds (Status length)' },
+  { label: '60s', sec: 60, hint: 'First 60 seconds' }
+];
+/** Smallest selection the handles allow, in seconds. */
+const MIN_SPAN = 0.5;
 
 export default function VideoTrimmerModal(props: {
   data: {
@@ -229,79 +245,181 @@ export default function VideoTrimmerModal(props: {
     }
   };
 
+  /** "0:07.4": tenths matter when trimming short clips. */
+  const formatPrecise = (s: number) => {
+    const m = Math.floor(s / 60);
+    const sec = s - m * 60;
+    return `${m}:${sec < 10 ? '0' : ''}${sec.toFixed(1)}`;
+  };
+  const pct = (t: number) => `${(t / (videoDuration() || 1)) * 100}%`;
+  const isPreset = (sec: number) => {
+    const dur = videoDuration();
+    return startTime() < 0.05 && Math.abs(endTime() - Math.min(sec, dur)) < 0.05;
+  };
+  const applyPreset = (sec: number) => {
+    setStartTime(0);
+    setEndTime(Math.min(sec, videoDuration()));
+    seekVideo(0);
+  };
+
+  /** Arrow keys nudge a focused handle by 0.1 s (Shift: 1 s); Home/End jump to its limit. */
+  const handleKey = (e: KeyboardEvent, which: 'start' | 'end') => {
+    const dur = videoDuration();
+    const step = e.shiftKey ? 1 : 0.1;
+    const cur = which === 'start' ? startTime() : endTime();
+    const min = which === 'start' ? 0 : startTime() + MIN_SPAN;
+    const max = which === 'start' ? endTime() - MIN_SPAN : dur;
+    let next: number;
+    if (e.key === 'ArrowLeft' || e.key === 'ArrowDown') next = cur - step;
+    else if (e.key === 'ArrowRight' || e.key === 'ArrowUp') next = cur + step;
+    else if (e.key === 'Home') next = min;
+    else if (e.key === 'End') next = max;
+    else return;
+    e.preventDefault();
+    next = Math.max(min, Math.min(max, next));
+    if (which === 'start') setStartTime(next);
+    else setEndTime(next);
+    seekVideo(next);
+  };
+
+  /** Drags one handle; the pointer stays captured on it until release. */
+  const dragHandle = (e: PointerEvent, which: 'start' | 'end') => {
+    e.stopPropagation();
+    const target = e.currentTarget as HTMLElement;
+    target.setPointerCapture(e.pointerId);
+    const track = target.parentElement;
+    if (!track) return;
+    const rect = track.getBoundingClientRect();
+    const onMove = (ev: PointerEvent) => {
+      const dur = videoDuration() || 0;
+      const t = Math.max(0, Math.min(1, (ev.clientX - rect.left) / rect.width)) * dur;
+      const next =
+        which === 'start'
+          ? Math.max(0, Math.min(t, endTime() - MIN_SPAN))
+          : Math.min(dur, Math.max(t, startTime() + MIN_SPAN));
+      if (which === 'start') setStartTime(next);
+      else setEndTime(next);
+      seekVideo(next);
+    };
+    const onUp = () => {
+      target.removeEventListener('pointermove', onMove);
+      target.removeEventListener('pointerup', onUp);
+      target.removeEventListener('pointercancel', onUp);
+    };
+    target.addEventListener('pointermove', onMove);
+    target.addEventListener('pointerup', onUp);
+    target.addEventListener('pointercancel', onUp);
+  };
+
+  /** Set once the selection actually moved, so the click that ends a drag doesn't seek. */
+  let windowDragged = false;
+  /** Drags the whole selection, keeping its length. */
+  const dragWindow = (e: PointerEvent) => {
+    e.stopPropagation();
+    const target = e.currentTarget as HTMLElement;
+    try {
+      target.setPointerCapture(e.pointerId);
+    } catch {}
+    const track = target.parentElement;
+    if (!track) return;
+    const rect = track.getBoundingClientRect();
+    const startX = e.clientX;
+    const dur = videoDuration() || 1;
+    const span = endTime() - startTime();
+    const initialStart = startTime();
+    windowDragged = false;
+    const onMove = (ev: PointerEvent) => {
+      if (Math.abs(ev.clientX - startX) < 3 && !windowDragged) return;
+      windowDragged = true;
+      const delta = ((ev.clientX - startX) / rect.width) * dur;
+      const s = Math.max(0, Math.min(dur - span, initialStart + delta));
+      setStartTime(s);
+      setEndTime(s + span);
+      seekVideo(s);
+    };
+    const onUp = () => {
+      target.removeEventListener('pointermove', onMove);
+      target.removeEventListener('pointerup', onUp);
+      target.removeEventListener('pointercancel', onUp);
+    };
+    target.addEventListener('pointermove', onMove);
+    target.addEventListener('pointerup', onUp);
+    target.addEventListener('pointercancel', onUp);
+  };
+
+  const LABEL = 'text-[11px] text-[#8696a0] font-medium';
+
   return (
-    <div class="space-y-4">
-      {/* Top Info Banner explaining WhatsApp video limits */}
-      <div class="bg-[#111b21] border border-[#2a3942] rounded-xl p-3 flex items-start gap-3 text-xs">
+    <div class="space-y-3">
+      {/* File line */}
+      <div class="flex items-center gap-2.5 min-w-0 text-xs">
         <div class="w-8 h-8 rounded-lg bg-[#00a884]/15 border border-[#00a884]/30 text-[#00a884] flex items-center justify-center shrink-0">
-          <Film size={16} />
+          <Film size={15} />
         </div>
-        <div class="min-w-0 flex-1">
-          <div class="flex items-center justify-between gap-2">
-            <strong class="text-[#e9edef] font-semibold truncate block">
-              {props.data.fileName || 'Video'}
-            </strong>
-            <span class="text-[11px] text-[#8696a0] font-mono shrink-0">Original</span>
-          </div>
-          <p class="text-[#8696a0] text-[11px] mt-0.5 leading-relaxed">
-            Trim your video to any duration. Wasche automatically compresses and re-encodes the
-            video with H.264 CRF rate control to stay compliant with WhatsApp.
-          </p>
+        <div class="min-w-0">
+          <strong class="text-[#e9edef] font-semibold truncate block">
+            {props.data.fileName || 'Video'}
+          </strong>
+          <span class="text-[11px] text-[#8696a0] block truncate">
+            <Show when={videoDuration() > 0} fallback="Loading video…">
+              {formatTime(videoDuration())} long. The cut is re-encoded as H.264 for WhatsApp.
+            </Show>
+          </span>
         </div>
       </div>
 
-      {/* Video Player & Frame Display */}
-      <div class="relative bg-black rounded-xl overflow-hidden border border-[#2a3942] flex flex-col items-center justify-center min-h-[220px] max-h-[320px]">
-        <video
-          ref={setVideoRef}
-          src={props.data.videoUrl}
-          class="max-h-[300px] w-auto max-w-full object-contain mx-auto"
-          crossorigin="anonymous"
-          onLoadedMetadata={onVideoLoaded}
-          onTimeUpdate={(e) => {
-            const v = e.currentTarget as HTMLVideoElement;
-            const cur = v.currentTime;
-            setVideoCurrentTime(cur);
-            if (videoPlaying() && cur >= endTime()) {
-              v.currentTime = startTime();
-              setVideoCurrentTime(startTime());
-            }
-          }}
-          onPlay={() => setVideoPlaying(true)}
-          onPause={() => setVideoPlaying(false)}
-          onEnded={() => {
-            const v = videoRef();
-            if (v) {
-              v.currentTime = startTime();
-              setVideoCurrentTime(startTime());
-            }
-            setVideoPlaying(false);
-          }}
-        />
-        {/* Overlay Floating Controls */}
-        <div class="absolute bottom-3 left-3 right-3 bg-[#111b21]/90 backdrop-blur-md border border-[#2a3942] rounded-lg px-3 py-2 flex items-center justify-between gap-3 text-xs shadow-lg">
+      {/* Player with its controls underneath, so nothing covers the picture */}
+      <div class="rounded-xl overflow-hidden border border-[#2a3942] bg-black">
+        <div class="flex items-center justify-center h-[min(32vh,280px)] min-h-40">
+          <video
+            ref={setVideoRef}
+            src={props.data.videoUrl}
+            class="max-h-full max-w-full object-contain"
+            crossorigin="anonymous"
+            onLoadedMetadata={onVideoLoaded}
+            onClick={togglePlay}
+            onTimeUpdate={(e) => {
+              const v = e.currentTarget as HTMLVideoElement;
+              const cur = v.currentTime;
+              setVideoCurrentTime(cur);
+              if (videoPlaying() && cur >= endTime()) {
+                v.currentTime = startTime();
+                setVideoCurrentTime(startTime());
+              }
+            }}
+            onPlay={() => setVideoPlaying(true)}
+            onPause={() => setVideoPlaying(false)}
+            onEnded={() => {
+              const v = videoRef();
+              if (v) {
+                v.currentTime = startTime();
+                setVideoCurrentTime(startTime());
+              }
+              setVideoPlaying(false);
+            }}
+          />
+        </div>
+        <div class="flex items-center justify-between gap-2 flex-wrap px-2.5 py-2 bg-[#111b21] border-t border-[#2a3942]">
           <div class="flex items-center gap-2">
             <button
               type="button"
-              class="w-7 h-7 rounded-md bg-[#00a884] text-white flex items-center justify-center cursor-pointer hover:bg-[#02906f] transition-colors"
+              class="w-8 h-8 p-0! rounded-full! flex items-center justify-center border-none! bg-[#00a884]! text-[#0b141a]! hover:bg-[#02906f]! cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-white/70"
               onClick={togglePlay}
-              title={videoPlaying() ? 'Pause' : 'Play'}
+              aria-label={videoPlaying() ? 'Pause' : 'Play selection'}
+              title={videoPlaying() ? 'Pause' : 'Play the selection (loops)'}
             >
               <Show
                 when={videoPlaying()}
-                fallback={<Play size={13} fill="currentColor" class="ml-0.5" />}
+                fallback={<Play size={14} fill="currentColor" class="ml-0.5" />}
               >
-                <Pause size={13} fill="currentColor" />
+                <Pause size={14} fill="currentColor" />
               </Show>
             </button>
-
-            {/* Audio Mute / Unmute Control */}
             <button
               type="button"
-              class={`w-7 h-7 rounded-md flex items-center justify-center cursor-pointer transition-colors ${
-                videoMuted()
-                  ? 'bg-[#ef4444]/20 border border-[#ef4444]/40 text-[#ef4444]'
-                  : 'bg-[#202c33] border border-[#2a3942] text-[#8696a0] hover:text-[#e9edef]'
+              aria-pressed={videoMuted() ? 'false' : 'true'}
+              class={`${GHOST_BTN} h-8! ${
+                videoMuted() ? 'text-[#f15c6d]! border-[#f15c6d]/40! bg-[#f15c6d]/10!' : ''
               }`}
               onClick={() => {
                 const v = videoRef();
@@ -310,310 +428,200 @@ export default function VideoTrimmerModal(props: {
                 v.muted = next;
                 setVideoMuted(next);
               }}
-              title={videoMuted() ? 'Unmute Audio' : 'Mute Audio'}
+              title={
+                videoMuted()
+                  ? 'Audio will be removed from the cut. Click to keep it.'
+                  : 'Audio is kept in the cut. Click to remove it.'
+              }
             >
               <Show when={videoMuted()} fallback={<Volume2 size={13} />}>
                 <VolumeX size={13} />
               </Show>
+              <span>{videoMuted() ? 'No audio' : 'Audio'}</span>
             </button>
-
-            <span class="font-mono text-[#e9edef] text-[11px]">
-              {formatTime(videoCurrentTime())} / {formatTime(videoDuration())}
+            <span class="font-mono text-[11px] text-[#e9edef] tabular-nums">
+              {formatTime(videoCurrentTime())}
+              <span class="text-[#8696a0]"> / {formatTime(videoDuration())}</span>
             </span>
           </div>
-
-          {/* Quick Frame Capture Buttons on Live Player */}
           <div class="flex items-center gap-1.5">
             <button
               type="button"
               disabled={isCapturing()}
-              class="px-2 py-1 rounded bg-[#202c33] hover:bg-[#2a3942] text-[#e9edef] hover:text-[#00a884] border border-[#2a3942] text-[10.5px] flex items-center gap-1 cursor-pointer transition-colors"
-              title="Capture this exact video frame and attach it as a high-res photo"
+              class={GHOST_BTN}
+              title="Attach the current frame as a photo"
               onClick={() => handleCaptureFrame(true)}
             >
-              <Camera size={12} />
-              <span>Extract Photo</span>
+              <Camera size={13} />
+              <span>Extract photo</span>
             </button>
             <button
               type="button"
               disabled={isCapturing()}
-              class="px-2 py-1 rounded bg-[#202c33] hover:bg-[#2a3942] text-[#e9edef] hover:text-[#53bdeb] border border-[#2a3942] text-[10.5px] flex items-center gap-1 cursor-pointer transition-colors"
-              title="Set current video frame as campaign video thumbnail preview"
+              class={GHOST_BTN}
+              title="Use the current frame as the video's cover"
               onClick={() => handleCaptureFrame(false)}
             >
-              <ImageIcon size={12} />
-              <span>Set Cover</span>
+              <ImageIcon size={13} />
+              <span>Set cover</span>
             </button>
           </div>
         </div>
       </div>
 
-      {/* WhatsApp Unified Video Scrubber & Filmstrip Trimmer */}
-      <div class="bg-[#111b21] border border-[#2a3942] rounded-xl p-3.5 space-y-2.5">
-        <div class="flex items-center justify-between text-xs flex-wrap gap-2">
-          <div class="flex items-center gap-2">
-            <span class="text-[#e9edef] font-semibold text-xs flex items-center gap-1.5">
-              <Film size={14} class="text-[#00a884]" />
-              <span>Trim Window</span>
+      {/* Trim */}
+      <div class="bg-[#111b21] border border-[#2a3942] rounded-xl p-3 space-y-2.5">
+        <div class="flex items-center justify-between gap-2 flex-wrap">
+          <div class="flex items-center gap-2 text-xs min-w-0">
+            <span class="font-semibold text-[#e9edef] flex items-center gap-1.5">
+              <Scissors size={13} class="text-[#00a884]" />
+              Trim
             </span>
-            <span class="px-2 py-0.5 rounded-full text-[10.5px] font-mono font-bold bg-[#00a884]/15 text-[#00a884] border border-[#00a884]/30">
-              {selectedDuration().toFixed(1)}s (of {formatTime(videoDuration())})
+            <span class="font-mono text-[11px] text-[#8696a0] tabular-nums">
+              {formatPrecise(startTime())} to {formatPrecise(endTime())}
             </span>
-            <span class="text-[10.5px] text-[#00a884] font-medium flex items-center gap-1">
-              <Check size={11} /> ~{formatFileSize(estSize())} (Auto-compressed)
+            <span class="px-2 py-0.5 rounded-full text-[10.5px] font-mono font-bold bg-[#00a884]/15 text-[#00a884] border border-[#00a884]/30 tabular-nums">
+              {selectedDuration().toFixed(1)} s
             </span>
           </div>
-
-          {/* Quick Duration Presets */}
-          <div class="flex items-center gap-1">
+          <div class="flex items-center gap-1.5">
+            <div role="group" aria-label="Length preset" class={SEG_GROUP}>
+              <For each={PRESETS.filter((p) => p.sec < videoDuration())}>
+                {(p) => (
+                  <button
+                    type="button"
+                    title={p.hint}
+                    aria-pressed={isPreset(p.sec) ? 'true' : 'false'}
+                    class={`${SEG_BTN} ${segState(isPreset(p.sec))}`}
+                    onClick={() => applyPreset(p.sec)}
+                  >
+                    {p.label}
+                  </button>
+                )}
+              </For>
+              <button
+                type="button"
+                title="The whole video"
+                aria-pressed={isPreset(Infinity) ? 'true' : 'false'}
+                class={`${SEG_BTN} ${segState(isPreset(Infinity))}`}
+                onClick={() => applyPreset(Infinity)}
+              >
+                Full
+              </button>
+            </div>
             <button
               type="button"
-              class="px-2 py-0.5 rounded text-[10.5px] font-medium bg-[#202c33] hover:bg-[#2a3942] text-[#8696a0] hover:text-[#e9edef] border border-[#2a3942] cursor-pointer transition-colors"
-              onClick={() => {
-                setStartTime(0);
-                setEndTime(Math.min(15, videoDuration()));
-                seekVideo(0);
-              }}
-            >
-              15s
-            </button>
-            <button
-              type="button"
-              class="px-2 py-0.5 rounded text-[10.5px] font-medium bg-[#202c33] hover:bg-[#2a3942] text-[#8696a0] hover:text-[#e9edef] border border-[#2a3942] cursor-pointer transition-colors"
-              onClick={() => {
-                setStartTime(0);
-                setEndTime(Math.min(30, videoDuration()));
-                seekVideo(0);
-              }}
-            >
-              30s (Status)
-            </button>
-            <button
-              type="button"
-              class="px-2 py-0.5 rounded text-[10.5px] font-medium bg-[#202c33] hover:bg-[#2a3942] text-[#8696a0] hover:text-[#e9edef] border border-[#2a3942] cursor-pointer transition-colors"
-              onClick={() => {
-                setStartTime(0);
-                setEndTime(Math.min(60, videoDuration()));
-                seekVideo(0);
-              }}
-            >
-              60s
-            </button>
-            <button
-              type="button"
-              class="px-2 py-0.5 rounded text-[10.5px] font-medium bg-[#202c33] hover:bg-[#2a3942] text-[#8696a0] hover:text-[#e9edef] border border-[#2a3942] cursor-pointer transition-colors"
-              onClick={() => {
-                setStartTime(0);
-                setEndTime(videoDuration());
-                seekVideo(0);
-              }}
-            >
-              Full
-            </button>
-            <button
-              type="button"
-              class={`px-2 py-0.5 rounded text-[10.5px] font-bold border transition-all flex items-center gap-1 cursor-pointer select-none ${
+              aria-pressed={videoPreserveHd() ? 'true' : 'false'}
+              class={`h-8 px-2.5 rounded-lg! text-[11px]! font-bold! flex items-center gap-1 cursor-pointer border! transition-colors outline-none focus-visible:ring-2 focus-visible:ring-accent/70 ${toggleState(
                 videoPreserveHd()
-                  ? 'bg-[#00a884]/20 border-[#00a884] text-[#00a884] shadow-xs'
-                  : 'bg-[#202c33] border-[#2a3942] text-[#8696a0] hover:text-[#e9edef]'
-              }`}
-              onClick={() => {
-                const next = !videoPreserveHd();
-                setVideoPreserveHd(next);
-                showToast(
-                  next ? 'HD Quality Enabled (Native Resolution)' : 'Standard Quality (Compressed)',
-                  'info'
-                );
-              }}
+              )}`}
+              onClick={() => setVideoPreserveHd(!videoPreserveHd())}
               title={
                 videoPreserveHd()
-                  ? 'Preserve Full HD Video Resolution (Click to toggle standard)'
-                  : 'Standard Video Quality (Click to toggle HD)'
+                  ? 'Keeps the original resolution. Click for a smaller, compressed file.'
+                  : 'Compressed to a smaller resolution. Click to keep the original.'
               }
             >
-              <span>HD</span>
               <Show when={videoPreserveHd()}>
-                <Check size={10} stroke-width={3} />
+                <Check size={11} stroke-width={3} />
               </Show>
+              <span>HD</span>
             </button>
           </div>
         </div>
 
-        {/* Interactive WhatsApp Filmstrip Scrubber Track with Draggable Handles */}
+        {/* Filmstrip: click to seek, drag a handle to trim, drag the selection to slide it */}
         <div
-          class="relative h-16 bg-[#0b141a] rounded-xl border border-[#2a3942] overflow-hidden select-none cursor-pointer"
+          class="relative h-14 bg-[#0b141a] rounded-lg border border-[#2a3942] overflow-hidden select-none cursor-pointer touch-none"
           onClick={(e) => {
             const rect = e.currentTarget.getBoundingClientRect();
-            const clickX = e.clientX - rect.left;
-            const pct = Math.max(0, Math.min(1, clickX / rect.width));
-            const targetTime = pct * videoDuration();
-            seekVideo(targetTime);
+            const p = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+            seekVideo(p * videoDuration());
           }}
         >
-          {/* Filmstrip Frame Strip */}
           <div class="absolute inset-0 flex pointer-events-none">
             <For each={filmstripFrames()}>
               {(frame) => (
-                <div class="flex-1 h-full overflow-hidden border-r border-[#2a3942]/30 last:border-r-0">
-                  <img src={frame} alt="Frame" class="w-full h-full object-cover opacity-80" />
+                <div class="flex-1 h-full overflow-hidden">
+                  <img src={frame} alt="" class="w-full h-full object-cover" />
                 </div>
               )}
             </For>
           </div>
-
-          {/* Left Dimmed Area */}
           <div
-            class="absolute top-0 bottom-0 left-0 bg-black/75 pointer-events-none transition-all duration-75"
-            style={{ width: `${(startTime() / (videoDuration() || 1)) * 100}%` }}
+            class="absolute inset-y-0 left-0 bg-black/70 pointer-events-none"
+            style={{ width: pct(startTime()) }}
           />
-
-          {/* Right Dimmed Area */}
           <div
-            class="absolute top-0 bottom-0 right-0 bg-black/75 pointer-events-none transition-all duration-75"
-            style={{
-              width: `${100 - (endTime() / (videoDuration() || 1)) * 100}%`
-            }}
+            class="absolute inset-y-0 right-0 bg-black/70 pointer-events-none"
+            style={{ width: `calc(100% - ${pct(endTime())})` }}
           />
-
-          {/* Active Glowing Bounding Box - Draggable center to slide the whole window */}
           <div
-            class="absolute top-0 bottom-0 border-y-2 border-[#00a884] shadow-[0_0_12px_rgba(0,168,132,0.45)] cursor-grab active:cursor-grabbing z-15 group"
-            style={{
-              left: `${(startTime() / (videoDuration() || 1)) * 100}%`,
-              width: `${((endTime() - startTime()) / (videoDuration() || 1)) * 100}%`
+            class="absolute inset-y-0 border-y-2 border-[#00a884] cursor-grab active:cursor-grabbing"
+            style={{ left: pct(startTime()), width: pct(endTime() - startTime()) }}
+            onPointerDown={dragWindow}
+            onClick={(e) => {
+              // A plain click inside the selection seeks (the track handles it); a drag doesn't.
+              if (windowDragged) e.stopPropagation();
             }}
-            onPointerDown={(e) => {
-              e.stopPropagation();
-              const target = e.currentTarget as HTMLElement;
-              try {
-                target.setPointerCapture(e.pointerId);
-              } catch {}
-              const parent = target.parentElement;
-              if (!parent) return;
-              const rect = parent.getBoundingClientRect();
-              const startClientX = e.clientX;
-              const dur = videoDuration() || 1;
-              const windowDuration = endTime() - startTime();
-              const initialStart = startTime();
-
-              const onMove = (ev: PointerEvent) => {
-                const deltaPx = ev.clientX - startClientX;
-                const deltaSec = (deltaPx / rect.width) * dur;
-                const maxStart = dur - windowDuration;
-                const newStart = Math.max(0, Math.min(maxStart, initialStart + deltaSec));
-                const newEnd = newStart + windowDuration;
-                setStartTime(newStart);
-                setEndTime(newEnd);
-                seekVideo(newStart);
-              };
-
-              const onUp = (ev: PointerEvent) => {
-                try {
-                  target.releasePointerCapture(ev.pointerId);
-                } catch {}
-                window.removeEventListener('pointermove', onMove);
-                window.removeEventListener('pointerup', onUp);
-              };
-              window.addEventListener('pointermove', onMove);
-              window.addEventListener('pointerup', onUp);
-            }}
-            title="Click & Drag to slide the entire selection window"
+            title="Drag to slide the selection"
+          />
+          <div
+            role="slider"
+            tabindex="0"
+            aria-label="Trim start"
+            aria-valuemin={0}
+            aria-valuemax={Math.max(0, endTime() - MIN_SPAN)}
+            aria-valuenow={startTime()}
+            aria-valuetext={formatPrecise(startTime())}
+            class="absolute inset-y-0 w-3.5 bg-[#00a884] rounded-l-md flex items-center justify-center cursor-ew-resize outline-none focus-visible:ring-2 focus-visible:ring-white touch-none"
+            style={{ left: pct(startTime()) }}
+            onPointerDown={(e) => dragHandle(e, 'start')}
+            onKeyDown={(e) => handleKey(e, 'start')}
+            onClick={(e) => e.stopPropagation()}
           >
-            <div class="absolute inset-0 flex items-center justify-center opacity-0 group-hover:opacity-75 transition-opacity pointer-events-none">
-              <span class="px-1.5 py-0.5 rounded bg-black/70 text-[9px] text-[#00a884] font-mono font-bold tracking-wider">
-                Slide
-              </span>
-            </div>
+            <span class="w-0.5 h-5 bg-[#0b141a] rounded-full" />
           </div>
-
-          {/* Left Drag Handle */}
           <div
-            class="absolute top-0 bottom-0 w-4 bg-[#00a884] rounded-l-md flex items-center justify-center cursor-ew-resize z-20 shadow-md hover:bg-[#02906f] active:scale-110 transition-transform"
-            style={{
-              left: `calc(${(startTime() / (videoDuration() || 1)) * 100}% - 4px)`
-            }}
-            onPointerDown={(e) => {
-              e.stopPropagation();
-              const target = e.currentTarget;
-              target.setPointerCapture(e.pointerId);
-              const parent = target.parentElement;
-              if (!parent) return;
-              const rect = parent.getBoundingClientRect();
-              const onMove = (ev: PointerEvent) => {
-                const px = ev.clientX - rect.left;
-                const pct = Math.max(0, Math.min(1, px / rect.width));
-                const t = Math.min(pct * (videoDuration() || 60), endTime() - 0.5);
-                setStartTime(Math.max(0, t));
-                seekVideo(t);
-              };
-              const onUp = () => {
-                target.removeEventListener('pointermove', onMove as any);
-                target.removeEventListener('pointerup', onUp);
-              };
-              target.addEventListener('pointermove', onMove as any);
-              target.addEventListener('pointerup', onUp);
-            }}
-            title="Drag to trim start time"
+            role="slider"
+            tabindex="0"
+            aria-label="Trim end"
+            aria-valuemin={startTime() + MIN_SPAN}
+            aria-valuemax={videoDuration()}
+            aria-valuenow={endTime()}
+            aria-valuetext={formatPrecise(endTime())}
+            class="absolute inset-y-0 w-3.5 bg-[#00a884] rounded-r-md flex items-center justify-center cursor-ew-resize outline-none focus-visible:ring-2 focus-visible:ring-white touch-none"
+            style={{ left: `calc(${pct(endTime())} - 0.875rem)` }}
+            onPointerDown={(e) => dragHandle(e, 'end')}
+            onKeyDown={(e) => handleKey(e, 'end')}
+            onClick={(e) => e.stopPropagation()}
           >
-            <div class="w-0.5 h-6 bg-[#111b21] rounded-full" />
+            <span class="w-0.5 h-5 bg-[#0b141a] rounded-full" />
           </div>
-
-          {/* Right Drag Handle */}
           <div
-            class="absolute top-0 bottom-0 w-4 bg-[#00a884] rounded-r-md flex items-center justify-center cursor-ew-resize z-20 shadow-md hover:bg-[#02906f] active:scale-110 transition-transform"
+            class="absolute inset-y-0 w-0.5 -ml-px bg-white shadow-[0_0_6px_rgba(255,255,255,0.9)] pointer-events-none"
             style={{
-              left: `calc(${(endTime() / (videoDuration() || 1)) * 100}% - 12px)`
-            }}
-            onPointerDown={(e) => {
-              e.stopPropagation();
-              const target = e.currentTarget;
-              target.setPointerCapture(e.pointerId);
-              const parent = target.parentElement;
-              if (!parent) return;
-              const rect = parent.getBoundingClientRect();
-              const onMove = (ev: PointerEvent) => {
-                const px = ev.clientX - rect.left;
-                const pct = Math.max(0, Math.min(1, px / rect.width));
-                const t = Math.max(pct * (videoDuration() || 60), startTime() + 0.5);
-                setEndTime(Math.min(videoDuration() || 60, t));
-                seekVideo(t);
-              };
-              const onUp = () => {
-                target.removeEventListener('pointermove', onMove as any);
-                target.removeEventListener('pointerup', onUp);
-              };
-              target.addEventListener('pointermove', onMove as any);
-              target.addEventListener('pointerup', onUp);
-            }}
-            title="Drag to trim end time"
-          >
-            <div class="w-0.5 h-6 bg-[#111b21] rounded-full" />
-          </div>
-
-          {/* Current Scrubber Playhead Line */}
-          <div
-            class="absolute top-0 bottom-0 w-[2px] bg-white shadow-[0_0_8px_rgba(255,255,255,0.95)] pointer-events-none z-20"
-            style={{
-              left: `${(Math.max(startTime(), Math.min(endTime(), videoCurrentTime())) / (videoDuration() || 1)) * 100}%`
+              left: pct(Math.max(startTime(), Math.min(endTime(), videoCurrentTime())))
             }}
           />
         </div>
 
-        <div class="flex items-center justify-between text-[11px] text-[#8696a0] font-mono px-0.5">
-          <span>
-            Start: <strong class="text-[#00a884]">{formatTime(startTime())}</strong>
+        <div class="flex items-center justify-between gap-3 flex-wrap">
+          <span class={LABEL}>
+            Drag the green handles, or focus one and use the arrow keys (Shift for 1 s steps).
           </span>
-          <span>
-            End: <strong class="text-[#00a884]">{formatTime(endTime())}</strong>
+          <span class="text-[11px] text-[#8696a0] tabular-nums">
+            About <strong class="text-[#e9edef]">{formatFileSize(estSize())}</strong> after
+            compression
           </span>
         </div>
       </div>
 
-      {/* Footer Action Buttons */}
+      {/* Footer */}
       <div class="flex items-center justify-end gap-2.5 pt-3 border-t border-[#222d34]">
         <button
           type="button"
-          class="btn-cancel h-9 px-4 text-xs font-medium rounded-lg cursor-pointer"
+          class="btn-cancel h-8 px-3.5 text-xs font-medium rounded-lg cursor-pointer"
           onClick={props.onClose}
         >
           Cancel
@@ -621,13 +629,13 @@ export default function VideoTrimmerModal(props: {
         <button
           type="button"
           disabled={isTrimming() || selectedDuration() <= 0}
-          class="h-9 px-4 text-xs font-semibold rounded-lg bg-[#00a884] hover:bg-[#02906f] text-white flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed shadow-md"
+          class={`${PRIMARY_BTN} h-8!`}
           onClick={handleTrimVideo}
         >
-          <Show when={isTrimming()} fallback={<Scissors size={14} />}>
-            <RefreshCw size={14} class="animate-spin" />
+          <Show when={isTrimming()} fallback={<Scissors size={13} />}>
+            <RefreshCw size={13} class="animate-spin" />
           </Show>
-          <span>{isTrimming() ? 'Trimming Video...' : 'Cut & Apply Video'}</span>
+          <span>{isTrimming() ? 'Trimming…' : `Trim to ${selectedDuration().toFixed(1)} s`}</span>
         </button>
       </div>
     </div>
