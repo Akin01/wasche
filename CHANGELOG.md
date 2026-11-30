@@ -58,6 +58,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Toasts drop exclamation marks and "successfully", use real plurals, and report failures as "Could not …: reason".
   - The browser tab names the current page ("Campaigns · Wasche", or the campaign's name).
 - The Campaigns page drops its four summary cards for one line beside the heading (running campaigns and messages sent). Progress bars use a flat fill, counts and times use the body font with tabular figures, no text is smaller than 11 px, and steady states such as a connected account no longer pulse.
+- New campaign keeps its footer (status, Cancel, Create campaign) in view while the form scrolls, and Delay between messages is a plain section like the others. The message composer's attach, emoji and formatting buttons share one style: muted until hovered, green while files are attached or their popover is open; formatting shows a bold icon instead of a question mark.
 
 ### Fixed
 - MCP bridge mode lost per-recipient `custom_fields` when adding campaign recipients, because the REST endpoint only read `custom_fields_json`.
