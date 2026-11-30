@@ -221,6 +221,7 @@ Wasche provides an official [Model Context Protocol (MCP)](https://modelcontextp
 | `whatsapp_delete_contact_group` | `group_id?` \| `group_name?` | Deletes a group and its memberships; the contacts are kept. |
 | `whatsapp_add_contacts_to_group` | `group_id?` \| `group_name?`, `contacts` | Assigns contacts (JIDs, contact IDs, or phone numbers) to a group. |
 | `whatsapp_remove_contacts_from_group` | `group_id?` \| `group_name?`, `contacts` | Removes contacts from a group. |
+| `whatsapp_delete_contacts` | `contacts` | Deletes contacts (JIDs, contact IDs, or phone numbers) from the contacts archive with their account links and group memberships. Queued campaign recipients are kept. |
 | `whatsapp_import_contacts` | `file_path?` \| `contacts?`, `phone_column?`, `name_column?`, `default_country_code?`, `account_id?`, `group_id?` \| `group_name?` \| `new_group_name?` | Imports contacts from a `.csv` / `.xlsx` / `.xls` file or an inline list, optionally linking them to an account and adding them to an existing or new group. |
 | `whatsapp_import_campaign_recipients` | `campaign_id`, `file_path`, `phone_column?`, `name_column?`, `default_country_code?` | Imports campaign recipients from a spreadsheet. Extra columns become template variables using their snake_case header (`Invoice No` → `{{invoice_no}}`). |
 ---

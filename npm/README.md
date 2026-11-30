@@ -121,6 +121,7 @@ Add to your workspace `.mcp.json`:
 | | `whatsapp_delete_contact_group` | Deletes a group and its memberships; contacts are kept. |
 | | `whatsapp_add_contacts_to_group` | Assigns contacts (JIDs, contact IDs, or phone numbers) to a group. |
 | | `whatsapp_remove_contacts_from_group` | Removes contacts from a group. |
+| | `whatsapp_delete_contacts` | Deletes contacts from the contacts archive (queued campaign recipients are kept). |
 | | `whatsapp_import_contacts` | Imports contacts from a `.csv` / `.xlsx` / `.xls` file or inline list, optionally into an existing or new group. |
 | | `whatsapp_import_campaign_recipients` | Imports campaign recipients from a spreadsheet; extra columns become `{{template}}` variables. |
 ---

@@ -195,6 +195,7 @@ Wasche exposes **45 declarative tools** across 8 functional categories:
 | `whatsapp_delete_contact_group` | `group_id?: i64` \| `group_name?: string` | Deletes a group; `ON DELETE CASCADE` drops memberships, contacts are kept. |
 | `whatsapp_add_contacts_to_group` | `group_id?` \| `group_name?`, `contacts: Vec<string>` | Assigns contacts by JID, contact ID, or phone number. |
 | `whatsapp_remove_contacts_from_group` | `group_id?` \| `group_name?`, `contacts: Vec<string>` | Removes contacts from a group. |
+| `whatsapp_delete_contacts` | `contacts: Vec<string>` | Deletes contacts from `contacts` and `account_contacts`; memberships cascade. `broadcast_recipients` rows are kept. |
 | `whatsapp_import_contacts` | `file_path?` \| `contacts?`, `phone_column?`, `name_column?`, `default_country_code?`, `account_id?`, `group_id?` \| `group_name?` \| `new_group_name?` | Imports `.csv` / `.xlsx` / `.xls` files or inline lists into the contacts archive with optional account link and group assignment. |
 | `whatsapp_import_campaign_recipients` | `campaign_id: i64`, `file_path: string`, `phone_column?`, `name_column?`, `default_country_code?` | Imports campaign recipients from a spreadsheet; extra columns are stored in `custom_fields_json` as template variables. |
 ---
@@ -639,6 +640,7 @@ Deleting a group removes only its memberships. Deleting a contact removes it fro
 | `POST` / `DELETE` | `/api/contact-groups/:id/members` | Assign or remove `contact_ids` (JIDs or phone numbers). `POST …/members/delete` is the body-carrying removal alias. |
 | `GET` | `/api/contacts?group_id=:id` | Filter contacts by group membership. |
 | `POST` | `/api/contacts/import` | Import `[{phone_number, name?}]` with optional `default_country_code`, `account_id`, and `group_id` or `new_group_name`. Returns `imported`, `invalid[]`, and `group`. |
+| `POST` | `/api/contacts/delete` | Delete contacts by `contact_ids` (JIDs, contact IDs, or phone numbers); `DELETE /api/contacts` with the same body also works. Returns `deleted` and `unresolved[]`. |
 | `POST` | `/api/campaigns/:id/recipients` | Accepts `recipients[]` (with `custom_fields` object or `custom_fields_json` string), `group_id` / `group_name` to queue a whole group, and `default_country_code`. Returns `added`, `seeded`, and `invalid[]`. |
 | `GET` | `/api/campaigns/:id/custom-fields` | Distinct custom-field keys across the campaign's recipients (template tag pills). |
 
