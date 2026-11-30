@@ -25,6 +25,7 @@ import {
   Square
 } from '../../icons';
 import { Progress } from '@kobalte/core/progress';
+import { MaskedPhone } from '../MaskedPhone';
 
 export default function CampaignRunLogsTab(props: {
   campaignId: number;
@@ -873,10 +874,19 @@ export default function CampaignRunLogsTab(props: {
                                 <span class="text-xs text-[#8696a0] font-mono">{row.num}</span>
                               </td>
                               <td>
-                                <strong class="text-xs text-[#e9edef]">{row.name}</strong>
+                                {/* Unnamed recipients fall back to their number, which stays masked too. */}
+                                <strong class="text-xs text-[#e9edef]">
+                                  {row.name && row.name !== row.phone ? (
+                                    row.name
+                                  ) : (
+                                    <MaskedPhone value={row.phone || row.jid} />
+                                  )}
+                                </strong>
                               </td>
                               <td>
-                                <span class="text-xs font-mono text-[#00a884]">{row.phone}</span>
+                                <span class="text-xs font-mono text-[#00a884]">
+                                  <MaskedPhone value={row.phone || row.jid} />
+                                </span>
                               </td>
                               <td>
                                 <span class="badge text-[10px] font-mono">
