@@ -1,8 +1,15 @@
 import { createSignal, createMemo, For, Show } from 'solid-js';
-import { campaigns, switchView, controlCampaign, renameCampaign, setActiveModal } from './store';
+import {
+  campaigns,
+  campaignsLoaded,
+  switchView,
+  controlCampaign,
+  renameCampaign,
+  setActiveModal
+} from './store';
 import { Progress } from '@kobalte/core/progress';
 import { Checkbox } from '@kobalte/core/checkbox';
-import { Pencil, Trash2, Radio, Plus, Check, X, Search } from 'lucide-solid';
+import { Pencil, Trash2, Plus, Check, X, Search } from 'lucide-solid';
 
 const numberFormat = new Intl.NumberFormat();
 
@@ -90,30 +97,33 @@ export default function CampaignsView() {
               <dd
                 class={`m-0 mt-0.5 text-lg font-semibold tabular-nums ${s.live ? 'text-[#00a884]' : 'text-[#e9edef]'}`}
               >
-                {numberFormat.format(s.value)}
+                <Show
+                  when={campaignsLoaded()}
+                  fallback={
+                    <span
+                      class="inline-block w-8 h-5 align-middle rounded bg-[#202c33]"
+                      aria-label="Loading"
+                    />
+                  }
+                >
+                  {numberFormat.format(s.value)}
+                </Show>
               </dd>
             </div>
           )}
         </For>
       </dl>
 
-      {/* Table header: title and count */}
-      <div class="flex items-center justify-between flex-wrap gap-4 px-0">
-        <div class="flex items-center gap-2.5 flex-wrap">
-          <Radio size={16} class="text-[#00a884]" />
-          <h2 class="text-sm font-bold text-[#e9edef]">Campaigns</h2>
-          <span class="text-xs px-2 py-0.5 rounded-full bg-[#182229] border border-[#2a3942] text-[#8696a0] tabular-nums">
-            {filteredCampaigns().length}
-          </span>
-        </div>
-
-        <div class="flex items-center gap-3">
+      {/* Toolbar: search and the primary action (totals live in the strip above) */}
+      <div class="flex items-center justify-between flex-wrap gap-3 px-0">
+        <div class="flex items-center gap-3 min-w-0">
           {/* Search Input Bar */}
-          <div class="relative w-56 sm:w-64">
+          <div class="relative w-64 sm:w-72">
             <Search size={13} class="absolute left-2.5 top-1/2 -translate-y-1/2 text-[#8696a0]" />
             <input
               type="text"
-              placeholder="Search campaigns..."
+              placeholder="Search by name, sender or status"
+              aria-label="Search campaigns"
               class="w-full bg-[#111b21] border border-[#2a3942] rounded-lg pl-8 pr-7 h-8 text-xs text-[#e9edef] placeholder-[#8696a0] focus:outline-none focus:border-[#00a884] transition-colors"
               value={searchQuery()}
               onInput={(e) => setSearchQuery(e.currentTarget.value)}
@@ -121,14 +131,22 @@ export default function CampaignsView() {
             <Show when={searchQuery()}>
               <button
                 type="button"
-                class="absolute right-2 top-1/2 -translate-y-1/2 text-[#8696a0] hover:text-[#e9edef] cursor-pointer"
+                aria-label="Clear search"
+                class="absolute right-2 top-1/2 -translate-y-1/2 w-4 h-4 p-0! border-0! bg-transparent! rounded flex items-center justify-center text-[#8696a0] hover:text-[#e9edef] cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-accent/70"
                 onClick={() => setSearchQuery('')}
               >
                 <X size={12} />
               </button>
             </Show>
           </div>
+          <Show when={searchQuery()}>
+            <span class="text-xs text-[#8696a0] tabular-nums whitespace-nowrap" aria-live="polite">
+              {filteredCampaigns().length} of {campaigns().length}
+            </span>
+          </Show>
+        </div>
 
+        <div class="flex items-center gap-3">
           {/* Create or Multi-Delete Button */}
           <Show
             when={selectedCampaignIds().length > 0}
@@ -184,10 +202,9 @@ export default function CampaignsView() {
                 </th>
                 <th style={{ width: '50px' }}>#</th>
                 <th>Campaign name</th>
-                <th>Sender account</th>
+                <th>Sender</th>
                 <th>Status</th>
-                <th style={{ 'min-width': '160px' }}>Delivery progress</th>
-                <th>Sent / total</th>
+                <th style={{ 'min-width': '180px' }}>Delivered</th>
                 <th>Delay</th>
               </tr>
             </thead>
@@ -196,10 +213,14 @@ export default function CampaignsView() {
                 when={filteredCampaigns().length > 0}
                 fallback={
                   <tr>
-                    <td colspan="8" class="text-center py-12 text-[#8696a0]">
+                    <td colspan="7" class="text-center py-12 text-[#8696a0]">
                       <Show
                         when={searchQuery()}
-                        fallback="No campaigns yet. Select Create to start one."
+                        fallback={
+                          campaignsLoaded()
+                            ? 'No campaigns yet. Select Create to start one.'
+                            : 'Loading campaigns…'
+                        }
                       >
                         No campaigns match "{searchQuery()}".
                       </Show>
@@ -310,7 +331,9 @@ export default function CampaignsView() {
                         </td>
 
                         <td>
-                          <span class="badge">{c.account_id}</span>
+                          <span class="text-xs text-[#d1d7db] whitespace-nowrap">
+                            {c.account_id}
+                          </span>
                         </td>
 
                         <td>
@@ -318,36 +341,34 @@ export default function CampaignsView() {
                         </td>
 
                         <td>
-                          <Progress value={pct()} class="w-full">
-                            <Progress.Track class="mini-progress-bar h-2 bg-[#202c33] rounded-full overflow-hidden border border-[#2a3942]">
+                          <Progress
+                            value={pct()}
+                            class="w-full"
+                            aria-label={`${c.sent_count} of ${c.total_count} delivered`}
+                          >
+                            <Progress.Track class="mini-progress-bar h-1.5 bg-[#2a3942]! rounded-full overflow-hidden">
                               <Progress.Fill
                                 class="mini-progress-fill h-full bg-[#00a884] rounded-full transition-all"
                                 style={{ width: `${pct()}%` }}
                               />
                             </Progress.Track>
                           </Progress>
-                          <span class="text-[11px] text-[#8696a0] mt-1 block tabular-nums">
-                            {c.sent_count}/{c.total_count} ({pct()}%)
-                          </span>
-                        </td>
-
-                        <td>
-                          <span class="text-xs tabular-nums">
-                            {c.sent_count} / {c.total_count}
-                          </span>
+                          <div class="flex items-baseline justify-between gap-3 mt-1.5 text-xs tabular-nums whitespace-nowrap">
+                            <span class="text-[#e9edef]">
+                              {c.sent_count} / {c.total_count}
+                            </span>
+                            <span class="text-[#8696a0]">{pct()}%</span>
+                          </div>
                           <Show when={(c.total_sent_all_runs ?? 0) > c.sent_count}>
-                            <span
-                              class="text-[11px] text-[#8696a0] block tabular-nums mt-0.5"
-                              title="Total messages sent across all historical runs of this campaign"
-                            >
-                              {c.total_sent_all_runs} across runs
+                            <span class="text-[11px] text-[#8696a0] block tabular-nums whitespace-nowrap">
+                              {numberFormat.format(c.total_sent_all_runs ?? 0)} sent in all runs
                             </span>
                           </Show>
                         </td>
 
                         <td>
-                          <span class="text-xs text-[#8696a0]">
-                            {c.min_delay_secs}s &ndash; {c.max_delay_secs}s
+                          <span class="text-xs text-[#8696a0] tabular-nums whitespace-nowrap">
+                            {c.min_delay_secs}&ndash;{c.max_delay_secs}s
                           </span>
                         </td>
                       </tr>

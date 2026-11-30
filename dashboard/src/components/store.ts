@@ -49,6 +49,8 @@ const getInitialAccounts = (): Account[] => {
 };
 export const [accounts, setAccounts] = createSignal<Account[]>(getInitialAccounts());
 export const [campaigns, setCampaigns] = createSignal<Campaign[]>([]);
+/** False until the first campaigns request settles, so views can tell "loading" from "none". */
+export const [campaignsLoaded, setCampaignsLoaded] = createSignal(false);
 export const [contacts, setContacts] = createSignal<Contact[]>([]);
 export const [contactsTotal, setContactsTotal] = createSignal(0);
 export const [contactsLoading, setContactsLoading] = createSignal(false);
@@ -192,6 +194,8 @@ export async function fetchCampaigns() {
     }
   } catch (e: unknown) {
     console.error('Error fetching campaigns', e);
+  } finally {
+    setCampaignsLoaded(true);
   }
 }
 
