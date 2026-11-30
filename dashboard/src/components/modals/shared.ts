@@ -54,10 +54,10 @@ export const EMOJIS = [
 ];
 
 export const TAGS = [
-  { label: 'Name', token: '{{name}}' },
-  { label: 'Phone', token: '{{phone}}' },
-  { label: 'First Name', token: '{{first_name}}' },
-  { label: 'Custom', token: '{{key}}' }
+  { label: 'Name', token: '{name}' },
+  { label: 'Phone', token: '{phone}' },
+  { label: 'First Name', token: '{first_name}' },
+  { label: 'Custom', token: '{key}' }
 ];
 
 export function formatBytes(bytes: number) {

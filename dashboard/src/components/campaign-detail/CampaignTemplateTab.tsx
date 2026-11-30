@@ -76,6 +76,59 @@ export default function CampaignTemplateTab(props: {
     }
   };
 
+  /** Variables every recipient has, whatever was imported. */
+  const CONTACT_VARS = [
+    { key: 'name', hint: 'Full name' },
+    { key: 'first_name', hint: 'First name' },
+    { key: 'phone', hint: 'Phone number' }
+  ];
+  const BUILTIN_KEYS: Record<string, true> = {
+    name: true,
+    first_name: true,
+    phone: true,
+    phone_number: true,
+    jid: true
+  };
+  const TOKEN_RE = /\{\{\s*([^{}\n]+?)\s*\}\}|\{\s*([^{}\n]+?)\s*\}/g;
+
+  /** Tokens in the current template: normalized keys, and whether any use `{{...}}`. */
+  const templateTokens = () => {
+    const keys = new Set<string>();
+    const unknown = new Set<string>();
+    let hasDouble = false;
+    const custom = new Set(customFields().map(normalizeHeaderKey));
+    for (const m of currentTemplate().matchAll(TOKEN_RE)) {
+      if (m[1] !== undefined) hasDouble = true;
+      const raw = (m[1] ?? m[2]).trim();
+      const key = normalizeHeaderKey(raw);
+      keys.add(key);
+      if (key && !BUILTIN_KEYS[key] && !custom.has(key)) unknown.add(`{${raw}}`);
+    }
+    return { keys, unknown: [...unknown], hasDouble };
+  };
+
+  const convertToSingleBraces = () =>
+    setTemplateText(currentTemplate().replace(/\{\{\s*([^{}\n]+?)\s*\}\}/g, '{$1}'));
+
+  /** Example value of a variable for the first recipient, shown in the chip tooltip. */
+  const sampleValue = (key: string): string | undefined => {
+    const first = props.recipients[0];
+    if (!first) return undefined;
+    if (key === 'name') return first.display_name || undefined;
+    if (key === 'first_name') return first.display_name?.split(/\s+/)[0] || undefined;
+    if (key === 'phone') return undefined; // phone numbers stay masked in the UI
+    return sampleFields()[normalizeHeaderKey(key)] || undefined;
+  };
+
+  const isDirty = () => currentTemplate() !== (props.initialTemplate || '');
+  const [saving, setSaving] = createSignal(false);
+  const saveTemplate = async () => {
+    if (!isDirty() || saving()) return;
+    setSaving(true);
+    await updateCampaignTemplate(props.campaignId, currentTemplate());
+    setSaving(false);
+  };
+
   const mediaCount = () => campaignAttachments().filter((a) => a.send_as !== 'document').length;
   const docCount = () => campaignAttachments().filter((a) => a.send_as === 'document').length;
 
@@ -306,55 +359,64 @@ export default function CampaignTemplateTab(props: {
     <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
       {/* Left Column: Template Composer Card */}
       <div class="card rounded-2xl p-5 space-y-4 bg-[#111b21] border border-[#222d34]">
-        <div class="flex items-center justify-between border-b border-[#222d34] pb-3">
+        <div class="flex items-start justify-between gap-3 border-b border-[#222d34] pb-3">
           <div>
             <span class="text-xs font-bold uppercase tracking-wider text-[#e9edef] block">
               Template Composer
             </span>
             <span class="text-[11px] text-[#8696a0] block mt-0.5">
-              Customize message with tags and formatting
+              Write the message once; variables fill in for each recipient.
             </span>
           </div>
-          <div class="flex items-center gap-1.5">
-            <button
-              type="button"
-              style={{ border: 'none', background: '#182229' }}
-              class="h-7 px-2.5 rounded-lg text-xs font-mono text-[#00a884] hover:bg-[#202c33] cursor-pointer transition-colors"
-              onClick={() => insertToken('{name}')}
-              title="Insert {name}"
-            >
-              + {'{name}'}
-            </button>
-            <button
-              type="button"
-              style={{ border: 'none', background: '#182229' }}
-              class="h-7 px-2.5 rounded-lg text-xs font-mono text-[#00a884] hover:bg-[#202c33] cursor-pointer transition-colors"
-              onClick={() => insertToken('{phone}')}
-              title="Insert {phone}"
-            >
-              + {'{phone}'}
-            </button>
-          </div>
+          <Show when={isDirty()}>
+            <span class="text-[11px] text-[#ffbc38] flex items-center gap-1.5 shrink-0 mt-0.5">
+              <span aria-hidden="true" class="w-1.5 h-1.5 rounded-full bg-[#ffbc38]" />
+              Unsaved changes
+            </span>
+          </Show>
         </div>
 
-        <Show when={customFields().length > 0}>
-          <div class="flex items-center gap-1.5 flex-wrap">
-            <span class="text-[11px] text-[#8696a0] mr-0.5">Imported columns:</span>
-            <For each={customFields()}>
-              {(key) => (
+        {/* Variables: click to insert at the cursor; ones already in the template are marked. */}
+        <div class="space-y-2" role="group" aria-label="Insert a variable">
+          {(() => {
+            const chip = (key: string, hint?: string) => {
+              const used = () => templateTokens().keys.has(normalizeHeaderKey(key));
+              const example = () => sampleValue(key);
+              return (
                 <button
                   type="button"
-                  style={{ border: '1px solid #2a3942', background: '#182229' }}
-                  class="h-6 px-2 rounded-md text-[11px] font-mono text-[#00a884] hover:bg-[#202c33] hover:border-[#00a884] cursor-pointer transition-colors"
-                  onClick={() => insertToken(`{{${key}}}`)}
-                  title={`Insert {{${key}}}`}
+                  class={`h-7 px-2.5 rounded-md! text-[11.5px]! font-mono font-normal! flex items-center gap-1.5 cursor-pointer transition-colors border! outline-none focus-visible:ring-2 focus-visible:ring-accent/70 ${
+                    used()
+                      ? 'border-[#00a884]/50! bg-[#00a884]/10! text-[#00a884]!'
+                      : 'border-[#2a3942]! bg-[#182229]! text-[#d1d7db]! hover:border-[#00a884]/60! hover:text-[#00a884]!'
+                  }`}
+                  aria-label={`Insert {${key}}${hint ? `, ${hint}` : ''}${used() ? ', already in the template' : ''}`}
+                  title={`${hint ? `${hint}. ` : ''}${example() ? `First recipient: ${example()}. ` : ''}Click to insert.`}
+                  onClick={() => insertToken(`{${key}}`)}
                 >
-                  {`{{${key}}}`}
+                  <Show when={used()} fallback={<span aria-hidden="true">+</span>}>
+                    <CheckCheck size={12} aria-hidden="true" />
+                  </Show>
+                  {`{${key}}`}
                 </button>
-              )}
-            </For>
-          </div>
-        </Show>
+              );
+            };
+            return (
+              <>
+                <div class="flex items-center gap-1.5 flex-wrap">
+                  <span class="text-[11px] text-[#8696a0] w-16 shrink-0">Contact</span>
+                  <For each={CONTACT_VARS}>{(v) => chip(v.key, v.hint)}</For>
+                </div>
+                <Show when={customFields().length > 0}>
+                  <div class="flex items-center gap-1.5 flex-wrap">
+                    <span class="text-[11px] text-[#8696a0] w-16 shrink-0">Imported</span>
+                    <For each={customFields()}>{(key) => chip(key)}</For>
+                  </div>
+                </Show>
+              </>
+            );
+          })()}
+        </div>
 
         {/* Hidden inputs: one for Photos & Videos (Media) and one for Documents/Raw Attachments */}
         <input
@@ -576,10 +638,17 @@ export default function CampaignTemplateTab(props: {
         <div class="relative w-full">
           <textarea
             id="solidTemplateTextarea"
-            class="w-full h-[420px] min-h-[380px] bg-[#0b141a] border border-[#2a3942] rounded-xl p-3.5 pb-11 text-xs text-[#e9edef] focus:outline-none focus:border-[#00a884] font-sans leading-relaxed resize-y transition-all"
+            class="w-full h-56 min-h-40 bg-[#0b141a] border border-[#2a3942] rounded-xl p-3.5 pb-12 text-sm text-[#e9edef] focus:outline-none focus:border-[#00a884] font-sans leading-relaxed resize-y transition-all"
             value={currentTemplate()}
+            aria-label="Message template"
             onInput={(e) => setTemplateText(e.currentTarget.value)}
-            placeholder="Type your WhatsApp message template here... Use {name} or {phone} for personalization."
+            onKeyDown={(e) => {
+              if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
+                e.preventDefault();
+                saveTemplate();
+              }
+            }}
+            placeholder="Hi {name}, your invoice {invoice_no} is ready."
           />
 
           {/* Floating Overlay Buttons on Bottom Right (Media, Document, Emoji, Formatting) */}
@@ -752,18 +821,49 @@ export default function CampaignTemplateTab(props: {
           </div>
         </div>
 
+        {/* Template checks: legacy double braces, and variables nothing will fill in. */}
+        <Show when={templateTokens().hasDouble}>
+          <div class="rounded-lg border border-[#53bdeb]/30 bg-[#53bdeb]/10 px-3 py-2 text-[11px] text-[#d1d7db] flex items-center justify-between gap-3 flex-wrap">
+            <span>
+              This template uses double braces like <code class="font-mono">{'{{name}}'}</code>.
+              They still work, but single braces are the standard.
+            </span>
+            <button
+              type="button"
+              class="h-6 px-2.5 rounded-md! text-[11px]! font-medium! bg-[#53bdeb]/15! text-[#53bdeb]! border! border-[#53bdeb]/40! hover:bg-[#53bdeb]/25! cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-[#53bdeb]/70"
+              onClick={convertToSingleBraces}
+            >
+              Convert to {'{name}'}
+            </button>
+          </div>
+        </Show>
+        <Show when={templateTokens().unknown.length > 0}>
+          <div
+            role="status"
+            class="rounded-lg border border-[#ffbc38]/30 bg-[#ffbc38]/10 px-3 py-2 text-[11px] text-[#d1d7db]"
+          >
+            <span class="font-mono text-[#ffbc38]">{templateTokens().unknown.join(', ')}</span>{' '}
+            {templateTokens().unknown.length === 1 ? "doesn't" : "don't"} match a contact field or
+            an imported column, so {templateTokens().unknown.length === 1 ? 'it is' : 'they are'}{' '}
+            sent as typed.
+          </div>
+        </Show>
+
         {/* Footer with Character / Word Count & Save Button */}
         <div class="flex items-center justify-between pt-1 px-1 text-xs text-[#8696a0]">
-          <span>
+          <span class="tabular-nums">
             {currentTemplate().length} characters &bull;{' '}
             {currentTemplate().trim() ? currentTemplate().trim().split(/\s+/).length : 0} words
           </span>
           <button
-            class="btn-accent h-8 px-3.5 text-xs font-medium rounded-lg flex items-center gap-1.5 cursor-pointer"
-            onClick={() => updateCampaignTemplate(props.campaignId, currentTemplate())}
+            type="button"
+            class="btn-accent h-8 px-3.5 text-xs font-medium rounded-lg flex items-center gap-1.5 cursor-pointer disabled:opacity-50 disabled:cursor-default"
+            disabled={!isDirty() || saving()}
+            title="Save (Ctrl+S)"
+            onClick={saveTemplate}
           >
             <Send size={13} />
-            <span>Save Template</span>
+            <span>{saving() ? 'Saving…' : isDirty() ? 'Save Template' : 'Saved'}</span>
           </button>
         </div>
       </div>

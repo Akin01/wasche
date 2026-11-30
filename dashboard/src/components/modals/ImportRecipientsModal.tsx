@@ -130,7 +130,7 @@ export default function ImportRecipientsModal(props: { campaignId: number; onClo
                     <For each={customKeys()}>
                       {(k) => (
                         <li class="h-6 px-2 rounded-md text-[11px] font-mono text-[#e9edef] bg-[#111b21] border border-[#2a3942] flex items-center">
-                          {`{{${k.key}}}`}
+                          {`{${k.key}}`}
                         </li>
                       )}
                     </For>
