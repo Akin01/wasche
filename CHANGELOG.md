@@ -48,6 +48,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The campaign chat preview marks photos and videos that go out in HD (above WhatsApp's standard 1600 px photos or 480p video) with an HD badge showing the resolution on hover.
 - HD follows the file: standard quality now means WhatsApp's own limits (photos up to 1600 px instead of 800 px; trimmed videos scaled to 480p, where before only the bitrate dropped). The Photo Studio and Video Trimmer read the HD state from the file when opened, so media saved without HD reopens without it, and the HD toggle is disabled for media that is already standard size. The Photo Studio footer says whether the photo is HD.
 - Group custom colors use a color picker drawn by the dashboard instead of the browser's: a saturation and brightness field, a hue strip (both work with the arrow keys), the value as HEX, RGB or HSL, and Apply / Cancel.
+- Campaign recipient picker: **Select all** selects every contact matching the search, account and group (for example all 4,088), not only the rows loaded so far; contacts already in the campaign are skipped, and the button turns into Deselect all. The list renders only the rows in view, so scrolling stays smooth however many pages are loaded, and rows are native checkboxes (Tab and Space work). Masked phone numbers only animate while on screen.
 
 ### Fixed
 - MCP bridge mode lost per-recipient `custom_fields` when adding campaign recipients, because the REST endpoint only read `custom_fields_json`.
