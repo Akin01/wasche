@@ -8,6 +8,7 @@ import {
   setContactGroupColor
 } from './store';
 import { GROUP_PALETTE, autoGroupColor, groupColor } from './groups';
+import ColorPicker from './ColorPicker';
 import {
   Check,
   ChevronDown,
@@ -90,6 +91,8 @@ export default function GroupTree(props: {
   const [renameValue, setRenameValue] = createSignal('');
   const [confirmDeleteId, setConfirmDeleteId] = createSignal<number | null>(null);
   const [colorPickId, setColorPickId] = createSignal<number | null>(null);
+  /** The custom color picker is open inside the color popover. */
+  const [customOpen, setCustomOpen] = createSignal(false);
   const [busy, setBusy] = createSignal(false);
   let treeRef: HTMLUListElement | undefined;
 
@@ -251,6 +254,7 @@ export default function GroupTree(props: {
     const id = confirmDeleteId() ?? colorPickId();
     setConfirmDeleteId(null);
     setColorPickId(null);
+    setCustomOpen(false);
     if (refocus && id !== null) requestAnimationFrame(() => focusItem(groupKey(id)));
   };
 
@@ -583,38 +587,46 @@ export default function GroupTree(props: {
                                                 !!g.color &&
                                                 !GROUP_PALETTE.some((s) => s.value === g.color);
                                               return (
-                                                <label
-                                                  class={`${OPTION_ROW_CLASS} relative focus-within:bg-[#202c33]!`}
-                                                >
-                                                  <span
-                                                    aria-hidden="true"
-                                                    class={`w-4 h-4 rounded-full shrink-0 ${
-                                                      custom()
-                                                        ? 'ring-2 ring-white/90 ring-offset-1 ring-offset-[#182229]'
-                                                        : ''
-                                                    }`}
-                                                    style={{
-                                                      background: custom() ? g.color! : RAINBOW
-                                                    }}
-                                                  />
-                                                  <span class="flex-1 text-left">Custom color</span>
-                                                  <Show when={custom()}>
-                                                    <span class="font-mono text-[10px] text-text-muted uppercase">
-                                                      {g.color}
-                                                    </span>
-                                                  </Show>
-                                                  {/* Visually hidden; the row is its label and opens the native picker. */}
-                                                  <input
-                                                    type="color"
-                                                    class="sr-only"
-                                                    value={groupColor(g)}
+                                                <>
+                                                  <button
+                                                    type="button"
+                                                    aria-expanded={customOpen() ? 'true' : 'false'}
                                                     data-autofocus={custom() ? '' : undefined}
                                                     disabled={busy()}
-                                                    onChange={(e) =>
-                                                      submitColor(g, e.currentTarget.value)
-                                                    }
-                                                  />
-                                                </label>
+                                                    class={OPTION_ROW_CLASS}
+                                                    onClick={() => setCustomOpen(!customOpen())}
+                                                  >
+                                                    <span
+                                                      aria-hidden="true"
+                                                      class={`w-4 h-4 rounded-full shrink-0 ${
+                                                        custom()
+                                                          ? 'ring-2 ring-white/90 ring-offset-1 ring-offset-[#182229]'
+                                                          : ''
+                                                      }`}
+                                                      style={{
+                                                        background: custom() ? g.color! : RAINBOW
+                                                      }}
+                                                    />
+                                                    <span class="flex-1 text-left">
+                                                      Custom color
+                                                    </span>
+                                                    <Show when={custom()}>
+                                                      <span class="font-mono text-[10px] text-text-muted uppercase">
+                                                        {g.color}
+                                                      </span>
+                                                    </Show>
+                                                  </button>
+                                                  <Show when={customOpen()}>
+                                                    <div class="px-1">
+                                                      <ColorPicker
+                                                        value={groupColor(g)}
+                                                        disabled={busy()}
+                                                        onApply={(hex) => submitColor(g, hex)}
+                                                        onCancel={() => setCustomOpen(false)}
+                                                      />
+                                                    </div>
+                                                  </Show>
+                                                </>
                                               );
                                             })()}
                                           </div>
