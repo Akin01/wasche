@@ -11,7 +11,8 @@ import {
 } from '../store';
 import type { Recipient } from '../types';
 import { normalizeHeaderKey } from '../import/spreadsheet';
-import { GHOST_BTN, ICON_BTN, SEG_BTN, SEG_GROUP, segState } from '../modals/shared';
+import { GHOST_BTN, ICON_BTN } from '../modals/shared';
+import Segmented from '../Segmented';
 import {
   FileText,
   Paperclip,
@@ -30,6 +31,27 @@ import {
   Send,
   Search
 } from '../../icons';
+
+// WhatsApp's standard quality caps photos at 1600 px on the long side and videos at 480p;
+// anything above goes out in HD.
+const SD_PHOTO_LONG_SIDE = 1600;
+const SD_VIDEO_SHORT_SIDE = 480;
+const isHdPhoto = (w: number, h: number) => Math.max(w, h) > SD_PHOTO_LONG_SIDE;
+const isHdVideo = (w: number, h: number) => Math.min(w, h) > SD_VIDEO_SHORT_SIDE;
+
+/** WhatsApp-style "HD" mark on a media preview, with the resolution on hover. */
+function HdBadge(props: { w: number; h: number }) {
+  return (
+    <span
+      role="img"
+      class="absolute top-1.5 left-1.5 z-10 px-1.5 h-4 rounded-[4px] bg-black/60 border border-white/30 text-[9.5px] font-bold tracking-wide text-white flex items-center cursor-default"
+      title={`Sent in HD (${props.w} × ${props.h})`}
+      aria-label={`HD, ${props.w} by ${props.h}`}
+    >
+      HD
+    </span>
+  );
+}
 
 export default function CampaignTemplateTab(props: {
   campaignId: number;
@@ -559,30 +581,25 @@ export default function CampaignTemplateTab(props: {
                               </span>
                             }
                           >
-                            <div
-                              role="group"
-                              aria-label={`Send ${att.file_name} as`}
-                              class={`${SEG_GROUP} p-px!`}
-                            >
-                              <button
-                                type="button"
-                                aria-pressed={isDocMode() ? 'false' : 'true'}
-                                class={`${SEG_BTN} h-5! px-1.5! text-[10.5px]! ${segState(!isDocMode())}`}
-                                title="Sent with a WhatsApp preview (up to 16 MB)"
-                                onClick={() => setMode('media')}
-                              >
-                                Media
-                              </button>
-                              <button
-                                type="button"
-                                aria-pressed={isDocMode() ? 'true' : 'false'}
-                                class={`${SEG_BTN} h-5! px-1.5! text-[10.5px]! ${segState(isDocMode())}`}
-                                title="Sent as the original file, no recompression (up to 100 MB)"
-                                onClick={() => setMode('document')}
-                              >
-                                Document
-                              </button>
-                            </div>
+                            <Segmented
+                              size="xs"
+                              label={`Send ${att.file_name} as`}
+                              options={[
+                                {
+                                  value: 'media' as const,
+                                  label: 'Media',
+                                  title: 'Sent with a WhatsApp preview (up to 16 MB)'
+                                },
+                                {
+                                  value: 'document' as const,
+                                  label: 'Document',
+                                  title:
+                                    'Sent as the original file, no recompression (up to 100 MB)'
+                                }
+                              ]}
+                              value={isDocMode() ? 'document' : 'media'}
+                              onChange={setMode}
+                            />
                           </Show>
                         </div>
                       </div>
@@ -944,32 +961,46 @@ export default function CampaignTemplateTab(props: {
                             )
                             .slice(0, 4)}
                         >
-                          {(att, idx) => (
-                            <div class="relative overflow-hidden aspect-square flex items-center justify-center bg-black/20">
-                              <img
-                                src={att.url}
-                                alt="Media Preview"
-                                class="w-full h-full object-cover"
-                              />
-                              <Show
-                                when={
-                                  idx() === 3 &&
-                                  campaignAttachments().filter(
-                                    (a) =>
-                                      a.send_as !== 'document' && a.mime_type.startsWith('image/')
-                                  ).length > 4
-                                }
-                              >
-                                <div class="absolute inset-0 bg-black/60 flex items-center justify-center text-white font-bold text-lg">
-                                  +
-                                  {campaignAttachments().filter(
-                                    (a) =>
-                                      a.send_as !== 'document' && a.mime_type.startsWith('image/')
-                                  ).length - 3}
-                                </div>
-                              </Show>
-                            </div>
-                          )}
+                          {(att, idx) => {
+                            const [size, setSize] = createSignal<{ w: number; h: number } | null>(
+                              null
+                            );
+                            return (
+                              <div class="relative overflow-hidden aspect-square flex items-center justify-center bg-black/20">
+                                <img
+                                  src={att.url}
+                                  alt="Media Preview"
+                                  class="w-full h-full object-cover"
+                                  onLoad={(e) =>
+                                    setSize({
+                                      w: e.currentTarget.naturalWidth,
+                                      h: e.currentTarget.naturalHeight
+                                    })
+                                  }
+                                />
+                                <Show when={size() && isHdPhoto(size()!.w, size()!.h)}>
+                                  <HdBadge w={size()!.w} h={size()!.h} />
+                                </Show>
+                                <Show
+                                  when={
+                                    idx() === 3 &&
+                                    campaignAttachments().filter(
+                                      (a) =>
+                                        a.send_as !== 'document' && a.mime_type.startsWith('image/')
+                                    ).length > 4
+                                  }
+                                >
+                                  <div class="absolute inset-0 bg-black/60 flex items-center justify-center text-white font-bold text-lg">
+                                    +
+                                    {campaignAttachments().filter(
+                                      (a) =>
+                                        a.send_as !== 'document' && a.mime_type.startsWith('image/')
+                                    ).length - 3}
+                                  </div>
+                                </Show>
+                              </div>
+                            );
+                          }}
                         </For>
                       </div>
                     </Show>
@@ -980,18 +1011,30 @@ export default function CampaignTemplateTab(props: {
                         (a) => a.send_as !== 'document' && a.mime_type.startsWith('video/')
                       )}
                     >
-                      {(att) => (
-                        <div class="relative rounded-xl overflow-hidden max-h-56 bg-black/50 flex items-center justify-center border border-black/20 mb-1.5 shadow-md">
-                          <video
-                            src={att.url}
-                            poster={att.thumbnail_url || undefined}
-                            controls
-                            preload="metadata"
-                            playsinline
-                            class="w-full h-auto max-h-52 rounded-xl object-contain bg-black cursor-pointer"
-                          />
-                        </div>
-                      )}
+                      {(att) => {
+                        const [size, setSize] = createSignal<{ w: number; h: number } | null>(null);
+                        return (
+                          <div class="relative rounded-xl overflow-hidden max-h-56 bg-black/50 flex items-center justify-center border border-black/20 mb-1.5 shadow-md">
+                            <video
+                              src={att.url}
+                              poster={att.thumbnail_url || undefined}
+                              controls
+                              preload="metadata"
+                              playsinline
+                              class="w-full h-auto max-h-52 rounded-xl object-contain bg-black cursor-pointer"
+                              onLoadedMetadata={(e) =>
+                                setSize({
+                                  w: e.currentTarget.videoWidth,
+                                  h: e.currentTarget.videoHeight
+                                })
+                              }
+                            />
+                            <Show when={size() && isHdVideo(size()!.w, size()!.h)}>
+                              <HdBadge w={size()!.w} h={size()!.h} />
+                            </Show>
+                          </div>
+                        );
+                      }}
                     </For>
 
                     {/* 3. Document / Raw File Attachments */}
