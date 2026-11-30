@@ -139,57 +139,6 @@ export function ImportSection(props: { step: number; title: string; children: JS
   );
 }
 
-export interface SegmentOption<T extends string> {
-  value: T;
-  label: string;
-  icon?: JSX.Element;
-}
-
-/** Radio group rendered as a segmented control, with roving focus and arrow keys. */
-export function SegmentedControl<T extends string>(props: {
-  label: string;
-  options: SegmentOption<T>[];
-  value: T;
-  onChange: (value: T) => void;
-}) {
-  const refs: HTMLButtonElement[] = [];
-  const move = (from: number, delta: number) => {
-    const n = props.options.length;
-    const next = (from + delta + n) % n;
-    props.onChange(props.options[next].value);
-    refs[next]?.focus();
-  };
-  return (
-    <div role="radiogroup" aria-label={props.label} class="segmented">
-      <For each={props.options}>
-        {(opt, i) => (
-          <button
-            ref={(el) => (refs[i()] = el)}
-            type="button"
-            role="radio"
-            aria-checked={props.value === opt.value ? 'true' : 'false'}
-            tabindex={props.value === opt.value ? 0 : -1}
-            class="segmented-option"
-            onClick={() => props.onChange(opt.value)}
-            onKeyDown={(e) => {
-              if (e.key === 'ArrowRight' || e.key === 'ArrowDown') {
-                e.preventDefault();
-                move(i(), 1);
-              } else if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') {
-                e.preventDefault();
-                move(i(), -1);
-              }
-            }}
-          >
-            {opt.icon}
-            <span>{opt.label}</span>
-          </button>
-        )}
-      </For>
-    </div>
-  );
-}
-
 export function FilePickerField(props: { source: SpreadsheetSource }) {
   let inputRef: HTMLInputElement | undefined;
   const [dragOver, setDragOver] = createSignal(false);

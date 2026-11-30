@@ -21,12 +21,12 @@ import {
   InvalidRowsPanel,
   OptionSelect,
   PreviewTable,
-  SegmentedControl,
   TEXT_INPUT_CLASS,
   createSpreadsheetSource
 } from '../import/ImportFields';
 import { groupColor } from '../groups';
-import { FileText, Users } from '../../icons';
+import { FileText, Type, Users } from '../../icons';
+import Segmented from '../Segmented';
 import { phoneText } from '../MaskedPhone';
 
 type SourceMode = 'file' | 'paste';
@@ -147,13 +147,15 @@ export default function ImportContactsModal(props: { onClose: () => void }) {
       fallback={
         <div class="space-y-6">
           <ImportSection step={1} title="Source">
-            <SegmentedControl
+            <Segmented
+              mode="tabs"
+              size="sm"
               label="Import source"
               value={mode()}
               onChange={setMode}
               options={[
-                { value: 'file', label: 'Upload file', icon: <FileText size={12} /> },
-                { value: 'paste', label: 'Paste numbers' }
+                { value: 'file' as const, label: 'Upload file', icon: FileText },
+                { value: 'paste' as const, label: 'Paste numbers', icon: Type }
               ]}
             />
             <Show
