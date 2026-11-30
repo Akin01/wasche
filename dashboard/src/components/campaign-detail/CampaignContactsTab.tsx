@@ -13,6 +13,38 @@ export default function CampaignContactsTab(props: {
   const [recipientStatusFilter, setRecipientStatusFilter] = createSignal<string>('all');
   const [selectedRecipientIds, setSelectedRecipientIds] = createSignal<number[]>([]);
 
+  /** Each recipient's template variables, parsed once per recipients change. */
+  const customFields = createMemo(() => {
+    const byId = new Map<number, Record<string, string>>();
+    for (const r of props.recipients) {
+      if (!r.custom_fields_json) continue;
+      try {
+        const parsed: unknown = JSON.parse(r.custom_fields_json);
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+          const fields: Record<string, string> = {};
+          for (const [k, v] of Object.entries(parsed)) {
+            if (v !== null && v !== undefined) fields[k] = String(v);
+          }
+          byId.set(r.id, fields);
+        }
+      } catch {}
+    }
+    return byId;
+  });
+
+  /** Every variable used by any recipient, in first-seen order: one table column each. */
+  const customColumns = createMemo(() => {
+    const keys = new Set<string>();
+    for (const fields of customFields().values()) for (const k of Object.keys(fields)) keys.add(k);
+    return [...keys];
+  });
+
+  /** "invoice_no" -> "Invoice no". */
+  const columnLabel = (key: string) => {
+    const words = key.replace(/_/g, ' ');
+    return words.charAt(0).toUpperCase() + words.slice(1);
+  };
+
   const filteredRecipients = createMemo(() => {
     let recs = props.recipients;
     const st = recipientStatusFilter().toLowerCase();
@@ -21,11 +53,13 @@ export default function CampaignContactsTab(props: {
     }
     const q = searchQuery().toLowerCase().trim();
     if (q) {
+      const fields = customFields();
       recs = recs.filter(
         (r) =>
           (r.display_name && r.display_name.toLowerCase().includes(q)) ||
           r.phone_number.includes(q) ||
-          r.jid.includes(q)
+          r.jid.includes(q) ||
+          Object.values(fields.get(r.id) ?? {}).some((v) => v.toLowerCase().includes(q))
       );
     }
     return recs;
@@ -184,6 +218,16 @@ export default function CampaignContactsTab(props: {
               <th>Contact Name</th>
               <th>Phone Number</th>
               <th>WhatsApp JID</th>
+              <For each={customColumns()}>
+                {(key) => (
+                  <th title={`Template variable {${key}}`}>
+                    <span class="block">{columnLabel(key)}</span>
+                    <span class="block font-mono text-[10px] font-normal normal-case tracking-normal text-text-muted/80">
+                      {`{${key}}`}
+                    </span>
+                  </th>
+                )}
+              </For>
             </tr>
           </thead>
           <tbody>
@@ -191,7 +235,10 @@ export default function CampaignContactsTab(props: {
               when={filteredRecipients().length > 0}
               fallback={
                 <tr>
-                  <td colspan="5" class="text-center py-12 text-text-muted text-xs">
+                  <td
+                    colspan={5 + customColumns().length}
+                    class="text-center py-12 text-text-muted text-xs"
+                  >
                     <Show
                       when={searchQuery() || recipientStatusFilter() !== 'all'}
                       fallback="No target contacts in this campaign. Click 'Add' to populate your queue."
@@ -272,7 +319,7 @@ export default function CampaignContactsTab(props: {
                                     .toUpperCase()}
                                 </div>
                               </div>
-                              <strong class="text-xs text-[#e9edef]">
+                              <strong class="text-xs text-[#e9edef] whitespace-nowrap">
                                 {r.display_name || <MaskedPhone value={r.phone_number} />}
                               </strong>
                             </div>
@@ -295,6 +342,25 @@ export default function CampaignContactsTab(props: {
                           />
                         </span>
                       </td>
+                      <For each={customColumns()}>
+                        {(key) => {
+                          const value = () => customFields().get(r.id)?.[key];
+                          return (
+                            <td>
+                              <Show
+                                when={value()}
+                                fallback={<span class="text-xs text-text-muted">-</span>}
+                              >
+                                {(v) => (
+                                  <span class="text-xs text-[#d1d7db] whitespace-nowrap">
+                                    {v()}
+                                  </span>
+                                )}
+                              </Show>
+                            </td>
+                          );
+                        }}
+                      </For>
                     </tr>
                   );
                 }}
