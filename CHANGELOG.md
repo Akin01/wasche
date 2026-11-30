@@ -58,6 +58,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Toasts drop exclamation marks and "successfully", use real plurals, and report failures as "Could not …: reason".
   - The browser tab names the current page ("Campaigns · Wasche", or the campaign's name).
 - The Campaigns page replaces its four large summary cards with one compact strip (campaigns, running, completed, messages sent; running turns green while any campaign runs, two by two on phones). Progress bars use a flat fill, counts and times use the body font with tabular figures, no text is smaller than 11 px, and steady states such as a connected account no longer pulse.
+- Campaigns table: the delivery bar and the sent / total count are one "Delivered" column (count, percentage, and messages sent in all runs), so the table fits without scrolling sideways; empty bars for drafts are visible. The search box shows "N of M" while filtering and its clear button is a plain ×. Until campaigns first load, the strip and the table say they are loading instead of showing zeros and "No campaigns yet".
 - New campaign keeps its footer (status, Cancel, Create campaign) in view while the form scrolls, and Delay between messages is a plain section like the others. The message composer's attach, emoji and formatting buttons share one style: muted until hovered, green while files are attached or their popover is open; formatting shows a bold icon instead of a question mark.
 
 ### Fixed
