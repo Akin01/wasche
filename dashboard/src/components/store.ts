@@ -1,4 +1,5 @@
 import { createSignal } from 'solid-js';
+import { phoneText } from './MaskedPhone';
 import type {
   Account,
   Campaign,
@@ -1197,15 +1198,30 @@ export async function sendDirectMessage(
         attachment: attachments?.[0] || null
       })
     });
-    const data = await res.json();
-    if (data.success) {
+    // Error bodies are not always JSON (proxies, crashes); fall back to the HTTP status.
+    const text = await res.text();
+    let data: { success?: boolean; error?: string } = {};
+    try {
+      data = JSON.parse(text);
+    } catch {}
+    // Name the recipient by its (masked) number; a JID's user part is the number.
+    const user = jid.endsWith('@s.whatsapp.net') ? jid.split('@')[0] : jid;
+    const to = phoneText(user.includes('@') || user.startsWith('+') ? user : `+${user}`);
+    if (res.ok && data.success) {
+      const count = attachments?.length ?? 0;
+      showToast(
+        count > 0
+          ? `Sent ${count} attachment${count === 1 ? '' : 's'} to ${to} from ${accountId}`
+          : `Message sent to ${to} from ${accountId}`,
+        'success'
+      );
       setActiveModal(null);
     } else {
-      showToast(data.error || 'Failed to send message', 'error');
+      showToast(`Could not send to ${to}: ${data.error || `HTTP ${res.status}`}`, 'error');
     }
   } catch (e: unknown) {
     const msg = e instanceof Error ? e.message : String(e);
-    showToast(`Error sending message: ${msg}`, 'error');
+    showToast(`Could not send the message: ${msg}`, 'error');
   }
 }
 
