@@ -26,10 +26,10 @@ function glyph(seed: number, i: number, frame: number): string {
   return GLYPHS[Math.min(GLYPHS.length - 1, Math.floor(n * GLYPHS.length))];
 }
 
-// One shared clock drives every mask on the page; it runs only while masks are mounted.
+// One shared clock drives every mask on the page; it runs only while a mask is on screen.
 const FRAME_MS = 140;
 const [frame, setFrame] = createSignal(0);
-let mounted = 0;
+let visibleCount = 0;
 let rafId = 0;
 let lastTick = 0;
 const reducedMotion = () =>
@@ -42,10 +42,34 @@ function tick(now: number) {
   rafId = requestAnimationFrame(tick);
 }
 function retainClock() {
-  if (mounted++ === 0 && !reducedMotion()) rafId = requestAnimationFrame(tick);
+  if (visibleCount++ === 0 && !reducedMotion()) rafId = requestAnimationFrame(tick);
 }
 function releaseClock() {
-  if (--mounted === 0) cancelAnimationFrame(rafId);
+  if (--visibleCount === 0) cancelAnimationFrame(rafId);
+}
+
+// Long lists mount hundreds of masks; only those on (or near) the screen subscribe to the clock,
+// the rest hold a still frame, so a tick updates a few dozen digits instead of thousands.
+const visibilityListeners = new WeakMap<Element, (visible: boolean) => void>();
+let visibilityObserver: IntersectionObserver | undefined;
+function watchVisibility(el: Element, onChange: (visible: boolean) => void) {
+  if (typeof IntersectionObserver !== 'function') {
+    onChange(true);
+    return () => onChange(false);
+  }
+  visibilityObserver ??= new IntersectionObserver(
+    (entries) => {
+      for (const entry of entries) visibilityListeners.get(entry.target)?.(entry.isIntersecting);
+    },
+    { rootMargin: '96px' }
+  );
+  visibilityListeners.set(el, onChange);
+  visibilityObserver.observe(el);
+  return () => {
+    visibilityObserver?.unobserve(el);
+    visibilityListeners.delete(el);
+    onChange(false);
+  };
 }
 
 /** The number with every digit drawn as a dot glyph; "+", spaces and "@s.whatsapp.net" stay. */
@@ -77,9 +101,23 @@ export function MaskedPhone(props: { value: string }) {
   const [decoded, setDecoded] = createSignal<number | null>(null);
   let decodeRaf = 0;
 
-  retainClock();
+  /** On (or near) the screen: only then does this mask follow the shared clock. */
+  const [visible, setVisible] = createSignal(false);
+  let isVisible = false;
+  const onVisibility = (next: boolean) => {
+    if (next === isVisible) return;
+    isVisible = next;
+    if (next) retainClock();
+    else releaseClock();
+    setVisible(next);
+  };
+  let stopWatching: (() => void) | undefined;
+  const watch = (el: HTMLButtonElement) => {
+    stopWatching?.();
+    stopWatching = watchVisibility(el, onVisibility);
+  };
   onCleanup(() => {
-    releaseClock();
+    stopWatching?.();
     cancelAnimationFrame(decodeRaf);
   });
 
@@ -118,6 +156,7 @@ export function MaskedPhone(props: { value: string }) {
   return (
     <Show when={key()} fallback={props.value}>
       <button
+        ref={watch}
         type="button"
         aria-label={shown() ? undefined : 'Hidden phone number, show it'}
         aria-pressed={shown() ? 'true' : 'false'}
@@ -149,7 +188,7 @@ export function MaskedPhone(props: { value: string }) {
                 class="inline-block w-[1ch] text-center"
                 aria-hidden={shown() ? undefined : 'true'}
               >
-                {showDigit(c.digit) ? c.ch : glyph(seed(), c.digit, frame())}
+                {showDigit(c.digit) ? c.ch : glyph(seed(), c.digit, visible() ? frame() : 0)}
               </span>
             )
           }
