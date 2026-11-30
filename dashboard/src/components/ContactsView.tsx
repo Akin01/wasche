@@ -638,7 +638,8 @@ export default function ContactsView() {
                   </button>
                   <Show when={bulkMenu() === 'assign'}>
                     <div role="menu" aria-label="Add to group" class={MENU_CLASS}>
-                      <For each={contactGroups()}>
+                      {/* The group being viewed is left out: its members are already in it. */}
+                      <For each={contactGroups().filter((g) => g.id !== activeGroup()?.id)}>
                         {(g) => (
                           <button
                             type="button"
@@ -657,7 +658,9 @@ export default function ContactsView() {
                       </For>
                       <div
                         class={`flex items-center gap-1.5 p-1 ${
-                          contactGroups().length > 0 ? 'mt-1 pt-2 border-t border-border' : ''
+                          contactGroups().some((g) => g.id !== activeGroup()?.id)
+                            ? 'mt-1 pt-2 border-t border-border'
+                            : ''
                         }`}
                       >
                         <input
