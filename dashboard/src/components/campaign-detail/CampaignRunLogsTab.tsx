@@ -11,21 +11,20 @@ import {
   History,
   ChevronDown,
   CheckCheck,
-  Check,
   RotateCw,
   AlertCircle,
   Inbox,
   Pause,
   Clock,
   Search,
-  Filter,
-  X,
   Play,
   Plus,
-  Square
+  Smartphone
 } from '../../icons';
 import { Progress } from '@kobalte/core/progress';
 import { MaskedPhone } from '../MaskedPhone';
+import Segmented from '../Segmented';
+import StatusChip, { STATUS_STYLE } from './StatusChip';
 
 export default function CampaignRunLogsTab(props: {
   campaignId: number;
@@ -81,39 +80,30 @@ export default function CampaignRunLogsTab(props: {
             jid: log.jid || r.jid,
             sender: log.sender_account || props.campaignAccountId,
             status: log.status,
-            detail: log.message_id ? `ID: ${log.message_id}` : log.error_reason || '—',
+            detail: log.message_id ? `ID: ${log.message_id}` : log.error_reason || '',
             timestamp: log.timestamp
               ? new Date(log.timestamp * 1000).toLocaleTimeString([], {
                   hour: '2-digit',
                   minute: '2-digit',
                   second: '2-digit'
                 })
-              : '—'
+              : ''
           };
         }
 
+        // Rows without a log yet: the status chip says what is happening; detail and time
+        // stay empty unless there is a real error or send time.
         const st = r.status?.toLowerCase() || 'queued';
-        let detail = 'Waiting in delivery queue';
-        let timestamp = 'Queued';
-
-        if (st === 'typing') {
-          detail = 'Simulating typing presence...';
-          timestamp = 'In progress';
-        } else if (st === 'sent') {
-          detail = 'Sent & delivered';
-          timestamp = r.sent_at
-            ? new Date(r.sent_at * 1000).toLocaleTimeString([], {
-                hour: '2-digit',
-                minute: '2-digit',
-                second: '2-digit'
-              })
-            : 'Sent';
+        let detail = '';
+        let timestamp = '';
+        if (st === 'sent' && r.sent_at) {
+          timestamp = new Date(r.sent_at * 1000).toLocaleTimeString([], {
+            hour: '2-digit',
+            minute: '2-digit',
+            second: '2-digit'
+          });
         } else if (st === 'failed') {
           detail = r.error_reason || 'Delivery failed';
-          timestamp = 'Failed';
-        } else if (st === 'retrying') {
-          detail = 'Retrying delivery...';
-          timestamp = 'Retrying';
         }
 
         return {
@@ -151,14 +141,14 @@ export default function CampaignRunLogsTab(props: {
         jid: l.jid,
         sender: l.sender_account,
         status: l.status,
-        detail: l.message_id ? `ID: ${l.message_id}` : l.error_reason || '—',
+        detail: l.message_id ? `ID: ${l.message_id}` : l.error_reason || '',
         timestamp: l.timestamp
           ? new Date(l.timestamp * 1000).toLocaleTimeString([], {
               hour: '2-digit',
               minute: '2-digit',
               second: '2-digit'
             })
-          : '—'
+          : ''
       }));
     }
     if (run.status === 'aborted') {
@@ -182,14 +172,14 @@ export default function CampaignRunLogsTab(props: {
             jid: log.jid || r.jid,
             sender: log.sender_account,
             status: log.status,
-            detail: log.message_id ? `ID: ${log.message_id}` : log.error_reason || '—',
+            detail: log.message_id ? `ID: ${log.message_id}` : log.error_reason || '',
             timestamp: log.timestamp
               ? new Date(log.timestamp * 1000).toLocaleTimeString([], {
                   hour: '2-digit',
                   minute: '2-digit',
                   second: '2-digit'
                 })
-              : '—'
+              : ''
           };
         }
 
@@ -206,14 +196,14 @@ export default function CampaignRunLogsTab(props: {
             jid: r.jid,
             sender: resentLog?.sender_account || props.campaignAccountId,
             status: 'sent',
-            detail: resentLog?.message_id ? `ID: ${resentLog.message_id}` : 'Resent & delivered',
+            detail: resentLog?.message_id ? `ID: ${resentLog.message_id}` : '',
             timestamp: resentLog?.timestamp
               ? new Date(resentLog.timestamp * 1000).toLocaleTimeString([], {
                   hour: '2-digit',
                   minute: '2-digit',
                   second: '2-digit'
                 })
-              : 'Resent'
+              : ''
           };
         }
 
@@ -228,9 +218,8 @@ export default function CampaignRunLogsTab(props: {
             jid: r.jid,
             sender: props.campaignAccountId,
             status: r.status === 'typing' ? 'typing' : 'queued',
-            detail:
-              r.status === 'typing' ? 'Simulating typing presence...' : 'Waiting in delivery queue',
-            timestamp: r.status === 'typing' ? 'In progress' : 'Queued'
+            detail: '',
+            timestamp: ''
           };
         }
 
@@ -243,8 +232,8 @@ export default function CampaignRunLogsTab(props: {
           jid: r.jid,
           sender: props.campaignAccountId,
           status: 'aborted',
-          detail: 'Aborted before dispatch',
-          timestamp: 'Aborted'
+          detail: '',
+          timestamp: ''
         };
       });
     }
@@ -268,14 +257,14 @@ export default function CampaignRunLogsTab(props: {
           jid: log.jid || r.jid,
           sender: log.sender_account,
           status: log.status,
-          detail: log.message_id ? `ID: ${log.message_id}` : log.error_reason || '—',
+          detail: log.message_id ? `ID: ${log.message_id}` : log.error_reason || '',
           timestamp: log.timestamp
             ? new Date(log.timestamp * 1000).toLocaleTimeString([], {
                 hour: '2-digit',
                 minute: '2-digit',
                 second: '2-digit'
               })
-            : '—'
+            : ''
         };
       }
 
@@ -288,9 +277,8 @@ export default function CampaignRunLogsTab(props: {
         jid: r.jid,
         sender: props.campaignAccountId,
         status: r.status === 'typing' ? 'typing' : 'queued',
-        detail:
-          r.status === 'typing' ? 'Simulating typing presence...' : 'Waiting in delivery queue',
-        timestamp: r.status === 'typing' ? 'In progress' : 'Queued'
+        detail: '',
+        timestamp: ''
       };
     });
   });
@@ -314,6 +302,53 @@ export default function CampaignRunLogsTab(props: {
     }
     return rows;
   });
+
+  const statusCount = (key: string) =>
+    key === 'all'
+      ? displayRunRows().length
+      : displayRunRows().filter((r) => r.status.toLowerCase() === key).length;
+  /** All, Sent, Failed and Queued always; Sending and Retrying only while some rows are. */
+  const logStatusOptions = () =>
+    (['all', 'sent', 'failed', 'typing', 'retrying', 'queued'] as const)
+      .filter(
+        (key) =>
+          (key !== 'typing' && key !== 'retrying') ||
+          statusCount(key) > 0 ||
+          logStatusFilter() === key
+      )
+      .map((key) => ({
+        value: key as string,
+        label: (
+          <span class="inline-flex items-center gap-1.5">
+            <span>{key === 'all' ? 'All' : STATUS_STYLE[key].label}</span>
+            <span class="tabular-nums text-[10px] opacity-70">{statusCount(key)}</span>
+          </span>
+        ),
+        disabled: key !== 'all' && statusCount(key) === 0 && logStatusFilter() !== key
+      }));
+
+  const isResendable = (status: string) =>
+    status === 'failed' || status === 'aborted' || status === 'cancelled';
+  /** The actions column only exists while some row can be resent. */
+  const hasResendable = () => displayRunRows().some((r) => isResendable(r.status));
+
+  /** Color and icon for a run's state: done green, live blue, waiting grey, paused amber, stopped red. */
+  const runTone = (status: string | undefined) => {
+    switch (status) {
+      case 'completed':
+        return { text: 'text-[#00a884]', dot: 'bg-[#00a884]', icon: CheckCheck };
+      case 'running':
+        return { text: 'text-[#53bdeb]', dot: 'bg-[#53bdeb] animate-pulse', icon: RotateCw };
+      case 'paused':
+        return { text: 'text-[#ffbc38]', dot: 'bg-[#ffbc38]', icon: Pause };
+      case 'draft':
+      case 'pending':
+      case 'scheduled':
+        return { text: 'text-[#8696a0]', dot: 'bg-[#8696a0]', icon: Clock };
+      default:
+        return { text: 'text-[#f15c6d]', dot: 'bg-[#f15c6d]', icon: AlertCircle };
+    }
+  };
 
   onSettled(() => {
     const handleOutsideClick = (e: MouseEvent) => {
@@ -347,7 +382,9 @@ export default function CampaignRunLogsTab(props: {
         </div>
 
         <div class="flex items-center gap-2.5">
-          <span class="text-xs text-[#8696a0]">Execution Run:</span>
+          <span class="text-xs text-[#8696a0]" id="run-picker-label">
+            Execution run
+          </span>
           <Show
             when={props.runs.length > 0}
             fallback={
@@ -359,24 +396,16 @@ export default function CampaignRunLogsTab(props: {
             <div class="relative shrink-0" ref={runDropdownRef}>
               <button
                 type="button"
-                class="px-3 py-1.5 rounded-lg bg-[#202c33] border border-[#2a3942] text-xs font-medium text-[#e9edef] flex items-center gap-2 cursor-pointer hover:border-[#00a884] transition-colors"
+                aria-haspopup="listbox"
+                aria-expanded={runDropdownOpen() ? 'true' : 'false'}
+                aria-labelledby="run-picker-label run-picker-value"
+                class="h-8! px-3! rounded-lg! bg-[#202c33]! border! border-[#2a3942]! text-xs! font-medium! text-[#e9edef]! flex items-center gap-2 cursor-pointer hover:border-[#00a884]! transition-colors outline-none focus-visible:ring-2 focus-visible:ring-accent/70"
                 onClick={() => setRunDropdownOpen(!runDropdownOpen())}
               >
-                <span
-                  class={`w-2 h-2 rounded-full ${
-                    currentRun()?.status === 'running'
-                      ? 'bg-[#53bdeb] animate-pulse'
-                      : currentRun()?.status === props.campaignStatus
-                        ? 'bg-[#00a884]'
-                        : currentRun()?.status === 'draft' || currentRun()?.status === 'pending'
-                          ? 'bg-[#8696a0]'
-                          : currentRun()?.status === 'paused'
-                            ? 'bg-[#ffbc38]'
-                            : 'bg-[#f15c6d]'
-                  }`}
-                />
-                <span>
-                  Run #{currentRun()?.run_number} &bull; {currentRun()?.status.toUpperCase()}
+                <span class={`w-2 h-2 rounded-full ${runTone(currentRun()?.status).dot}`} />
+                <span id="run-picker-value">
+                  Run #{currentRun()?.run_number} &middot;{' '}
+                  <span class="capitalize">{currentRun()?.status}</span>
                 </span>
                 <ChevronDown
                   size={14}
@@ -385,45 +414,42 @@ export default function CampaignRunLogsTab(props: {
               </button>
 
               <Show when={runDropdownOpen()}>
-                <div class="absolute right-0 top-full mt-1.5 bg-[#182229] border border-[#2a3942] rounded-xl shadow-dropdown p-1 z-50 min-w-[230px] max-h-[260px] overflow-y-auto space-y-0.5 animate-popover">
+                <div
+                  role="listbox"
+                  aria-label="Execution runs"
+                  class="absolute right-0 top-full mt-1.5 bg-[#182229] border border-[#2a3942] rounded-xl shadow-dropdown p-1 z-50 min-w-[230px] max-h-[260px] overflow-y-auto space-y-0.5 animate-popover"
+                >
                   <For each={props.runs}>
                     {(r) => (
-                      <div
-                        class={`px-3 py-2 text-xs rounded-lg cursor-pointer flex items-center justify-between transition-colors ${
-                          r.id === selectedRunId()
-                            ? 'bg-[#202c33] text-[#00a884] font-semibold'
-                            : 'text-[#e9edef] hover:bg-[#202c33]'
+                      <button
+                        type="button"
+                        role="option"
+                        aria-selected={r.id === currentRun()?.id ? 'true' : 'false'}
+                        class={`w-full h-auto! px-3! py-2! text-xs! rounded-lg! border-none! cursor-pointer flex items-center justify-between gap-3 transition-colors outline-none focus-visible:ring-2 focus-visible:ring-accent/70 ${
+                          r.id === currentRun()?.id
+                            ? 'bg-[#202c33]! text-[#00a884]! font-semibold!'
+                            : 'bg-transparent! text-[#e9edef]! hover:bg-[#202c33]! font-normal!'
                         }`}
                         onClick={() => {
                           setSelectedRunId(r.id);
                           setRunDropdownOpen(false);
                         }}
                       >
-                        <div class="flex items-center gap-2">
-                          <span
-                            class={`w-1.5 h-1.5 rounded-full ${
-                              r.status === 'running'
-                                ? 'bg-[#53bdeb] animate-pulse'
-                                : r.status === props.campaignStatus
-                                  ? 'bg-[#00a884]'
-                                  : r.status === 'draft' || r.status === 'pending'
-                                    ? 'bg-[#8696a0]'
-                                    : r.status === 'paused'
-                                      ? 'bg-[#ffbc38]'
-                                      : 'bg-[#f15c6d]'
-                            }`}
-                          />
+                        <span class="flex items-center gap-2">
+                          <span class={`w-1.5 h-1.5 rounded-full ${runTone(r.status).dot}`} />
                           <span>
-                            Run #{r.run_number} &bull; {r.status.toUpperCase()}
+                            Run #{r.run_number} &middot; <span class="capitalize">{r.status}</span>
                           </span>
-                        </div>
-                        <span class="text-[11px] text-[#8696a0] font-mono">
-                          {new Date(r.started_at * 1000).toLocaleTimeString([], {
+                        </span>
+                        <span class="text-[11px] text-[#8696a0] tabular-nums font-normal">
+                          {new Date(r.started_at * 1000).toLocaleString([], {
+                            month: 'short',
+                            day: 'numeric',
                             hour: '2-digit',
                             minute: '2-digit'
                           })}
                         </span>
-                      </div>
+                      </button>
                     )}
                   </For>
                 </div>
@@ -536,45 +562,12 @@ export default function CampaignRunLogsTab(props: {
                   {/* Left: Run Hero Identity & Timestamps */}
                   <div class="flex items-center gap-3.5 min-w-0">
                     <div
-                      class={`w-10 h-10 rounded-xl bg-[#111b21] border border-[#2a3942] flex items-center justify-center shrink-0 ${
-                        run().status === props.campaignStatus
-                          ? 'text-[#00a884]'
-                          : run().status === 'running'
-                            ? 'text-[#53bdeb]'
-                            : run().status === 'draft' || run().status === 'pending'
-                              ? 'text-[#8696a0]'
-                              : run().status === 'paused'
-                                ? 'text-[#ffbc38]'
-                                : 'text-[#f15c6d]'
-                      }`}
+                      class={`w-10 h-10 rounded-xl bg-[#111b21] border border-[#2a3942] flex items-center justify-center shrink-0 ${runTone(run().status).text}`}
                     >
-                      <Show
-                        when={run().status === props.campaignStatus}
-                        fallback={
-                          <Show
-                            when={run().status === 'running'}
-                            fallback={
-                              <Show
-                                when={run().status === 'draft' || run().status === 'pending'}
-                                fallback={
-                                  <Show
-                                    when={run().status === 'paused'}
-                                    fallback={<AlertCircle size={18} />}
-                                  >
-                                    <Pause size={18} />
-                                  </Show>
-                                }
-                              >
-                                <Clock size={18} />
-                              </Show>
-                            }
-                          >
-                            <RotateCw size={18} class="animate-spin" />
-                          </Show>
-                        }
-                      >
-                        <CheckCheck size={18} />
-                      </Show>
+                      {runTone(run().status).icon({
+                        size: 18,
+                        class: run().status === 'running' ? 'animate-spin' : undefined
+                      })}
                     </div>
                     <div class="min-w-0">
                       <div class="flex items-center gap-2 flex-wrap">
@@ -656,77 +649,27 @@ export default function CampaignRunLogsTab(props: {
 
               {/* 3. Standalone Execution Delivery Logs Table Card */}
               <div class="card p-0 overflow-hidden">
-                {/* Search by Name/Number & Filter by Status Toolbar */}
-                <div class="p-3 px-5 max-sm:px-3 border-b border-[#222d34] flex items-center justify-between flex-wrap gap-3 bg-[#111b21]/40">
-                  <div class="relative w-64 sm:w-72 max-sm:w-full">
-                    <Search
-                      size={13}
-                      class="absolute left-2.5 top-1/2 -translate-y-1/2 text-[#8696a0]"
-                    />
+                {/* Search and status filter. Side padding matches the table cells. */}
+                <div class="py-3 px-4 max-sm:px-2 border-b border-[#222d34] flex items-center flex-wrap gap-3 min-h-14">
+                  <div class="search-input-wrap basis-full sm:basis-auto min-w-0">
+                    <Search size={14} class="search-icon" />
                     <input
-                      type="text"
-                      placeholder="Search by name or number..."
-                      class="w-full bg-[#182229] border border-[#2a3942] rounded-lg pl-8 pr-7 h-8 text-xs text-[#e9edef] placeholder-[#8696a0] focus:outline-none focus:border-[#00a884] transition-colors"
+                      type="search"
+                      aria-label="Search delivery logs"
+                      placeholder="Search name, number, ID or error"
+                      class="search-input w-full! sm:w-64!"
                       value={logSearchQuery()}
                       onInput={(e) => setLogSearchQuery(e.currentTarget.value)}
                     />
-                    <Show when={logSearchQuery()}>
-                      <button
-                        type="button"
-                        class="absolute right-2 top-1/2 -translate-y-1/2 text-[#8696a0] hover:text-[#e9edef] cursor-pointer"
-                        onClick={() => setLogSearchQuery('')}
-                      >
-                        <X size={12} />
-                      </button>
-                    </Show>
                   </div>
-
-                  <div class="flex items-center gap-1.5 flex-wrap">
-                    <span class="text-xs text-[#8696a0] mr-1 flex items-center gap-1">
-                      <Filter size={11} />
-                      <span>Status:</span>
-                    </span>
-                    <For
-                      each={[
-                        { key: 'all', label: 'All' },
-                        { key: 'sent', label: 'Sent' },
-                        { key: 'failed', label: 'Failed' },
-                        { key: 'retrying', label: 'Retrying' },
-                        { key: 'typing', label: 'Typing' },
-                        { key: 'queued', label: 'Queued' }
-                      ]}
-                    >
-                      {(item) => {
-                        const count = () =>
-                          item.key === 'all'
-                            ? displayRunRows().length
-                            : displayRunRows().filter((r) => r.status.toLowerCase() === item.key)
-                                .length;
-                        const isSelected = () => logStatusFilter() === item.key;
-                        const isCommon =
-                          item.key === 'all' || item.key === 'sent' || item.key === 'failed';
-                        if (!isCommon && count() === 0 && !isSelected()) return null;
-
-                        return (
-                          <button
-                            type="button"
-                            style={{
-                              background: isSelected() ? 'rgba(0,168,132,0.15)' : 'transparent',
-                              border: isSelected()
-                                ? '1px solid rgba(0,168,132,0.45)'
-                                : '1px solid #2a3942',
-                              color: isSelected() ? '#00a884' : '#8696a0'
-                            }}
-                            class="h-7 px-2.5 rounded-lg text-xs font-medium cursor-pointer transition-all hover:text-[#e9edef] hover:border-[#8696a0] flex items-center gap-1"
-                            onClick={() => setLogStatusFilter(item.key)}
-                          >
-                            <span>{item.label}</span>
-                            <span class="text-[10px] font-mono opacity-80">({count()})</span>
-                          </button>
-                        );
-                      }}
-                    </For>
-                  </div>
+                  <Segmented
+                    label="Filter by delivery status"
+                    size="sm"
+                    class="sm:ml-auto max-sm:w-full max-sm:justify-between"
+                    options={logStatusOptions()}
+                    value={logStatusFilter()}
+                    onChange={setLogStatusFilter}
+                  />
                 </div>
 
                 <Show
@@ -827,18 +770,20 @@ export default function CampaignRunLogsTab(props: {
                     <table class="data-table">
                       <thead>
                         <tr>
-                          <th class="max-sm:hidden" style={{ width: '45px' }}>
+                          <th class="max-sm:hidden" style={{ width: '44px' }}>
                             #
                           </th>
                           <th>Recipient</th>
-                          <th class="hidden sm:table-cell">Phone / JID</th>
+                          <th class="hidden sm:table-cell">Phone number</th>
                           <th class="hidden lg:table-cell">Sender</th>
                           <th>Status</th>
                           <th class="hidden md:table-cell">Message ID / Error</th>
-                          <th class="hidden sm:table-cell">Timestamp</th>
-                          <th style={{ 'text-align': 'right' }}>
-                            <span class="max-sm:sr-only">Actions</span>
-                          </th>
+                          <th class="hidden sm:table-cell">Time</th>
+                          <Show when={hasResendable()}>
+                            <th style={{ 'text-align': 'right' }}>
+                              <span class="sr-only">Actions</span>
+                            </th>
+                          </Show>
                         </tr>
                       </thead>
                       <tbody>
@@ -850,22 +795,17 @@ export default function CampaignRunLogsTab(props: {
                                 fallback="No delivery logs recorded for this run."
                               >
                                 <div class="flex flex-col items-center justify-center gap-2.5">
-                                  <span>No recipients match your search or filter criteria.</span>
+                                  <span>No recipients match your search or filter.</span>
                                   <button
                                     type="button"
-                                    style={{
-                                      background: 'rgba(0,168,132,0.12)',
-                                      border: '1px solid rgba(0,168,132,0.3)',
-                                      color: '#00a884'
-                                    }}
-                                    class="h-6 px-3 text-[11px] font-semibold rounded-md flex items-center gap-1.5 cursor-pointer transition-all hover:bg-[#00a884]/20 hover:border-[#00a884]/50 shadow-none"
+                                    class="btn-accent h-7! px-3! text-[11px]! font-semibold rounded-md flex items-center gap-1.5 cursor-pointer"
                                     onClick={() => {
                                       setLogSearchQuery('');
                                       setLogStatusFilter('all');
                                     }}
                                   >
                                     <RotateCw size={11} stroke-width={2.5} />
-                                    <span>Reset Filters</span>
+                                    <span>Reset filters</span>
                                   </button>
                                 </div>
                               </Show>
@@ -876,7 +816,7 @@ export default function CampaignRunLogsTab(props: {
                           {(row) => (
                             <tr>
                               <td class="max-sm:hidden">
-                                <span class="text-xs text-[#8696a0] font-mono">{row.num}</span>
+                                <span class="text-xs text-[#8696a0] tabular-nums">{row.num}</span>
                               </td>
                               <td>
                                 {/* Unnamed recipients fall back to their number, which stays masked too. */}
@@ -898,7 +838,8 @@ export default function CampaignRunLogsTab(props: {
                                 </span>
                               </td>
                               <td class="hidden lg:table-cell">
-                                <span class="badge text-[10px] font-mono">
+                                <span class="inline-flex items-center gap-1.5 text-xs text-[#d1d7db] whitespace-nowrap">
+                                  <Smartphone size={12} class="text-[#8696a0] shrink-0" />
                                   {row.sender ||
                                     (props.campaignAccountId.includes(',')
                                       ? 'Pool'
@@ -906,54 +847,13 @@ export default function CampaignRunLogsTab(props: {
                                 </span>
                               </td>
                               <td>
-                                <Switch
-                                  fallback={
-                                    <span class={`pill ${row.status.toLowerCase()}`}>
-                                      {row.status.toUpperCase()}
-                                    </span>
-                                  }
-                                >
-                                  <Match when={row.status === 'typing'}>
-                                    <span class="typing-pill">
-                                      <span class="typing-dots">
-                                        <span class="typing-dot" />
-                                        <span class="typing-dot" />
-                                        <span class="typing-dot" />
-                                      </span>
-                                      <span>TYPING...</span>
-                                    </span>
-                                  </Match>
-                                  <Match when={row.status === 'sent'}>
-                                    <span class="pill sent flex items-center gap-1 text-[#00a884]">
-                                      <Check size={11} />
-                                      <span>SENT</span>
-                                    </span>
-                                  </Match>
-                                  <Match when={row.status === 'queued'}>
-                                    <span class="pill queued flex items-center gap-1 text-[#8696a0]">
-                                      <Clock size={11} />
-                                      <span>QUEUED</span>
-                                    </span>
-                                  </Match>
-                                  <Match
-                                    when={row.status === 'aborted' || row.status === 'cancelled'}
-                                  >
-                                    <span class="pill aborted flex items-center gap-1 text-[#f15c6d]">
-                                      <Square size={11} fill="currentColor" />
-                                      <span>ABORTED</span>
-                                    </span>
-                                  </Match>
-                                  <Match when={row.status === 'failed'}>
-                                    <span class="pill failed flex items-center gap-1 text-[#f15c6d]">
-                                      <AlertCircle size={11} />
-                                      <span>FAILED</span>
-                                    </span>
-                                  </Match>
-                                </Switch>
+                                <StatusChip status={row.status} />
                                 {/* Phones: time and any error under the status (their columns are hidden). */}
-                                <span class="sm:hidden block text-[10.5px] text-[#8696a0] mt-1 whitespace-nowrap">
-                                  {row.timestamp}
-                                </span>
+                                <Show when={row.timestamp}>
+                                  <span class="sm:hidden block text-[10.5px] text-[#8696a0] mt-1 whitespace-nowrap tabular-nums">
+                                    {row.timestamp}
+                                  </span>
+                                </Show>
                                 <Show when={row.status === 'failed' && row.detail}>
                                   <span class="md:hidden block text-[10.5px] text-[#f15c6d] mt-0.5 max-w-44 truncate">
                                     {row.detail}
@@ -961,42 +861,62 @@ export default function CampaignRunLogsTab(props: {
                                 </Show>
                               </td>
                               <td class="hidden md:table-cell">
+                                {/* A sent message's WhatsApp ID, a failure's reason, or nothing yet. */}
                                 <Show
-                                  when={row.status === 'sent'}
-                                  fallback={
-                                    <span
-                                      class={`text-xs ${row.status === 'failed' ? 'text-[#f15c6d]' : 'text-[#8696a0]'}`}
-                                    >
-                                      {row.detail}
-                                    </span>
-                                  }
+                                  when={row.detail}
+                                  fallback={<span class="text-xs text-[#8696a0]/60">-</span>}
                                 >
-                                  <code class="text-xs text-[#8696a0]">{row.detail}</code>
+                                  <Show
+                                    when={row.detail.startsWith('ID: ')}
+                                    fallback={
+                                      <span
+                                        class={`text-xs block max-w-72 ${
+                                          row.status === 'failed'
+                                            ? 'text-[#f15c6d]'
+                                            : 'text-[#8696a0]'
+                                        }`}
+                                      >
+                                        {row.detail}
+                                      </span>
+                                    }
+                                  >
+                                    <code
+                                      class="text-[11px] font-mono text-[#8696a0] block max-w-44 truncate"
+                                      title={row.detail.slice(4)}
+                                    >
+                                      {row.detail.slice(4)}
+                                    </code>
+                                  </Show>
                                 </Show>
                               </td>
                               <td class="hidden sm:table-cell">
-                                <span class="text-xs text-[#8696a0]">{row.timestamp}</span>
-                              </td>
-                              <td style={{ 'text-align': 'right' }}>
                                 <Show
-                                  when={
-                                    row.status === 'aborted' ||
-                                    row.status === 'cancelled' ||
-                                    row.status === 'failed'
-                                  }
+                                  when={row.timestamp}
+                                  fallback={<span class="text-xs text-[#8696a0]/60">-</span>}
                                 >
-                                  <button
-                                    class="h-7 px-2.5 text-xs font-medium rounded-lg flex items-center gap-1 cursor-pointer bg-[#182229] border border-[#2a3942] hover:border-[#00a884] text-[#00a884] transition-colors ml-auto"
-                                    title="Resend this message"
-                                    onClick={() =>
-                                      resendRecipient(props.campaignId, row.recipient_id)
-                                    }
-                                  >
-                                    <RotateCw size={11} />
-                                    <span>Resend</span>
-                                  </button>
+                                  <span class="text-xs text-[#d1d7db] tabular-nums whitespace-nowrap">
+                                    {row.timestamp}
+                                  </span>
                                 </Show>
                               </td>
+                              <Show when={hasResendable()}>
+                                <td style={{ 'text-align': 'right' }}>
+                                  <Show when={isResendable(row.status)}>
+                                    <button
+                                      type="button"
+                                      class="h-7! px-2.5! text-xs! font-medium rounded-lg flex items-center gap-1 cursor-pointer bg-[#182229]! border! border-[#2a3942]! hover:border-[#00a884]! text-[#00a884]! transition-colors ml-auto outline-none focus-visible:ring-2 focus-visible:ring-accent/70"
+                                      aria-label={`Resend to ${row.name || 'this recipient'}`}
+                                      title="Resend this message"
+                                      onClick={() =>
+                                        resendRecipient(props.campaignId, row.recipient_id)
+                                      }
+                                    >
+                                      <RotateCw size={11} />
+                                      <span>Resend</span>
+                                    </button>
+                                  </Show>
+                                </td>
+                              </Show>
                             </tr>
                           )}
                         </For>

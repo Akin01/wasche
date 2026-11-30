@@ -1,63 +1,11 @@
-import { createSignal, createMemo, Show, For, type Component } from 'solid-js';
+import { createSignal, createMemo, Show, For } from 'solid-js';
 import { Checkbox } from '@kobalte/core/checkbox';
 import { deleteRecipients, setActiveModal } from '../store';
 import type { Recipient } from '../types';
-import {
-  Search,
-  Plus,
-  Trash2,
-  Check,
-  X,
-  RotateCw,
-  FileUp,
-  Clock,
-  CheckCheck,
-  AlertCircle,
-  Send
-} from '../../icons';
+import { Search, Plus, Trash2, Check, X, RotateCw, FileUp } from '../../icons';
 import { MaskedPhone } from '../MaskedPhone';
 import Segmented from '../Segmented';
-
-/** Per-recipient delivery state as a compact chip; unknown states fall back to the raw name. */
-const STATUS_STYLE: Record<
-  string,
-  { label: string; class: string; icon: Component<{ size?: number; class?: string }> }
-> = {
-  queued: { label: 'Queued', class: 'text-[#8696a0] bg-[#202c33] border-[#2a3942]', icon: Clock },
-  typing: {
-    label: 'Sending',
-    class: 'text-[#53bdeb] bg-[#53bdeb]/10 border-[#53bdeb]/30',
-    icon: Send
-  },
-  sent: {
-    label: 'Sent',
-    class: 'text-[#00a884] bg-[#00a884]/10 border-[#00a884]/30',
-    icon: CheckCheck
-  },
-  failed: {
-    label: 'Failed',
-    class: 'text-[#f15c6d] bg-[#f15c6d]/10 border-[#f15c6d]/30',
-    icon: AlertCircle
-  },
-  aborted: { label: 'Aborted', class: 'text-[#8696a0] bg-[#202c33] border-[#2a3942]', icon: X }
-};
-
-function StatusChip(props: { status: string }) {
-  const style = () =>
-    STATUS_STYLE[props.status.toLowerCase()] ?? {
-      label: props.status,
-      class: 'text-[#8696a0] bg-[#202c33] border-[#2a3942]',
-      icon: Clock
-    };
-  return (
-    <span
-      class={`inline-flex items-center gap-1 h-5 px-1.5 rounded-md border text-[10.5px] font-medium whitespace-nowrap ${style().class}`}
-    >
-      {style().icon({ size: 11 })}
-      {style().label}
-    </span>
-  );
-}
+import StatusChip, { STATUS_STYLE } from './StatusChip';
 
 /** Numbers, money and percentages: right-aligned so digits line up. */
 const NUMERIC = /^[-+]?[\d.,]*\d%?$/;
