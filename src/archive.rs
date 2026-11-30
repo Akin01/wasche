@@ -1,7 +1,7 @@
 //! Persistent SQLite storage for campaigns, recipient queues, and contacts.
 
 use anyhow::{Context, Result};
-use rusqlite::{params, Connection, OptionalExtension};
+use rusqlite::{Connection, OptionalExtension, params};
 
 use crate::pacing::{
     invalid_phone_reason, normalize_phone_number, normalize_phone_number_with_default,
@@ -3607,10 +3607,12 @@ mod tests {
         assert_eq!(budi.full_name.as_deref(), Some("Budi"));
         let olivia = archive.get_contact("+447911123456").unwrap().unwrap();
         assert_eq!(olivia.full_name.as_deref(), Some("Olivia Custom"));
-        assert!(archive
-            .get_contact("120363000000000000@g.us")
-            .unwrap()
-            .is_none());
+        assert!(
+            archive
+                .get_contact("120363000000000000@g.us")
+                .unwrap()
+                .is_none()
+        );
         for account in ["sales", "support"] {
             assert_eq!(
                 archive
