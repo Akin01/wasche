@@ -640,6 +640,7 @@ Deleting a group removes only its memberships. Deleting a contact removes it fro
 | `GET` / `PUT` / `DELETE` | `/api/contact-groups/:id` | Read, rename/re-describe/recolor (`"color": null` or `""` goes back to automatic), or delete a group. |
 | `POST` / `DELETE` | `/api/contact-groups/:id/members` | Assign or remove `contact_ids` (JIDs or phone numbers). `POST …/members/delete` is the body-carrying removal alias. |
 | `GET` | `/api/contacts?group_id=:id` | Filter contacts by group membership. |
+| `GET` | `/api/contacts/accounts` | Contacts linked to each account: `{accounts: [{account_id, contact_count}]}` (the dashboard's device tree). |
 | `POST` | `/api/contacts/import` | Import `[{phone_number, name?}]` with optional `default_country_code`, `account_id`, and `group_id` or `new_group_name`. Returns `imported`, `invalid[]`, and `group`. |
 | `POST` | `/api/contacts/delete` | Delete contacts by `contact_ids` (JIDs, contact IDs, or phone numbers); `DELETE /api/contacts` with the same body also works. Returns `deleted` and `unresolved[]`. |
 | `POST` | `/api/campaigns/:id/recipients` | Accepts `recipients[]` (with `custom_fields` object or `custom_fields_json` string), `group_id` / `group_name` to queue a whole group, and `default_country_code`. Returns `added`, `seeded`, and `invalid[]`. |
