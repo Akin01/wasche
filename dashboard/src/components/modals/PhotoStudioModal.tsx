@@ -1,6 +1,15 @@
 import { createSignal, onSettled, Show, For } from 'solid-js';
 import { showToast, setActiveModal, saveEditedPhoto, activeModal } from '../store';
 import { Paintbrush, Crop, Sparkles, Type, Undo2, RotateCw, RotateCcw, Check } from '../../icons';
+import {
+  GHOST_BTN,
+  ICON_BTN,
+  PRIMARY_BTN,
+  SEG_BTN as SEG,
+  SEG_GROUP as GROUP,
+  segState,
+  toggleState
+} from './shared';
 
 export interface TextSticker {
   text: string;
@@ -35,6 +44,11 @@ export default function PhotoStudioModal(props: {
     'normal'
   );
   const [textCaption, setTextCaption] = createSignal('');
+  /** Caption center as fractions of the canvas; dragged on the photo before stamping. */
+  const [textPos, setTextPos] = createSignal({ x: 0.5, y: 0.88 });
+  /** On-screen width of the canvas, to size the caption preview like the stamped text. */
+  const [displayW, setDisplayW] = createSignal(0);
+  let canvasObserver: ResizeObserver | undefined;
   const [isSavingPhoto, setIsSavingPhoto] = createSignal(false);
   const [photoPreserveHd, setPhotoPreserveHd] = createSignal(true);
   const [photoHistory, setPhotoHistory] = createSignal<ImageData[]>([]);
@@ -319,6 +333,9 @@ export default function PhotoStudioModal(props: {
     ctx.putImageData(imgData, 0, 0);
   };
 
+  /** Caption font size in canvas pixels, shared by the preview and the stamp. */
+  const captionFontSize = (canvasWidth: number) => Math.max(18, Math.round(canvasWidth / 24));
+
   const stampText = () => {
     const text = textCaption().trim();
     if (!text) return;
@@ -328,25 +345,89 @@ export default function PhotoStudioModal(props: {
     if (!ctx) return;
 
     pushPhotoHistory();
-    const fontSize = Math.max(18, Math.round(canvas.width / 24));
+    const fontSize = captionFontSize(canvas.width);
     ctx.font = `bold ${fontSize}px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif`;
     const textWidth = ctx.measureText(text).width;
     const pad = 14;
-    const x = Math.round((canvas.width - textWidth) / 2);
-    const y = Math.round(canvas.height - 45);
+    const boxH = fontSize + 16;
+    const { x: fx, y: fy } = textPos();
+    const cx = Math.round(fx * canvas.width);
+    const cy = Math.round(fy * canvas.height);
+    const x = Math.round(cx - textWidth / 2);
 
     // Semi-transparent pill backdrop
     ctx.fillStyle = 'rgba(0, 0, 0, 0.7)';
     ctx.beginPath();
-    ctx.roundRect(x - pad, y - fontSize, textWidth + pad * 2, fontSize + 16, 8);
+    ctx.roundRect(x - pad, cy - boxH / 2, textWidth + pad * 2, boxH, 8);
     ctx.fill();
 
     // Text with chosen color
     ctx.fillStyle = brushColor();
     ctx.textBaseline = 'middle';
-    ctx.fillText(text, x, y - fontSize / 2 + 8);
+    ctx.fillText(text, x, cy);
     setTextCaption('');
     showToast('Caption stamped onto photo', 'info');
+  };
+
+  /** Moves the caption preview so its center sits under the pointer. */
+  const placeCaptionAt = (clientX: number, clientY: number) => {
+    const canvas = photoCanvasRef();
+    if (!canvas) return;
+    const r = canvas.getBoundingClientRect();
+    setTextPos({
+      x: Math.max(0, Math.min(1, (clientX - r.left) / r.width)),
+      y: Math.max(0, Math.min(1, (clientY - r.top) / r.height))
+    });
+  };
+
+  const startCaptionDrag = (e: PointerEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    const target = e.currentTarget as HTMLElement;
+    try {
+      target.setPointerCapture(e.pointerId);
+    } catch {}
+    const canvas = photoCanvasRef();
+    if (!canvas) return;
+    const r = canvas.getBoundingClientRect();
+    // Keep the grab offset so the caption doesn't jump to the pointer.
+    const start = textPos();
+    const offX = (e.clientX - r.left) / r.width - start.x;
+    const offY = (e.clientY - r.top) / r.height - start.y;
+    const onMove = (ev: PointerEvent) =>
+      setTextPos({
+        x: Math.max(0, Math.min(1, (ev.clientX - r.left) / r.width - offX)),
+        y: Math.max(0, Math.min(1, (ev.clientY - r.top) / r.height - offY))
+      });
+    const onUp = () => {
+      target.removeEventListener('pointermove', onMove);
+      target.removeEventListener('pointerup', onUp);
+      target.removeEventListener('pointercancel', onUp);
+    };
+    target.addEventListener('pointermove', onMove);
+    target.addEventListener('pointerup', onUp);
+    target.addEventListener('pointercancel', onUp);
+  };
+
+  const nudgeCaption = (e: KeyboardEvent) => {
+    const step = e.shiftKey ? 0.05 : 0.01;
+    const delta: Record<string, [number, number]> = {
+      ArrowLeft: [-step, 0],
+      ArrowRight: [step, 0],
+      ArrowUp: [0, -step],
+      ArrowDown: [0, step]
+    };
+    const d = delta[e.key];
+    if (!d) {
+      if (e.key === 'Enter') stampText();
+      return;
+    }
+    e.preventDefault();
+    const p = textPos();
+    setTextPos({
+      x: Math.max(0, Math.min(1, p.x + d[0])),
+      y: Math.max(0, Math.min(1, p.y + d[1]))
+    });
   };
 
   onSettled(() => {
@@ -362,7 +443,10 @@ export default function PhotoStudioModal(props: {
       undoPhoto();
     };
     document.addEventListener('keydown', onKey);
-    return () => document.removeEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('keydown', onKey);
+      canvasObserver?.disconnect();
+    };
   });
 
   const TOOLS = [
@@ -399,17 +483,6 @@ export default function PhotoStudioModal(props: {
     { value: 'cool', label: 'Cool' }
   ] as const;
 
-  const SEG =
-    'h-7 px-2.5 rounded-md! text-xs! font-medium! flex items-center gap-1.5 cursor-pointer border! transition-colors outline-none focus-visible:ring-2 focus-visible:ring-accent/70';
-  const segState = (on: boolean) =>
-    on
-      ? 'bg-[#00a884]/15! border-[#00a884]/50! text-[#00a884]!'
-      : 'bg-transparent! border-transparent! text-[#8696a0]! hover:text-[#e9edef]! hover:bg-[#202c33]!';
-  const ICON_BTN =
-    'w-8 h-8 p-0! rounded-lg! flex items-center justify-center border! border-[#2a3942]! bg-[#202c33]! text-[#d1d7db]! hover:text-[#e9edef]! hover:bg-[#2a3942]! disabled:opacity-40 disabled:cursor-default disabled:hover:bg-[#202c33]! cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-accent/70';
-  const PRIMARY_BTN =
-    'h-7 px-3 rounded-md! text-xs! font-semibold! flex items-center gap-1.5 cursor-pointer border! border-[#00a884]! bg-[#00a884]! text-[#0b141a]! hover:bg-[#02906f]! disabled:opacity-40 disabled:cursor-default outline-none focus-visible:ring-2 focus-visible:ring-white/70';
-  const GROUP = 'flex items-center gap-0.5 p-0.5 rounded-lg bg-[#0b141a] border border-[#2a3942]';
   const LABEL = 'text-[11px] text-[#8696a0] font-medium';
 
   /** Color picker shared by Draw and Text: both paint with `brushColor`. */
@@ -481,11 +554,9 @@ export default function PhotoStudioModal(props: {
           <button
             type="button"
             aria-pressed={photoPreserveHd() ? 'true' : 'false'}
-            class={`h-8 px-2.5 rounded-lg! text-[11px]! font-bold! flex items-center gap-1 cursor-pointer border! transition-colors outline-none focus-visible:ring-2 focus-visible:ring-accent/70 ${
+            class={`h-8 px-2.5 rounded-lg! text-[11px]! font-bold! flex items-center gap-1 cursor-pointer border! transition-colors outline-none focus-visible:ring-2 focus-visible:ring-accent/70 ${toggleState(
               photoPreserveHd()
-                ? 'bg-[#00a884]/15! border-[#00a884]/50! text-[#00a884]!'
-                : 'bg-[#202c33]! border-[#2a3942]! text-[#8696a0]! hover:text-[#e9edef]!'
-            }`}
+            )}`}
             title={
               photoPreserveHd()
                 ? 'Full resolution (up to 4096 px). Click for standard 800 px; this resets edits.'
@@ -558,11 +629,7 @@ export default function PhotoStudioModal(props: {
               </div>
             </div>
             <div class="flex items-center gap-1.5">
-              <button
-                type="button"
-                class={`${SEG} ${segState(false)} border-[#2a3942]!`}
-                onClick={rotatePhoto90}
-              >
+              <button type="button" class={GHOST_BTN} onClick={rotatePhoto90}>
                 <RotateCw size={13} />
                 <span>Rotate 90&deg;</span>
               </button>
@@ -580,7 +647,7 @@ export default function PhotoStudioModal(props: {
               <input
                 type="text"
                 aria-label="Caption text"
-                placeholder="Caption to stamp at the bottom of the photo"
+                placeholder="Type a caption, then drag it on the photo"
                 class="flex-1 min-w-0 h-7 bg-[#182229] border border-[#2a3942] focus:border-[#00a884] rounded-md px-2.5 text-xs text-[#e9edef] outline-none"
                 value={textCaption()}
                 onInput={(e) => setTextCaption(e.currentTarget.value)}
@@ -634,6 +701,11 @@ export default function PhotoStudioModal(props: {
           <canvas
             ref={(el) => {
               setPhotoCanvasRef(el);
+              canvasObserver?.disconnect();
+              canvasObserver = new ResizeObserver(([entry]) =>
+                setDisplayW(entry.contentRect.width)
+              );
+              canvasObserver.observe(el);
               if (currentLoadedImg) {
                 renderImageToCanvas(currentLoadedImg, el);
               } else {
@@ -644,9 +716,15 @@ export default function PhotoStudioModal(props: {
               }
             }}
             class={`max-h-[420px] max-w-full object-contain rounded shadow-2xl transition-all ${
-              photoTool() === 'brush' ? 'cursor-crosshair' : 'cursor-default'
+              photoTool() === 'brush' || (photoTool() === 'text' && textCaption().trim())
+                ? 'cursor-crosshair'
+                : 'cursor-default'
             }`}
             onPointerDown={(e) => {
+              if (photoTool() === 'text') {
+                if (textCaption().trim()) placeCaptionAt(e.clientX, e.clientY);
+                return;
+              }
               if (photoTool() !== 'brush') return;
               const canvas = photoCanvasRef();
               if (!canvas) return;
@@ -704,6 +782,37 @@ export default function PhotoStudioModal(props: {
             onPointerCancel={() => setIsDrawing(false)}
           />
 
+          {/* Caption preview: drag (or click the photo, or use arrow keys) to place it, then Stamp */}
+          <Show when={photoTool() === 'text' && textCaption().trim() !== '' ? dims() : null}>
+            {(d) => {
+              const scale = () => (displayW() || d().w) / d().w;
+              const font = () => captionFontSize(d().w) * scale();
+              return (
+                <div
+                  role="button"
+                  tabindex="0"
+                  aria-label="Caption position. Drag, or use the arrow keys; Enter stamps it."
+                  class="absolute whitespace-nowrap font-bold leading-none cursor-move touch-none select-none outline-none ring-1 ring-dashed ring-white/60 focus-visible:ring-2 focus-visible:ring-accent"
+                  style={{
+                    left: `${textPos().x * 100}%`,
+                    top: `${textPos().y * 100}%`,
+                    transform: 'translate(-50%, -50%)',
+                    color: brushColor(),
+                    background: 'rgba(0, 0, 0, 0.7)',
+                    'font-size': `${font()}px`,
+                    padding: `${8 * scale()}px ${14 * scale()}px`,
+                    'border-radius': `${8 * scale()}px`,
+                    'font-family':
+                      '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif'
+                  }}
+                  onPointerDown={startCaptionDrag}
+                  onKeyDown={nudgeCaption}
+                >
+                  {textCaption().trim()}
+                </div>
+              );
+            }}
+          </Show>
           {/* Interactive Crop Resizer Overlay */}
           <Show when={photoTool() === 'crop'}>
             <div class="absolute inset-0 pointer-events-auto select-none overflow-hidden rounded">
@@ -836,6 +945,8 @@ export default function PhotoStudioModal(props: {
               if (!canvas) return;
               setIsSavingPhoto(true);
               try {
+                // A caption still being placed is part of the photo the user sees.
+                if (textCaption().trim()) stampText();
                 const quality = photoPreserveHd() ? 0.96 : 0.88;
                 const dataUrl = canvas.toDataURL('image/jpeg', quality);
                 const modalInfo = props.data;
