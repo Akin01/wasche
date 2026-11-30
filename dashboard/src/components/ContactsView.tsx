@@ -411,7 +411,7 @@ export default function ContactsView() {
                 <Show when={activeGroup()}>
                   {(g) => (
                     <span
-                      class="w-2 h-2 rounded-[3px] shrink-0"
+                      class="w-2 h-2 rounded-[3px] shrink-0 ring-1 ring-inset ring-white/15"
                       style={{ background: groupColor(g()) }}
                     />
                   )}
@@ -522,7 +522,7 @@ export default function ContactsView() {
                             onClick={() => runBulk(() => addContactsToGroup(g.id, selectedIds()))}
                           >
                             <span
-                              class="w-2 h-2 rounded-[3px] shrink-0"
+                              class="w-2 h-2 rounded-[3px] shrink-0 ring-1 ring-inset ring-white/15"
                               style={{ background: groupColor(g) }}
                             />
                             <span class="flex-1 truncate">{g.name}</span>
@@ -588,7 +588,7 @@ export default function ContactsView() {
                                   }
                                 >
                                   <span
-                                    class="w-2 h-2 rounded-[3px] shrink-0"
+                                    class="w-2 h-2 rounded-[3px] shrink-0 ring-1 ring-inset ring-white/15"
                                     style={{ background: groupColor(g) }}
                                   />
                                   <span class="truncate">{g.name}</span>

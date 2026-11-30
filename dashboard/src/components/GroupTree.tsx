@@ -39,7 +39,33 @@ const ICON_BTN_CLASS =
 const INPUT_CLASS =
   'flex-1 min-w-0 h-7 bg-[#0b141a] border border-accent rounded-md px-2 text-xs text-text-main placeholder-text-muted outline-none';
 const SWATCH_CLASS =
-  'h-6 w-full p-0! rounded-md! border-none! cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-white/80 flex items-center justify-center text-[#0b141a]! disabled:opacity-60';
+  'w-7 h-7 p-0! rounded-full! border-none! cursor-pointer outline-none flex items-center justify-center text-[#0b141a]! transition-transform hover:scale-110 focus-visible:ring-2 focus-visible:ring-white/80 focus-visible:ring-offset-2 focus-visible:ring-offset-[#182229] disabled:opacity-60 disabled:hover:scale-100';
+const SWATCH_CHOSEN_CLASS = 'ring-2 ring-white/90 ring-offset-2 ring-offset-[#182229]';
+const OPTION_ROW_CLASS =
+  'w-full h-8 px-2 flex items-center gap-2.5 rounded-md text-xs! font-normal! text-[#d1d7db] bg-transparent! hover:bg-[#202c33]! border-none! cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-accent/70';
+/** Marks the "custom color" option until one is chosen. */
+const RAINBOW =
+  'conic-gradient(#f15c6d, #ffbc38, #facc15, #06cf9c, #38bdf8, #a78bfa, #f472b6, #f15c6d)';
+
+/** Wraps Tab / Shift+Tab inside a popover (Kobalte's non-modal popover does not trap focus). */
+function keepTabInside(e: KeyboardEvent & { currentTarget: HTMLElement }) {
+  if (e.key !== 'Tab') return;
+  const items = [
+    ...e.currentTarget.querySelectorAll<HTMLElement>(
+      'button:not([disabled]), input:not([disabled])'
+    )
+  ];
+  if (items.length === 0) return;
+  const first = items[0];
+  const last = items[items.length - 1];
+  if (e.shiftKey && document.activeElement === first) {
+    e.preventDefault();
+    last.focus();
+  } else if (!e.shiftKey && document.activeElement === last) {
+    e.preventDefault();
+    first.focus();
+  }
+}
 
 /**
  * Contact groups as a two-level tree: "All contacts" at the root, each group a leaf.
@@ -385,7 +411,7 @@ export default function GroupTree(props: {
                               aria-selected={selected() ? 'true' : 'false'}
                               tabindex={tabStop() === key ? 0 : -1}
                               class={`group/row ${ROW_CLASS} ${rowStateClass(selected())} ${
-                                popoverOpen() ? 'ring-1 ring-[#2a3942]' : ''
+                                popoverOpen() && !selected() ? 'bg-[#202c33]' : ''
                               }`}
                               title={g.description || undefined}
                               onClick={() => {
@@ -395,7 +421,7 @@ export default function GroupTree(props: {
                               onKeyDown={(e) => handleKeyDown(e, key)}
                             >
                               <span
-                                class="w-2 h-2 rounded-[3px] shrink-0"
+                                class="w-2 h-2 rounded-[3px] shrink-0 ring-1 ring-inset ring-white/15"
                                 style={{ background: groupColor(g) }}
                               />
                               <span class="flex-1 min-w-0 truncate">{g.name}</span>
@@ -480,35 +506,36 @@ export default function GroupTree(props: {
                                         ? `Delete group ${g.name}`
                                         : `Color for ${g.name}`
                                     }
-                                    class="z-50 w-60 rounded-xl border border-[#2a3942] bg-[#182229] shadow-dropdown p-3 space-y-2.5 outline-none animate-popover"
+                                    class="z-50 w-56 rounded-xl border border-[#2a3942] bg-[#182229] shadow-dropdown p-3 space-y-3 outline-none animate-popover"
                                     data-group-popover=""
                                     // Focus is placed by focusPopover() once the content renders.
                                     onOpenAutoFocus={(e) => e.preventDefault()}
                                     // Focus goes back to the row through closePopovers().
                                     onCloseAutoFocus={(e) => e.preventDefault()}
+                                    onKeyDown={keepTabInside}
                                   >
                                     <Show
                                       when={confirmDeleteId() === g.id}
                                       fallback={
                                         <>
-                                          <p class="text-xs text-text-main leading-snug m-0">
-                                            Color for{' '}
-                                            <strong class="font-semibold">{g.name}</strong>
-                                          </p>
-                                          <div class="grid grid-cols-6 gap-1.5">
-                                            <button
-                                              type="button"
-                                              aria-pressed={g.color ? 'false' : 'true'}
-                                              aria-label="Automatic color"
-                                              title="Automatic"
-                                              data-autofocus={g.color ? undefined : ''}
-                                              disabled={busy()}
-                                              class={`${SWATCH_CLASS} text-[9px]! font-semibold!`}
-                                              style={{ background: autoGroupColor(g.id) }}
-                                              onClick={() => submitColor(g, null)}
-                                            >
-                                              {g.color ? 'A' : <Check size={12} strokeWidth={3} />}
-                                            </button>
+                                          <div class="flex items-center gap-2 min-w-0">
+                                            <span
+                                              aria-hidden="true"
+                                              class="w-2.5 h-2.5 rounded-[3px] shrink-0 ring-1 ring-inset ring-white/15"
+                                              style={{ background: groupColor(g) }}
+                                            />
+                                            <p class="text-xs text-text-muted leading-snug m-0 truncate">
+                                              Color for{' '}
+                                              <strong class="font-semibold text-text-main">
+                                                {g.name}
+                                              </strong>
+                                            </p>
+                                          </div>
+                                          <div
+                                            role="group"
+                                            aria-label="Preset colors"
+                                            class="grid grid-cols-5 gap-2.5 justify-items-center px-0.5"
+                                          >
                                             <For each={GROUP_PALETTE}>
                                               {(swatch) => {
                                                 const chosen = () => g.color === swatch.value;
@@ -520,36 +547,77 @@ export default function GroupTree(props: {
                                                     title={swatch.name}
                                                     data-autofocus={chosen() ? '' : undefined}
                                                     disabled={busy()}
-                                                    class={SWATCH_CLASS}
+                                                    class={`${SWATCH_CLASS} ${chosen() ? SWATCH_CHOSEN_CLASS : ''}`}
                                                     style={{ background: swatch.value }}
                                                     onClick={() => submitColor(g, swatch.value)}
                                                   >
                                                     <Show when={chosen()}>
-                                                      <Check size={12} strokeWidth={3} />
+                                                      <Check size={13} strokeWidth={3} />
                                                     </Show>
                                                   </button>
                                                 );
                                               }}
                                             </For>
                                           </div>
-                                          <label class="flex items-center gap-2 text-[11px] text-text-muted cursor-pointer">
-                                            <input
-                                              type="color"
-                                              class="w-7 h-6 p-0! border-none! bg-transparent! rounded cursor-pointer"
-                                              value={groupColor(g)}
-                                              data-autofocus={
-                                                g.color &&
-                                                !GROUP_PALETTE.some((s) => s.value === g.color)
-                                                  ? ''
-                                                  : undefined
-                                              }
+                                          <div class="border-t border-[#2a3942] pt-2 -mx-1 space-y-0.5">
+                                            <button
+                                              type="button"
+                                              aria-pressed={g.color ? 'false' : 'true'}
+                                              data-autofocus={g.color ? undefined : ''}
                                               disabled={busy()}
-                                              onChange={(e) =>
-                                                submitColor(g, e.currentTarget.value)
-                                              }
-                                            />
-                                            Custom color
-                                          </label>
+                                              class={OPTION_ROW_CLASS}
+                                              onClick={() => submitColor(g, null)}
+                                            >
+                                              <span
+                                                aria-hidden="true"
+                                                class="w-4 h-4 rounded-full shrink-0 border-2 border-dashed"
+                                                style={{ 'border-color': autoGroupColor(g.id) }}
+                                              />
+                                              <span class="flex-1 text-left">Automatic</span>
+                                              <Show when={!g.color}>
+                                                <Check size={13} class="text-accent" />
+                                              </Show>
+                                            </button>
+                                            {(() => {
+                                              const custom = () =>
+                                                !!g.color &&
+                                                !GROUP_PALETTE.some((s) => s.value === g.color);
+                                              return (
+                                                <label
+                                                  class={`${OPTION_ROW_CLASS} relative focus-within:ring-2 focus-within:ring-accent/70`}
+                                                >
+                                                  <span
+                                                    aria-hidden="true"
+                                                    class={`w-4 h-4 rounded-full shrink-0 ${
+                                                      custom()
+                                                        ? 'ring-2 ring-white/90 ring-offset-1 ring-offset-[#182229]'
+                                                        : ''
+                                                    }`}
+                                                    style={{
+                                                      background: custom() ? g.color! : RAINBOW
+                                                    }}
+                                                  />
+                                                  <span class="flex-1 text-left">Custom color</span>
+                                                  <Show when={custom()}>
+                                                    <span class="font-mono text-[10px] text-text-muted uppercase">
+                                                      {g.color}
+                                                    </span>
+                                                  </Show>
+                                                  {/* Visually hidden; the row is its label and opens the native picker. */}
+                                                  <input
+                                                    type="color"
+                                                    class="sr-only"
+                                                    value={groupColor(g)}
+                                                    data-autofocus={custom() ? '' : undefined}
+                                                    disabled={busy()}
+                                                    onChange={(e) =>
+                                                      submitColor(g, e.currentTarget.value)
+                                                    }
+                                                  />
+                                                </label>
+                                              );
+                                            })()}
+                                          </div>
                                         </>
                                       }
                                     >

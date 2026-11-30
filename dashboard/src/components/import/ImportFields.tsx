@@ -315,7 +315,7 @@ function OptionSwatch(props: { color?: string }) {
       {(color) => (
         <span
           aria-hidden="true"
-          class="inline-block w-2 h-2 rounded-[3px] mr-2 align-middle"
+          class="inline-block w-2 h-2 rounded-[3px] mr-2 align-middle ring-1 ring-inset ring-white/15"
           style={{ background: color() }}
         />
       )}

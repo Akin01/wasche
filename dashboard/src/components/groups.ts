@@ -24,12 +24,28 @@ export function groupColor(group: { id: number; color?: string | null }): string
   return group.color || autoGroupColor(group.id);
 }
 
-/** Inline style for a group chip: tinted background, colored border and text. */
+/** Rough perceived brightness of `#rrggbb`, 0 (black) to 1 (white). */
+function brightness(hex: string): number {
+  const n = parseInt(hex.slice(1), 16);
+  return (0.2126 * ((n >> 16) & 255) + 0.7152 * ((n >> 8) & 255) + 0.0722 * (n & 255)) / 255;
+}
+
+/**
+ * Inline style for a group chip: tinted background, colored border and text. A dark custom
+ * color would vanish as text on the dark UI, so it fills the chip and the text turns light.
+ */
 export function groupChipStyle(group: {
   id: number;
   color?: string | null;
 }): Record<string, string> {
   const color = groupColor(group);
+  if (brightness(color) < 0.35) {
+    return {
+      background: `${color}cc`,
+      border: `1px solid color-mix(in srgb, ${color} 55%, #e9edef)`,
+      color: '#e9edef'
+    };
+  }
   return {
     background: `${color}1f`,
     border: `1px solid ${color}66`,
