@@ -45,6 +45,7 @@ flowchart TB
     end
 
     subgraph SidecarLayer["4. Background Sidecar Engine (Tokio)"]
+        HTTP["Embedded Web Server (port 3030, fallback 3031-3035)\n(REST API + live dashboard SPA)"]
         Scheduler["Campaign Dispatch Loop"]
         ParallelWorkers["Multi-Worker Account Tasks\n(Strict per-SIM typing mutual exclusion)"]
         HumanSim["Human Emulation\n• Dynamic typing presence\n• Randomized cooldown jitter\n• Token interpolation"]
@@ -61,7 +62,10 @@ flowchart TB
     Tools --> BridgeDetection
     BridgeDetection -->|Yes| BridgeMode
     BridgeDetection -->|No| MultiAccount
-    BridgeMode -->|HTTP REST| SidecarLayer
+    BridgeMode -->|HTTP REST| HTTP
+    HTTP --> Scheduler
+    HTTP <--> DBCampaigns
+    Scheduler <--> DBCampaigns
 
     MultiAccount --> AccPool
     AccPool --> Engine1
@@ -109,6 +113,7 @@ Adopted directly from [[Safe WhatsApp Broadcast]]:
 | **Queue Concurrency** | Concurrent Dispatches | Multiple simultaneous dispatches from a single session cause immediate rate-limit bans. | Strict Single-Flight Queue | Atomic SQLite checkout (`status = 'typing'`) ensures sequential delivery per linked account. |
 | **Content Variance** | Static Content Hashes | Identical hash across hundreds of outbound messages triggers WhatsApp spam filters. | Template Token Interpolation | Dynamic substitution of `{name}`, `{phone}`, and custom JSON payload variables per recipient. |
 | **Recipient Trust** | Recipient Spam Reports | Outbound cold messages to unknown numbers result in block/report actions. | Mutual Contact Address Book Sync | Background Peer AppState Sync (`CriticalUnblockLow`) maps and verifies existing address book contacts. |
+| **Circuit Breakers** | Consecutive Dispatch Errors | Repeated protocol errors from one line damage its reputation further. | 3-Strike Exponential Backoff | Quarantines an account after consecutive protocol errors; an operator action resets it. |
 
 - **Dynamic Typing Presence**:
   $$t_{\text{typing}} = \text{clamp}\Big(\text{len}(\text{message}) \times \mathcal{U}(30, 50)\text{ ms},\; 1.5\text{ s},\; 8.0\text{ s}\Big)$$
