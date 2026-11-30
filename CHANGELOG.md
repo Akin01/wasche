@@ -41,6 +41,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 - MCP bridge mode lost per-recipient `custom_fields` when adding campaign recipients, because the REST endpoint only read `custom_fields_json`.
+- Address-book syncs linked every contact to a phantom `default` account as well as the real one: each WhatsApp engine synced on connect and on Sync without knowing its account. Engines now sync under their own account id (kept across renames), and on startup links to accounts that are not managed are removed, so the device tree lists only real accounts. Contacts, groups and campaigns are untouched.
 
 ---
 
