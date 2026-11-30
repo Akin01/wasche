@@ -208,7 +208,7 @@ export function FilePickerField(props: { source: SpreadsheetSource }) {
             </Show>
             <span class="text-xs font-medium text-[#e9edef]">
               {props.source.loading()
-                ? 'Reading file...'
+                ? 'Reading file…'
                 : dragOver()
                   ? 'Drop to load this file'
                   : 'Drop a .csv, .xlsx or .xls file here'}
@@ -236,7 +236,8 @@ export function FilePickerField(props: { source: SpreadsheetSource }) {
           <div class="min-w-0 flex-1">
             <p class="text-xs font-medium text-[#e9edef] truncate m-0">{props.source.fileName()}</p>
             <p class="text-[11px] text-[#8696a0] m-0">
-              {props.source.table().rows.length} data row(s)
+              {props.source.table().rows.length} data row
+              {props.source.table().rows.length === 1 ? '' : 's'}
             </p>
           </div>
           <button
@@ -245,7 +246,7 @@ export function FilePickerField(props: { source: SpreadsheetSource }) {
             disabled={props.source.loading()}
             onClick={open}
           >
-            {props.source.loading() ? 'Reading...' : 'Replace file'}
+            {props.source.loading() ? 'Reading…' : 'Replace file'}
           </button>
         </div>
       </Show>
@@ -416,7 +417,8 @@ export function PreviewTable(props: {
   return (
     <div>
       <p id={captionId} class={FIELD_LABEL_CLASS}>
-        Preview, first {Math.min(props.rows.length, props.total)} of {props.total} row(s)
+        Preview, first {Math.min(props.rows.length, props.total)} of {props.total} row
+        {props.total === 1 ? '' : 's'}
       </p>
       <div class="max-h-48 overflow-auto border border-[#2a3942] rounded-xl bg-[#111b21]">
         <table aria-labelledby={captionId} class="w-full text-[11px] text-left border-collapse">
@@ -432,7 +434,7 @@ export function PreviewTable(props: {
                   >
                     {h()}
                     <Show when={role(i)}>
-                      <span class="ml-1.5 px-1.5 py-px rounded text-[10px] font-medium text-[#00a884] border border-[#00a884]/40">
+                      <span class="ml-1.5 px-1.5 py-px rounded text-[11px] font-medium text-[#00a884] border border-[#00a884]/40">
                         {role(i)}
                       </span>
                     </Show>
@@ -737,7 +739,7 @@ export function CountryCodeSelect(props: {
                       onMouseMove={() => setActive(i())}
                       onClick={() => commit(c)}
                     >
-                      <span class="w-7 shrink-0 text-[10px] font-semibold text-[#8696a0] tabular-nums">
+                      <span class="w-7 shrink-0 text-[11px] font-semibold text-[#8696a0] tabular-nums">
                         {c.iso || '-'}
                       </span>
                       <span class="flex-1 truncate">{c.name}</span>
@@ -787,7 +789,9 @@ export function InvalidRowsPanel(props: {
       <div class="p-3 rounded-xl border border-[#f15c6d]/40 bg-[#f15c6d]/10 space-y-2">
         <div class="flex items-center gap-1.5 text-xs font-semibold text-[#f15c6d]">
           <AlertTriangle size={13} />
-          <span>{props.invalid.length} row(s) skipped</span>
+          <span>
+            {props.invalid.length} row{props.invalid.length === 1 ? '' : 's'} skipped
+          </span>
         </div>
         <ul class="max-h-40 overflow-y-auto space-y-1 m-0 p-0 list-none">
           <For each={props.invalid}>

@@ -176,7 +176,7 @@ export default function AddContactsModal(props: { campaignId: number; onClose: (
   }
 
   const accountOptions = (): AccountOption[] => [
-    { value: 'all', label: 'All Accounts' },
+    { value: 'all', label: 'All accounts' },
     ...accounts().map((a) => {
       const status = getAccountStatusState(a.status);
       return {
@@ -221,7 +221,7 @@ export default function AddContactsModal(props: { campaignId: number; onClose: (
                 <Smartphone size={13} class="text-[#00a884] shrink-0" />
               )}
               <span class="font-medium text-[#e9edef] truncate">
-                {selectedAccountFilter() === 'all' ? 'All Accounts' : selectedAccountFilter()}
+                {selectedAccountFilter() === 'all' ? 'All accounts' : selectedAccountFilter()}
               </span>
             </div>
             <ChevronDown
@@ -256,7 +256,7 @@ export default function AddContactsModal(props: { campaignId: number; onClose: (
                             <Users size={12} />
                           </div>
                         ) : (
-                          <div class="w-6 h-6 rounded-full bg-[#202c33] border border-[#2a3942] flex items-center justify-center text-[10.5px] font-bold text-[#00a884] shrink-0">
+                          <div class="w-6 h-6 rounded-full bg-[#202c33] border border-[#2a3942] flex items-center justify-center text-[11px] font-bold text-[#00a884] shrink-0">
                             {opt.label.charAt(0).toUpperCase()}
                           </div>
                         )}
@@ -264,9 +264,9 @@ export default function AddContactsModal(props: { campaignId: number; onClose: (
                           <strong class="font-medium text-[#e9edef] block truncate">
                             {opt.label}
                           </strong>
-                          <span class="block text-[10px] text-[#8696a0] font-mono truncate">
+                          <span class="block text-[11px] text-[#8696a0] tabular-nums truncate">
                             {(opt.phone && phoneText(opt.phone)) ||
-                              (isAll ? 'All synced contacts' : 'WhatsApp Account')}
+                              (isAll ? 'All synced contacts' : 'WhatsApp account')}
                           </span>
                         </div>
                       </div>
@@ -312,7 +312,7 @@ export default function AddContactsModal(props: { campaignId: number; onClose: (
               </span>
               <Show when={contactsLoading()}>
                 <span class="text-[#00a884] flex items-center gap-1 text-[11px]">
-                  <RefreshCw size={11} class="animate-spin" /> Loading...
+                  <RefreshCw size={11} class="animate-spin" /> Loading…
                 </span>
               </Show>
             </div>
@@ -360,7 +360,7 @@ export default function AddContactsModal(props: { campaignId: number; onClose: (
               when={contacts().length > 0}
               fallback={
                 <div class="text-center py-12 text-[#8696a0] text-xs">
-                  {contactsLoading() ? 'Loading contacts from archive...' : 'No contacts found.'}
+                  {contactsLoading() ? 'Loading contacts…' : 'No contacts found.'}
                 </div>
               }
             >
@@ -373,7 +373,7 @@ export default function AddContactsModal(props: { campaignId: number; onClose: (
                     {(c) => {
                       const added = () => isAlreadyAdded(c);
                       const isSelected = () => !!selectedContactsMap()[c.jid];
-                      const name = c.full_name || c.first_name || c.push_name || 'Unknown Contact';
+                      const name = c.full_name || c.first_name || c.push_name || 'Unknown contact';
                       return (
                         // A label around a native checkbox: the whole row toggles, Tab and Space
                         // work. Rows have a fixed height so the window math stays exact.
@@ -391,7 +391,7 @@ export default function AddContactsModal(props: { campaignId: number; onClose: (
                             <Show
                               when={!added()}
                               fallback={
-                                <span class="text-[10px] text-[#8696a0] bg-[#182229] border border-[#2a3942] px-1.5 py-0.5 rounded-full font-medium shrink-0">
+                                <span class="text-[11px] text-[#8696a0] bg-[#182229] border border-[#2a3942] px-1.5 py-0.5 rounded-full font-medium shrink-0">
                                   Added
                                 </span>
                               }
@@ -451,14 +451,14 @@ export default function AddContactsModal(props: { campaignId: number; onClose: (
                                 {name}
                               </strong>
                               <Show when={c.business_name}>
-                                <span class="text-[10px] text-[#8696a0] px-1.5 rounded bg-[#202c33] border border-[#2a3942] min-w-0 max-w-32 truncate">
+                                <span class="text-[11px] text-[#8696a0] px-1.5 rounded bg-[#202c33] border border-[#2a3942] min-w-0 max-w-32 truncate">
                                   {c.business_name}
                                 </span>
                               </Show>
                               <For each={c.groups || []}>
                                 {(g) => (
                                   <span
-                                    class="h-4.5 px-1.5 rounded-md text-[10px] font-medium flex items-center min-w-0 max-w-32"
+                                    class="h-4.5 px-1.5 rounded-md text-[11px] font-medium flex items-center min-w-0 max-w-32"
                                     style={groupChipStyle(g)}
                                   >
                                     <span class="truncate">{g.name}</span>
@@ -467,7 +467,7 @@ export default function AddContactsModal(props: { campaignId: number; onClose: (
                               </For>
                             </div>
                             <div class="flex items-center gap-1.5 mt-0.5 min-w-0 whitespace-nowrap overflow-hidden">
-                              <span class="text-xs font-mono text-[#00a884]">
+                              <span class="text-xs tabular-nums text-[#00a884]">
                                 <MaskedPhone
                                   value={
                                     c.phone_number
@@ -478,7 +478,7 @@ export default function AddContactsModal(props: { campaignId: number; onClose: (
                                   }
                                 />
                               </span>
-                              <span class="text-[10.5px] font-mono text-[#8696a0] truncate">
+                              <span class="text-[11px] font-mono text-[#8696a0] truncate">
                                 &bull; <MaskedPhone value={c.jid} />
                               </span>
                             </div>
@@ -494,7 +494,7 @@ export default function AddContactsModal(props: { campaignId: number; onClose: (
             {/* Infinite Scroll Indicator at Bottom */}
             <Show when={contactsLoading() && contacts().length > 0}>
               <div class="p-3 text-center text-xs text-[#00a884] flex items-center justify-center gap-1.5">
-                <RefreshCw size={12} class="animate-spin" /> Loading more contacts...
+                <RefreshCw size={12} class="animate-spin" /> Loading more contacts…
               </div>
             </Show>
             <Show when={!contactsHasMore() && contacts().length > 0}>

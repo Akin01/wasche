@@ -643,8 +643,8 @@ export default function PhotoStudioModal(props: {
               !canHd()
                 ? `This photo is ${SD_PHOTO_LONG_SIDE} px or smaller, so it is always sent in standard quality.`
                 : photoPreserveHd()
-                  ? `Sent in HD (up to ${HD_PHOTO_LONG_SIDE} px). Click for standard quality (${SD_PHOTO_LONG_SIDE} px); this resets edits.`
-                  : `Standard quality (${SD_PHOTO_LONG_SIDE} px). Click to send in HD; this resets edits.`
+                  ? `Sent in HD (up to ${HD_PHOTO_LONG_SIDE} px). Turn off for standard quality (${SD_PHOTO_LONG_SIDE} px); this resets edits.`
+                  : `Standard quality (${SD_PHOTO_LONG_SIDE} px). Turn on to send in HD; this resets edits.`
             }
             onClick={() => {
               const next = !photoPreserveHd();
@@ -1026,22 +1026,22 @@ export default function PhotoStudioModal(props: {
                 <div
                   class="absolute -top-1.5 -left-1.5 w-4 h-4 border-t-2 border-l-2 border-white cursor-nw-resize z-20"
                   onPointerDown={(e) => handleCornerResize(e, 'tl')}
-                  title="Resize Crop Box"
+                  title="Resize crop"
                 />
                 <div
                   class="absolute -top-1.5 -right-1.5 w-4 h-4 border-t-2 border-r-2 border-white cursor-ne-resize z-20"
                   onPointerDown={(e) => handleCornerResize(e, 'tr')}
-                  title="Resize Crop Box"
+                  title="Resize crop"
                 />
                 <div
                   class="absolute -bottom-1.5 -left-1.5 w-4 h-4 border-b-2 border-l-2 border-white cursor-sw-resize z-20"
                   onPointerDown={(e) => handleCornerResize(e, 'bl')}
-                  title="Resize Crop Box"
+                  title="Resize crop"
                 />
                 <div
                   class="absolute -bottom-1.5 -right-1.5 w-4 h-4 border-b-2 border-r-2 border-white cursor-se-resize z-20"
                   onPointerDown={(e) => handleCornerResize(e, 'br')}
-                  title="Resize Crop Box"
+                  title="Resize crop"
                 />
               </div>
             </div>
@@ -1127,7 +1127,7 @@ export default function PhotoStudioModal(props: {
             }}
           >
             <Check size={14} />
-            <span>{isSavingPhoto() ? 'Saving Photo...' : 'Apply & Save Photo'}</span>
+            <span>{isSavingPhoto() ? 'Saving photo…' : 'Save photo'}</span>
           </button>
         </div>
       </div>

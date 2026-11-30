@@ -38,7 +38,7 @@ export default function StatusChip(props: { status: string }) {
     STATUS_STYLE[props.status.toLowerCase()] ?? { label: props.status, class: MUTED, icon: Clock };
   return (
     <span
-      class={`inline-flex items-center gap-1 h-5 px-1.5 rounded-md border text-[10.5px] font-medium whitespace-nowrap ${style().class}`}
+      class={`inline-flex items-center gap-1 h-5 px-1.5 rounded-md border text-[11px] font-medium whitespace-nowrap ${style().class}`}
     >
       {style().icon({
         size: 11,

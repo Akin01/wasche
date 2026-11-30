@@ -1,4 +1,4 @@
-import { Show } from 'solid-js';
+import { createEffect, Show } from 'solid-js';
 import {
   view,
   switchView,
@@ -15,6 +15,17 @@ import { MaskedPhone } from './MaskedPhone';
 
 export default function Header() {
   const activeAccount = () => accounts().find((a) => a.is_active) || accounts()[0];
+
+  createEffect(
+    () => {
+      const v = view();
+      if (v === 'campaign-detail') return selectedCampaignDetails()?.campaign.name ?? 'Campaign';
+      return v === 'devices' ? 'Devices' : v === 'contacts' ? 'Contacts' : 'Campaigns';
+    },
+    (page) => {
+      document.title = `${page} · Wasche`;
+    }
+  );
 
   const handleToggleSidebar = () => {
     if (window.innerWidth <= 900) {
@@ -36,7 +47,7 @@ export default function Header() {
           style={{ border: '1px solid #2a3942', background: '#182229' }}
           class="w-8 h-8 rounded-lg hover:border-[#00a884] text-[#8696a0] hover:text-[#e9edef] flex items-center justify-center p-0 transition-colors cursor-pointer shrink-0"
           onClick={handleToggleSidebar}
-          title="Toggle Sidebar Navigation"
+          title="Toggle sidebar"
         >
           <Menu size={16} />
         </button>
@@ -47,9 +58,9 @@ export default function Header() {
             fallback={
               <h1 class="text-base font-bold text-[#e9edef] m-0 tracking-tight truncate">
                 {view() === 'campaigns'
-                  ? 'Broadcast Campaigns'
+                  ? 'Campaigns'
                   : view() === 'devices'
-                    ? 'Connected WhatsApp Accounts'
+                    ? 'WhatsApp accounts'
                     : 'Contacts'}
               </h1>
             }
@@ -116,7 +127,7 @@ export default function Header() {
             <span
               class={`w-2 h-2 shrink-0 rounded-full ${
                 getAccountStatusState(activeAccount()?.status) === 'Connected'
-                  ? 'bg-[#00a884] animate-pulse'
+                  ? 'bg-[#00a884]'
                   : activeAccount()?.phone_number
                     ? 'bg-[#ffbc38]'
                     : 'bg-[#f15c6d]'

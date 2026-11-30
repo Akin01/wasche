@@ -321,7 +321,7 @@ export default function CampaignRunLogsTab(props: {
         label: (
           <span class="inline-flex items-center gap-1.5">
             <span>{key === 'all' ? 'All' : STATUS_STYLE[key].label}</span>
-            <span class="tabular-nums text-[10px] opacity-70">{statusCount(key)}</span>
+            <span class="tabular-nums text-[11px] opacity-70">{statusCount(key)}</span>
           </span>
         ),
         disabled: key !== 'all' && statusCount(key) === 0 && logStatusFilter() !== key
@@ -376,19 +376,17 @@ export default function CampaignRunLogsTab(props: {
       <div class="flex items-center justify-between flex-wrap gap-4 px-0">
         <div class="flex items-center gap-2">
           <History size={16} class="text-[#00a884]" />
-          <h2 class="text-sm font-bold text-[#e9edef] tracking-wide">
-            Campaign Run History & Delivery Logs
-          </h2>
+          <h2 class="text-sm font-bold text-[#e9edef]">Run history</h2>
         </div>
 
         <div class="flex items-center gap-2.5">
           <span class="text-xs text-[#8696a0]" id="run-picker-label">
-            Execution run
+            Run
           </span>
           <Show
             when={props.runs.length > 0}
             fallback={
-              <span class="text-xs font-mono text-[#8696a0] bg-[#111b21] px-2.5 py-1 rounded-lg border border-[#2a3942]">
+              <span class="text-xs text-[#8696a0] bg-[#111b21] px-2.5 py-1 rounded-lg border border-[#2a3942]">
                 None yet
               </span>
             }
@@ -416,7 +414,7 @@ export default function CampaignRunLogsTab(props: {
               <Show when={runDropdownOpen()}>
                 <div
                   role="listbox"
-                  aria-label="Execution runs"
+                  aria-label="Runs"
                   class="absolute right-0 top-full mt-1.5 bg-[#182229] border border-[#2a3942] rounded-xl shadow-dropdown p-1 z-50 min-w-[230px] max-h-[260px] overflow-y-auto space-y-0.5 animate-popover"
                 >
                   <For each={props.runs}>
@@ -459,7 +457,7 @@ export default function CampaignRunLogsTab(props: {
         </div>
       </div>
 
-      {/* Elevated Execution Run Summary Header Strip */}
+      {/* Run summary header strip */}
       <Show
         when={currentRun()}
         fallback={
@@ -467,16 +465,11 @@ export default function CampaignRunLogsTab(props: {
             <div class="py-16 px-6 text-center flex flex-col items-center justify-center">
               <div class="w-16 h-16 rounded-2xl bg-[#111b21] border border-[#2a3942] flex items-center justify-center text-[#00a884] shadow-inner mb-4 relative">
                 <History size={30} />
-                <span class="absolute -top-1 -right-1 w-3 h-3 rounded-full bg-[#00a884]/30 border border-[#00a884] animate-ping" />
-                <span class="absolute -top-1 -right-1 w-3 h-3 rounded-full bg-[#00a884] border border-[#111b21]" />
               </div>
 
-              <h3 class="text-base font-bold text-[#e9edef] mb-1.5 tracking-wide">
-                No Execution Runs Yet
-              </h3>
+              <h3 class="text-base font-bold text-[#e9edef] mb-1.5">No runs yet</h3>
               <p class="text-xs text-[#8696a0] max-w-md leading-relaxed mb-6">
-                This campaign hasn't been launched yet. Once dispatched, every execution run,
-                human-pacing typing presence, and delivery confirmation will be logged here.
+                Launch the campaign to see each run and its delivery log here.
               </p>
 
               <Show
@@ -490,7 +483,7 @@ export default function CampaignRunLogsTab(props: {
                     }
                   >
                     <Plus size={14} />
-                    <span>Add Target Contacts First</span>
+                    <span>Add target contacts first</span>
                   </button>
                 }
               >
@@ -500,7 +493,7 @@ export default function CampaignRunLogsTab(props: {
                   onClick={() => controlCampaign(props.campaignId, 'resume')}
                 >
                   <Play size={14} />
-                  <span>Launch Campaign ({props.recipients.length} contacts)</span>
+                  <span>Launch campaign ({props.recipients.length} contacts)</span>
                 </button>
               </Show>
             </div>
@@ -540,9 +533,7 @@ export default function CampaignRunLogsTab(props: {
 
           const durStr = () => {
             const secs = durationSecs();
-            if (run().status === props.campaignStatus && secs > 3600 && run().total_count < 20) {
-              return `~${Math.max(12, run().total_count * 20)}s`;
-            } else if (secs >= 3600) {
+            if (secs >= 3600) {
               return `${Math.floor(secs / 3600)}h ${Math.floor((secs % 3600) / 60)}m`;
             } else if (secs >= 60) {
               return `${Math.floor(secs / 60)}m ${secs % 60}s`;
@@ -556,7 +547,7 @@ export default function CampaignRunLogsTab(props: {
 
           return (
             <>
-              {/* 2. Standalone Elevated Execution Run Summary Card */}
+              {/* Run summary card */}
               <div class="card p-4 px-5 max-sm:p-3.5">
                 <div class="flex items-center justify-between flex-wrap gap-4">
                   {/* Left: Run Hero Identity & Timestamps */}
@@ -571,10 +562,10 @@ export default function CampaignRunLogsTab(props: {
                     </div>
                     <div class="min-w-0">
                       <div class="flex items-center gap-2 flex-wrap">
-                        <span class="font-bold text-sm text-[#e9edef] tracking-wide">
-                          Execution Run #{run().run_number}
+                        <span class="font-bold text-sm text-[#e9edef]">
+                          Run #{run().run_number}
                         </span>
-                        <span class={`pill ${run().status}`}>{run().status.toUpperCase()}</span>
+                        <span class={`pill ${run().status} capitalize`}>{run().status}</span>
                       </div>
                       <div class="text-[11.5px] text-[#8696a0] mt-0.5 flex items-center gap-1.5 flex-wrap">
                         <span>{dateStr()}</span>
@@ -589,7 +580,7 @@ export default function CampaignRunLogsTab(props: {
                             ? durStr()
                             : run().status === 'draft' || run().status === 'pending'
                               ? 'Not started'
-                              : '0s'}
+                              : 'Not recorded'}
                         </span>
                       </div>
                     </div>
@@ -600,21 +591,17 @@ export default function CampaignRunLogsTab(props: {
                   <div class="flex items-center gap-8 max-sm:grid max-sm:grid-cols-3 max-sm:gap-3 max-sm:w-full max-sm:pt-3 max-sm:border-t max-sm:border-[#222d34]">
                     {/* Delivered Metric */}
                     <div class="text-right max-sm:text-left">
-                      <div class="text-[10px] font-bold uppercase tracking-wider text-[#8696a0]">
-                        Delivered
-                      </div>
-                      <div class="text-base font-bold text-[#00a884] font-mono mt-0.5 whitespace-nowrap">
+                      <div class="text-[11px] font-bold text-[#8696a0]">Delivered</div>
+                      <div class="text-base font-bold text-[#00a884] tabular-nums mt-0.5 whitespace-nowrap">
                         {run().sent_count} / {run().total_count}
                       </div>
                     </div>
 
                     {/* Failed Metric */}
                     <div class="text-right max-sm:text-left">
-                      <div class="text-[10px] font-bold uppercase tracking-wider text-[#8696a0]">
-                        Failed
-                      </div>
+                      <div class="text-[11px] font-bold text-[#8696a0]">Failed</div>
                       <div
-                        class={`text-base font-bold font-mono mt-0.5 whitespace-nowrap ${
+                        class={`text-base font-bold tabular-nums mt-0.5 whitespace-nowrap ${
                           run().failed_count > 0 ? 'text-[#f15c6d]' : 'text-[#8696a0]'
                         }`}
                       >
@@ -624,14 +611,14 @@ export default function CampaignRunLogsTab(props: {
 
                     {/* Progress Metric */}
                     <div class="flex flex-col justify-center min-w-[130px] max-sm:min-w-0">
-                      <div class="flex items-center justify-between text-[10px] font-bold uppercase tracking-wider text-[#8696a0] mb-1">
+                      <div class="flex items-center justify-between text-[11px] font-bold text-[#8696a0] mb-1">
                         <span>Progress</span>
-                        <span class="text-[#e9edef] font-mono font-bold">{pct()}%</span>
+                        <span class="text-[#e9edef] tabular-nums font-bold">{pct()}%</span>
                       </div>
                       <Progress value={pct()} class="w-full">
                         <Progress.Track class="mini-progress-bar h-2 bg-[#111b21] rounded-full overflow-hidden border border-[#2a3942]">
                           <Progress.Fill
-                            class="mini-progress-fill h-full bg-linear-to-r from-[#00a884] to-[#00c49f] rounded-full transition-all"
+                            class="mini-progress-fill h-full bg-[#00a884] rounded-full transition-all"
                             style={{ width: `${pct()}%` }}
                           />
                         </Progress.Track>
@@ -641,7 +628,7 @@ export default function CampaignRunLogsTab(props: {
                 </div>
               </div>
 
-              {/* 3. Standalone Execution Delivery Logs Table Card */}
+              {/* Delivery log table card */}
               <div class="card p-0 overflow-hidden">
                 {/* Search and status filter. Side padding matches the table cells. */}
                 <div class="py-3 px-4 max-sm:px-2 border-b border-[#222d34] flex items-center flex-wrap gap-3 min-h-14">
@@ -686,39 +673,37 @@ export default function CampaignRunLogsTab(props: {
                         </Show>
                       </div>
 
-                      <h3 class="text-sm font-bold text-[#e9edef] mb-1.5 tracking-wide">
-                        <Switch fallback="No Delivery Logs Recorded">
+                      <h3 class="text-sm font-bold text-[#e9edef] mb-1.5">
+                        <Switch fallback="No delivery logs yet">
                           <Match when={currentRun()?.status === 'draft'}>
-                            Run #{currentRun()?.run_number} is in Draft
+                            Run #{currentRun()?.run_number} is a draft
                           </Match>
                           <Match when={currentRun()?.status === 'running'}>
-                            Run #{currentRun()?.run_number} is Initializing...
+                            Run #{currentRun()?.run_number} is starting
                           </Match>
                           <Match when={currentRun()?.status === props.campaignStatus}>
-                            No Messages Dispatched in Run #{currentRun()?.run_number}
+                            No messages sent in run #{currentRun()?.run_number}
                           </Match>
                           <Match when={currentRun()?.status === 'aborted'}>
-                            Run #{currentRun()?.run_number} Was Aborted
+                            Run #{currentRun()?.run_number} was aborted
                           </Match>
                         </Switch>
                       </h3>
 
                       <p class="text-xs text-[#8696a0] max-w-md leading-relaxed mb-5">
-                        <Switch fallback="No recipient message delivery attempts have been logged for this run yet.">
+                        <Switch fallback="No delivery attempts logged for this run yet.">
                           <Match when={currentRun()?.status === 'draft'}>
-                            This execution run is staged as a draft. Start the campaign to begin
-                            anti-ban human typing simulation and queue message dispatches.
+                            Start the campaign to send messages with a random delay and typing
+                            indicator.
                           </Match>
                           <Match when={currentRun()?.status === 'running'}>
-                            The background worker is currently preparing recipient queues and human
-                            pacing delays. Live dispatches will appear shortly.
+                            Deliveries will appear here as messages are sent.
                           </Match>
                           <Match when={currentRun()?.status === props.campaignStatus}>
-                            This execution run finished with 0 recorded recipient messages.
+                            This run finished without sending any messages.
                           </Match>
                           <Match when={currentRun()?.status === 'aborted'}>
-                            Execution was cancelled before any messages were dispatched to WhatsApp
-                            recipients.
+                            The run was aborted before any messages were sent.
                           </Match>
                         </Switch>
                       </p>
@@ -743,7 +728,7 @@ export default function CampaignRunLogsTab(props: {
                               }
                             >
                               <Plus size={13} />
-                              <span>Add Target Contacts</span>
+                              <span>Add target contacts</span>
                             </button>
                           }
                         >
@@ -753,7 +738,7 @@ export default function CampaignRunLogsTab(props: {
                             onClick={() => controlCampaign(props.campaignId, 'resume')}
                           >
                             <Play size={13} />
-                            <span>Start Campaign ({props.recipients.length} contacts)</span>
+                            <span>Start campaign ({props.recipients.length} contacts)</span>
                           </button>
                         </Show>
                       </Show>
@@ -844,12 +829,12 @@ export default function CampaignRunLogsTab(props: {
                                 <StatusChip status={row.status} />
                                 {/* Phones: time and any error under the status (their columns are hidden). */}
                                 <Show when={row.timestamp}>
-                                  <span class="sm:hidden block text-[10.5px] text-[#8696a0] mt-1 whitespace-nowrap tabular-nums">
+                                  <span class="sm:hidden block text-[11px] text-[#8696a0] mt-1 whitespace-nowrap tabular-nums">
                                     {row.timestamp}
                                   </span>
                                 </Show>
                                 <Show when={row.status === 'failed' && row.detail}>
-                                  <span class="md:hidden block text-[10.5px] text-[#f15c6d] mt-0.5 max-w-44 truncate">
+                                  <span class="md:hidden block text-[11px] text-[#f15c6d] mt-0.5 max-w-44 truncate">
                                     {row.detail}
                                   </span>
                                 </Show>
@@ -858,7 +843,7 @@ export default function CampaignRunLogsTab(props: {
                                 {/* A sent message's WhatsApp ID, a failure's reason, or nothing yet. */}
                                 <Show
                                   when={row.detail}
-                                  fallback={<span class="text-xs text-[#8696a0]/60">-</span>}
+                                  fallback={<span class="text-xs text-[#8696a0]">-</span>}
                                 >
                                   <Show
                                     when={row.detail.startsWith('ID: ')}
@@ -886,7 +871,7 @@ export default function CampaignRunLogsTab(props: {
                               <td class="hidden sm:table-cell">
                                 <Show
                                   when={row.timestamp}
-                                  fallback={<span class="text-xs text-[#8696a0]/60">-</span>}
+                                  fallback={<span class="text-xs text-[#8696a0]">-</span>}
                                 >
                                   <span class="text-xs text-[#d1d7db] tabular-nums whitespace-nowrap">
                                     {row.timestamp}

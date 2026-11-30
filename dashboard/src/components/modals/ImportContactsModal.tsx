@@ -277,7 +277,7 @@ export default function ImportContactsModal(props: { onClose: () => void }) {
               aria-live="polite"
               class={`text-xs ${blocker() ? 'text-[#8696a0]' : 'text-[#e9edef]'}`}
             >
-              {blocker() || `${pending().length} contact(s) ready`}
+              {blocker() || `${pending().length} contact${pending().length === 1 ? '' : 's'} ready`}
             </span>
             <div class="ml-auto flex items-center gap-2.5">
               <button
@@ -305,13 +305,16 @@ export default function ImportContactsModal(props: { onClose: () => void }) {
       {(res) => (
         <div class="space-y-4">
           <ImportSuccess
-            title={`Imported ${res().imported} of ${submittedLabels().length} contact(s)`}
+            title={`Imported ${res().imported} of ${submittedLabels().length} contact${
+              submittedLabels().length === 1 ? '' : 's'
+            }`}
           >
             <Show when={res().group}>
               {(group) => (
                 <span class="flex items-center gap-1 text-[#8696a0]">
                   <Users size={11} />
-                  Added to group "{group().name}" ({group().member_count} members)
+                  Added to group "{group().name}" ({group().member_count} member
+                  {group().member_count === 1 ? '' : 's'})
                 </span>
               )}
             </Show>

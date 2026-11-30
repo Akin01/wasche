@@ -32,33 +32,33 @@ export default function Modals() {
     if (!m) return '';
     switch (m.type) {
       case 'add_account':
-        return 'Add WhatsApp Account';
+        return 'Add WhatsApp account';
       case 'qr':
-        return `Scan QR Code • ${m.accountId}`;
+        return `Scan QR code • ${m.accountId}`;
       case 'pair_phone':
-        return `Pair by Phone Number • ${m.accountId}`;
+        return `Pair by phone number • ${m.accountId}`;
       case 'direct_message':
-        return m.name ? `Direct Message • ${m.name}` : 'Direct Message';
+        return m.name ? `Direct message • ${m.name}` : 'Direct message';
       case 'add_contacts':
-        return 'Add Recipients';
+        return 'Add recipients';
       case 'import_recipients':
-        return 'Import Recipients';
+        return 'Import recipients';
       case 'import_contacts':
-        return 'Import Contacts';
+        return 'Import contacts';
       case 'create_campaign':
-        return 'Create Broadcast Campaign';
+        return 'New campaign';
       case 'rename_campaign':
-        return 'Rename Broadcast Campaign';
+        return 'Rename campaign';
       case 'rename_account':
-        return 'Rename WhatsApp Account';
+        return 'Rename WhatsApp account';
       case 'edit_contact':
-        return 'Edit Contact Name';
+        return 'Edit contact name';
       case 'confirm':
         return m.title;
       case 'cut_video':
-        return 'Video Trimmer Studio';
+        return 'Trim video';
       case 'edit_photo':
-        return 'WhatsApp Photo Studio';
+        return 'Edit photo';
       default:
         return '';
     }

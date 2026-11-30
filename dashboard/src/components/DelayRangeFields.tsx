@@ -22,7 +22,7 @@ export const messagesPerHour = (min: number, max: number) =>
   Math.round(3600 / Math.max(1, (min + max) / 2));
 
 const INPUT_CLASS =
-  'w-full h-8 bg-[#111b21] border border-[#2a3942] rounded-lg pl-2.5 pr-6 text-xs text-[#e9edef] font-mono tabular-nums outline-none focus:border-[#00a884] [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none';
+  'w-full h-8 bg-[#111b21] border border-[#2a3942] rounded-lg pl-2.5 pr-6 text-xs text-[#e9edef] tabular-nums outline-none focus:border-[#00a884] [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none';
 
 /**
  * Presets plus shortest / longest inputs for the random delay between messages, with the

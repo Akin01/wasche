@@ -190,15 +190,15 @@ export default function VideoTrimmerModal(props: {
         );
       } else if (data.returnToDirectMessage && imageDataB64) {
         if (asPhoto) {
-          showToast('Captured frame as photo attachment!', 'success');
+          showToast('Frame added as a photo', 'success');
         } else {
-          showToast('Updated video preview thumbnail from frame!', 'success');
+          showToast('Video cover updated', 'success');
         }
       } else if (data.returnToCreateCampaign && imageDataB64) {
         if (asPhoto) {
-          showToast('Captured frame as photo attachment!', 'success');
+          showToast('Frame added as a photo', 'success');
         } else {
-          showToast('Updated video preview thumbnail from frame!', 'success');
+          showToast('Video cover updated', 'success');
         }
       }
     } finally {
@@ -455,9 +455,7 @@ export default function VideoTrimmerModal(props: {
                 setVideoMuted(next);
               }}
               title={
-                videoMuted()
-                  ? 'Audio will be removed from the cut. Click to keep it.'
-                  : 'Audio is kept in the cut. Click to remove it.'
+                videoMuted() ? 'Audio will be removed from the cut.' : 'Audio is kept in the cut.'
               }
             >
               <Show when={videoMuted()} fallback={<Volume2 size={13} />}>
@@ -465,7 +463,7 @@ export default function VideoTrimmerModal(props: {
               </Show>
               <span>{videoMuted() ? 'No audio' : 'Audio'}</span>
             </button>
-            <span class="font-mono text-[11px] text-[#e9edef] tabular-nums">
+            <span class="text-[11px] text-[#e9edef] tabular-nums">
               {formatTime(videoCurrentTime())}
               <span class="text-[#8696a0]"> / {formatTime(videoDuration())}</span>
             </span>
@@ -503,10 +501,10 @@ export default function VideoTrimmerModal(props: {
               <Scissors size={13} class="text-[#00a884]" />
               Trim
             </span>
-            <span class="font-mono text-[11px] text-[#8696a0] tabular-nums">
+            <span class="text-[11px] text-[#8696a0] tabular-nums">
               {formatPrecise(startTime())} to {formatPrecise(endTime())}
             </span>
-            <span class="px-2 py-0.5 rounded-full text-[10.5px] font-mono font-bold bg-[#00a884]/15 text-[#00a884] border border-[#00a884]/30 tabular-nums">
+            <span class="px-2 py-0.5 rounded-full text-[11px] font-bold bg-[#00a884]/15 text-[#00a884] border border-[#00a884]/30 tabular-nums">
               {selectedDuration().toFixed(1)} s
             </span>
           </div>
@@ -529,8 +527,8 @@ export default function VideoTrimmerModal(props: {
                 !canHd()
                   ? `This video is ${SD_VIDEO_SHORT_SIDE}p or smaller, so it is always sent in standard quality.`
                   : videoPreserveHd()
-                    ? 'Sent in HD at the original resolution. Click for standard quality (480p, smaller file).'
-                    : `Standard quality: scaled down to ${SD_VIDEO_SHORT_SIDE}p. Click to keep HD.`
+                    ? 'Sent in HD at the original resolution. Turn off for standard quality (480p, smaller file).'
+                    : `Standard quality: scaled down to ${SD_VIDEO_SHORT_SIDE}p. Turn on to keep HD.`
               }
             >
               <Show when={videoPreserveHd()}>

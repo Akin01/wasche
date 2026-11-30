@@ -54,7 +54,7 @@ function HdBadge(props: { w: number; h: number }) {
   return (
     <span
       role="img"
-      class="absolute top-1.5 left-1.5 z-10 px-1.5 h-4 rounded-[4px] bg-black/60 border border-white/30 text-[9.5px] font-bold tracking-wide text-white flex items-center cursor-default"
+      class="absolute top-1.5 left-1.5 z-10 px-1.5 h-4 rounded-[4px] bg-black/60 border border-white/30 text-[11px] font-bold text-white flex items-center cursor-default"
       title={`Sent in HD (${props.w} × ${props.h})`}
       aria-label={`HD, ${props.w} by ${props.h}`}
     >
@@ -188,7 +188,7 @@ export default function CampaignTemplateTab(props: {
 
     for (const file of files) {
       if (file.size > 30 * 1024 * 1024) {
-        showToast(`'${file.name}' exceeds 30MB limit`, 'error');
+        showToast(`Could not add '${file.name}': files must be 30 MB or smaller`, 'error');
         continue;
       }
 
@@ -298,7 +298,7 @@ export default function CampaignTemplateTab(props: {
     fields: Record<string, string> = {}
   ) => {
     if (!raw) {
-      return '<span style="color:#8696a0; font-style:italic;">Type your broadcast message...</span>';
+      return '<span style="color:#8696a0; font-style:italic;">Type your message…</span>';
     }
     let text = raw;
     text = text.replace(/\{\{name\}\}|\{name\}/gi, sampleName);
@@ -390,13 +390,11 @@ export default function CampaignTemplateTab(props: {
 
   return (
     <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
-      {/* Left Column: Template Composer Card */}
+      {/* Left Column: Message Card */}
       <div class="card rounded-2xl p-5 space-y-4 bg-[#111b21] border border-[#222d34]">
         <div class="flex items-start justify-between gap-3 border-b border-[#222d34] pb-3">
           <div>
-            <span class="text-xs font-bold uppercase tracking-wider text-[#e9edef] block">
-              Template Composer
-            </span>
+            <span class="text-xs font-bold text-[#e9edef] block">Message</span>
             <span class="text-[11px] text-[#8696a0] block mt-0.5">
               Write the message once; variables fill in for each recipient.
             </span>
@@ -424,7 +422,7 @@ export default function CampaignTemplateTab(props: {
                       : 'border-[#2a3942]! bg-[#182229]! text-[#d1d7db]! hover:border-[#00a884]/60! hover:text-[#00a884]!'
                   }`}
                   aria-label={`Insert {${key}}${hint ? `, ${hint}` : ''}${used() ? ', already in the template' : ''}`}
-                  title={`${hint ? `${hint}. ` : ''}${example() ? `First recipient: ${example()}. ` : ''}Click to insert.`}
+                  title={`${hint ? `${hint}. ` : ''}${example() ? `First recipient: ${example()}. ` : ''}Inserts at the cursor.`}
                   onClick={() => insertToken(`{${key}}`)}
                 >
                   <Show when={used()} fallback={<span aria-hidden="true">+</span>}>
@@ -484,7 +482,7 @@ export default function CampaignTemplateTab(props: {
               <span class="text-xs font-semibold text-[#e9edef] flex items-center gap-2">
                 <Paperclip size={13} class="text-[#00a884]" />
                 Attachments
-                <span class="px-1.5 min-w-5 h-5 rounded-full text-[10.5px] font-mono font-bold bg-[#00a884]/15 text-[#00a884] flex items-center justify-center tabular-nums">
+                <span class="px-1.5 min-w-5 h-5 rounded-full text-[11px] font-bold bg-[#00a884]/15 text-[#00a884] flex items-center justify-center tabular-nums">
                   {campaignAttachments().length}
                 </span>
               </span>
@@ -703,14 +701,14 @@ export default function CampaignTemplateTab(props: {
               }`}
               title={
                 mediaCount() > 0
-                  ? `${mediaCount()} attached media file(s) (Click to attach more)`
-                  : 'Attach Photo or Video (Inline Media)'
+                  ? `${mediaCount()} photo${mediaCount() === 1 ? '' : 's'} or video${mediaCount() === 1 ? '' : 's'} attached. Add more`
+                  : 'Attach a photo or video'
               }
               onClick={() => fileInputMediaRef?.click()}
             >
               <Camera size={14} class={mediaCount() > 0 ? 'text-[#00a884]' : ''} />
               <Show when={mediaCount() > 0}>
-                <span class="absolute -top-1.5 -right-1.5 min-w-[15px] h-[15px] px-1 bg-[#00a884] text-[#111b21] text-[9px] font-bold rounded-full flex items-center justify-center font-mono ring-2 ring-[#111b21]">
+                <span class="absolute -top-1.5 -right-1.5 min-w-4 h-4 px-1 bg-[#00a884] text-[#111b21] text-[11px] font-bold rounded-full flex items-center justify-center tabular-nums ring-2 ring-[#111b21]">
                   {mediaCount()}
                 </span>
               </Show>
@@ -730,14 +728,14 @@ export default function CampaignTemplateTab(props: {
               }`}
               title={
                 docCount() > 0
-                  ? `${docCount()} attached document(s) (Click to attach more)`
-                  : 'Attach Document or Raw File'
+                  ? `${docCount()} document${docCount() === 1 ? '' : 's'} attached. Add more`
+                  : 'Attach a document or raw file'
               }
               onClick={() => fileInputDocRef?.click()}
             >
               <Paperclip size={14} class={docCount() > 0 ? 'text-[#53bdeb]' : ''} />
               <Show when={docCount() > 0}>
-                <span class="absolute -top-1.5 -right-1.5 min-w-[15px] h-[15px] px-1 bg-[#53bdeb] text-[#111b21] text-[9px] font-bold rounded-full flex items-center justify-center font-mono ring-2 ring-[#111b21]">
+                <span class="absolute -top-1.5 -right-1.5 min-w-4 h-4 px-1 bg-[#53bdeb] text-[#111b21] text-[11px] font-bold rounded-full flex items-center justify-center tabular-nums ring-2 ring-[#111b21]">
                   {docCount()}
                 </span>
               </Show>
@@ -753,7 +751,7 @@ export default function CampaignTemplateTab(props: {
                   background: emojiPickerOpen() ? '#202c33' : '#111b21'
                 }}
                 class="w-7 h-7 rounded-lg text-[#8696a0] hover:text-[#ffbc38] hover:border-[#ffbc38] flex items-center justify-center p-0 transition-colors cursor-pointer"
-                title="Insert Emoji"
+                title="Insert emoji"
                 onClick={() => {
                   setEmojiPickerOpen(!emojiPickerOpen());
                   setFormatHelperOpen(false);
@@ -764,8 +762,8 @@ export default function CampaignTemplateTab(props: {
 
               <Show when={emojiPickerOpen()}>
                 <div class="absolute right-0 bottom-full mb-2 bg-[#182229] border border-[#2a3942] rounded-xl shadow-popover p-2.5 z-40 w-64 animate-popover">
-                  <div class="text-[10.5px] font-bold uppercase tracking-wider text-[#8696a0] mb-2 pb-1 border-b border-[#222d34]">
-                    Quick Emojis
+                  <div class="text-[11px] font-bold text-[#8696a0] mb-2 pb-1 border-b border-[#222d34]">
+                    Emoji
                   </div>
                   <div class="grid grid-cols-6 gap-1 max-h-40 overflow-y-auto p-0.5">
                     <For each={EMOJIS}>
@@ -797,7 +795,7 @@ export default function CampaignTemplateTab(props: {
                   background: formatHelperOpen() ? '#202c33' : '#111b21'
                 }}
                 class="w-7 h-7 rounded-lg text-[#8696a0] hover:text-[#53bdeb] hover:border-[#53bdeb] flex items-center justify-center p-0 transition-colors cursor-pointer"
-                title="WhatsApp Formatting"
+                title="Formatting"
                 onClick={() => {
                   setFormatHelperOpen(!formatHelperOpen());
                   setEmojiPickerOpen(false);
@@ -808,8 +806,8 @@ export default function CampaignTemplateTab(props: {
 
               <Show when={formatHelperOpen()}>
                 <div class="absolute right-0 bottom-full mb-2 bg-[#182229] border border-[#2a3942] rounded-xl shadow-popover p-2 z-40 w-64 animate-popover space-y-1">
-                  <div class="text-[10.5px] font-bold uppercase tracking-wider text-[#8696a0] mb-1.5 px-1 pb-1 border-b border-[#222d34]">
-                    WhatsApp Formatting
+                  <div class="text-[11px] font-bold text-[#8696a0] mb-1.5 px-1 pb-1 border-b border-[#222d34]">
+                    Formatting
                   </div>
                   <div
                     class="flex items-center justify-between p-1.5 px-2 rounded-lg hover:bg-[#202c33] cursor-pointer text-xs transition-colors"
@@ -899,12 +897,12 @@ export default function CampaignTemplateTab(props: {
             onClick={saveTemplate}
           >
             <Send size={13} />
-            <span>{saving() ? 'Saving…' : isDirty() ? 'Save Template' : 'Saved'}</span>
+            <span>{saving() ? 'Saving…' : isDirty() ? 'Save template' : 'Saved'}</span>
           </button>
         </div>
       </div>
 
-      {/* Right Column: Authentic WhatsApp Chat Live Preview Card */}
+      {/* Right Column: WhatsApp chat preview card */}
       <div class="card rounded-2xl p-0 overflow-hidden flex flex-col bg-[#111b21] border border-[#222d34] shadow-lg">
         {/* WhatsApp Chat Window Header Mock */}
         <div class="p-3 px-4 bg-[#182229] border-b border-[#222d34] flex items-center justify-between">
@@ -916,7 +914,7 @@ export default function CampaignTemplateTab(props: {
               <strong class="text-xs text-[#e9edef] block truncate leading-tight">
                 {props.recipients[0]?.display_name || 'Zhidan'}
               </strong>
-              <span class="text-[10px] text-[#00a884] font-medium block leading-tight">online</span>
+              <span class="text-[11px] text-[#00a884] font-medium block leading-tight">online</span>
             </div>
           </div>
           <div class="flex items-center gap-2.5 text-[#8696a0]">
@@ -938,8 +936,8 @@ export default function CampaignTemplateTab(props: {
           {/* Message Stream Area - mt-auto pushes bubble directly to bottom */}
           <div class="flex-1 flex flex-col justify-between p-4 pb-2 z-10">
             {/* Centered Date Badge */}
-            <div class="self-center my-1 px-3 py-0.5 rounded-md bg-[#182229]/90 border border-[#2a3942] text-[10.5px] text-[#8696a0] font-medium shadow-xs">
-              TODAY
+            <div class="self-center my-1 px-3 py-0.5 rounded-md bg-[#182229]/90 border border-[#2a3942] text-[11px] text-[#8696a0] font-medium shadow-xs">
+              Today
             </div>
 
             {/* WhatsApp Outgoing Speech Bubble (mt-auto pushes right to bottom above chat bar) */}
@@ -979,7 +977,7 @@ export default function CampaignTemplateTab(props: {
                               <div class="relative overflow-hidden aspect-square flex items-center justify-center bg-black/20">
                                 <img
                                   src={att.url}
-                                  alt="Media Preview"
+                                  alt="Media preview"
                                   class="w-full h-full object-cover"
                                   ref={(el) => watchMediaSize(el, setSize)}
                                 />
@@ -1047,14 +1045,14 @@ export default function CampaignTemplateTab(props: {
                     >
                       {(att) => (
                         <div class="p-2.5 px-3 rounded-xl bg-[#182229]/90 border border-[#2a3942] flex items-center gap-2.5 mb-1.5">
-                          <div class="w-9 h-9 rounded-lg bg-[#202c33] border border-[#2a3942] flex items-center justify-center text-[#53bdeb] shrink-0 font-bold uppercase text-[10px]">
+                          <div class="w-9 h-9 rounded-lg bg-[#202c33] border border-[#2a3942] flex items-center justify-center text-[#53bdeb] shrink-0">
                             <FileText size={18} />
                           </div>
                           <div class="min-w-0 flex-1">
                             <strong class="text-xs text-[#e9edef] block truncate leading-tight">
                               {att.file_name}
                             </strong>
-                            <span class="text-[10px] text-[#8696a0] block mt-0.5 font-mono">
+                            <span class="text-[11px] text-[#8696a0] block mt-0.5 tabular-nums">
                               {formatBytes(att.file_size)} &bull;{' '}
                               {att.file_name.split('.').pop()?.toUpperCase()}
                             </span>
@@ -1072,7 +1070,7 @@ export default function CampaignTemplateTab(props: {
                     sampleFields()
                   )}
                 />
-                <div class="flex items-center justify-end gap-1.5 mt-1 text-[10px] text-white/60">
+                <div class="flex items-center justify-end gap-1.5 mt-1 text-[11px] text-white/70">
                   <span>
                     {new Date().toLocaleTimeString([], {
                       hour: '2-digit',

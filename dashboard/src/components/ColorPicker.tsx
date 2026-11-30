@@ -251,7 +251,7 @@ export default function ColorPicker(props: {
           <label class="block">
             <span class="sr-only">Hex color</span>
             <input
-              class={`${FIELD} uppercase`}
+              class={FIELD}
               value={editing().hex ?? hex()}
               maxlength={7}
               spellcheck={false}
@@ -272,7 +272,7 @@ export default function ColorPicker(props: {
           <For each={channels()}>
             {(ch) => (
               <label class="block space-y-0.5">
-                <span class="block text-center text-[10px] text-text-muted font-medium">
+                <span class="block text-center text-[11px] text-text-muted font-medium">
                   {ch.label}
                 </span>
                 <input

@@ -611,7 +611,7 @@ export default function GroupTree(props: {
                                                       Custom color
                                                     </span>
                                                     <Show when={custom()}>
-                                                      <span class="font-mono text-[10px] text-text-muted uppercase">
+                                                      <span class="font-mono text-[11px] text-text-muted">
                                                         {g.color}
                                                       </span>
                                                     </Show>

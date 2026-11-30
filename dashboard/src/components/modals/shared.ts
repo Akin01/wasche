@@ -56,7 +56,7 @@ export const EMOJIS = [
 export const TAGS = [
   { label: 'Name', token: '{name}' },
   { label: 'Phone', token: '{phone}' },
-  { label: 'First Name', token: '{first_name}' },
+  { label: 'First name', token: '{first_name}' },
   { label: 'Custom', token: '{key}' }
 ];
 
@@ -69,7 +69,7 @@ export const SD_VIDEO_SHORT_SIDE = 480;
 export const isHdPhoto = (w: number, h: number) => Math.max(w, h) > SD_PHOTO_LONG_SIDE;
 export const isHdVideo = (w: number, h: number) => Math.min(w, h) > SD_VIDEO_SHORT_SIDE;
 
-// Buttons shared by the Photo Studio, Video Trimmer and attachment list. `!` beats the
+// Buttons shared by the photo editor, video trimmer and attachment list. `!` beats the
 // unlayered global `button` styles in global.css. Segmented choices use `Segmented.tsx`.
 export const ICON_BTN =
   'w-8 h-8 p-0! rounded-lg! flex items-center justify-center border! border-[#2a3942]! bg-[#202c33]! text-[#d1d7db]! hover:text-[#e9edef]! hover:bg-[#2a3942]! disabled:opacity-40 disabled:cursor-default disabled:hover:bg-[#202c33]! cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-accent/70';

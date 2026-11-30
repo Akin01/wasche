@@ -80,7 +80,7 @@ export default function CampaignContactsTab(props: {
       label: (
         <span class="inline-flex items-center gap-1.5">
           <span>{key === 'all' ? 'All' : STATUS_STYLE[key].label}</span>
-          <span class="tabular-nums text-[10px] opacity-70">{statusCount(key)}</span>
+          <span class="tabular-nums text-[11px] opacity-70">{statusCount(key)}</span>
         </span>
       ),
       disabled: key !== 'all' && statusCount(key) === 0 && recipientStatusFilter() !== key
@@ -138,8 +138,8 @@ export default function CampaignContactsTab(props: {
     if (ids.length === 0) return;
     setActiveModal({
       type: 'confirm',
-      title: 'Remove Target Contacts',
-      message: `Are you sure you want to remove ${ids.length} selected contact(s) from this campaign?`,
+      title: 'Remove contacts',
+      message: `Remove ${ids.length} selected contact${ids.length === 1 ? '' : 's'} from this campaign?`,
       onConfirm: async () => {
         await deleteRecipients(props.campaignId, ids);
         setSelectedRecipientIds([]);
@@ -268,7 +268,7 @@ export default function CampaignContactsTab(props: {
                     style={numericColumns().has(key) ? { 'text-align': 'right' } : undefined}
                   >
                     <span class="block">{columnLabel(key)}</span>
-                    <span class="block font-mono text-[10px] font-normal normal-case tracking-normal text-text-muted/70">
+                    <span class="block font-mono text-[11px] font-normal normal-case tracking-normal text-text-muted">
                       {`{${key}}`}
                     </span>
                   </th>

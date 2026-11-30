@@ -14,7 +14,7 @@ export interface SegmentedOption<T> {
  * plus its 1px border, so the corners of the sliding pill and the track line up.
  */
 const SIZES = {
-  xs: { pad: 1, radius: 4, button: 'h-5! px-1.5! text-[10.5px]! gap-1' },
+  xs: { pad: 1, radius: 4, button: 'h-5! px-1.5! text-[11px]! gap-1' },
   sm: { pad: 2, radius: 6, button: 'h-7! px-2.5! text-xs! gap-1.5' },
   md: { pad: 4, radius: 8, button: 'h-8! px-3! text-xs! gap-1.5' }
 } as const;

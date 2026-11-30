@@ -861,7 +861,7 @@ export default function ContactsView() {
                                 }}
                               >
                                 <div class="flex items-center gap-2.5 min-w-0 text-left">
-                                  <div class="w-6 h-6 rounded-full bg-[#202c33] border border-border-light flex items-center justify-center text-[10.5px] font-bold text-accent shrink-0">
+                                  <div class="w-6 h-6 rounded-full bg-[#202c33] border border-border-light flex items-center justify-center text-[11px] font-bold text-accent shrink-0">
                                     {isAll ? (
                                       <Users size={12} />
                                     ) : (
@@ -872,7 +872,7 @@ export default function ContactsView() {
                                     <strong class="font-medium text-text-main block truncate">
                                       {opt.label}
                                     </strong>
-                                    <span class="block text-[10px] text-text-muted font-mono truncate">
+                                    <span class="block text-[11px] text-text-muted font-mono truncate">
                                       {(opt.phone && phoneText(opt.phone)) ||
                                         (isAll ? 'All synced contacts' : 'WhatsApp Account')}
                                     </span>
@@ -1107,7 +1107,7 @@ export default function ContactsView() {
                                   <MaskedPhone value={displayPhone(c)} />
                                 </span>
                                 <Show when={c.business_name}>
-                                  <span class="text-[10px] text-text-muted block truncate">
+                                  <span class="text-[11px] text-text-muted block truncate">
                                     {c.business_name}
                                   </span>
                                 </Show>
@@ -1127,7 +1127,7 @@ export default function ContactsView() {
                                           <button
                                             type="button"
                                             aria-current={current() ? 'true' : undefined}
-                                            class={`h-4.5 px-1.5! gap-0! rounded-md! text-[10px]! font-medium flex items-center min-w-0 max-w-full outline-none focus-visible:ring-2 focus-visible:ring-accent/70 ${
+                                            class={`h-4.5 px-1.5! gap-0! rounded-md! text-[11px]! font-medium flex items-center min-w-0 max-w-full outline-none focus-visible:ring-2 focus-visible:ring-accent/70 ${
                                               current() ? 'cursor-default' : 'cursor-pointer'
                                             }`}
                                             style={groupChipStyle(g)}

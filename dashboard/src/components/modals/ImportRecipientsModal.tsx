@@ -74,9 +74,7 @@ function FormatExample() {
           id={panelId}
           class="mt-2 rounded-xl border border-dashed border-[#2a3942] overflow-hidden animate-fade"
         >
-          <p class="text-[11px] font-semibold uppercase tracking-wider text-[#8696a0] m-0 px-3 pt-2.5">
-            Example file
-          </p>
+          <p class="text-[11px] font-semibold text-[#8696a0] m-0 px-3 pt-2.5">Example file</p>
           <div class="overflow-x-auto">
             <table class="w-full text-[11px] border-collapse">
               <thead>
@@ -86,7 +84,7 @@ function FormatExample() {
                       <th class="text-left font-normal px-3 pt-2 pb-1.5 border-b border-[#2a3942]/60 whitespace-nowrap">
                         <span class="block font-mono text-[#e9edef]">{h}</span>
                         <span
-                          class={`block text-[10px] mt-0.5 ${
+                          class={`block text-[11px] mt-0.5 ${
                             i() === 0
                               ? 'text-[#00a884]'
                               : i() === 1
@@ -302,10 +300,12 @@ export default function ImportRecipientsModal(props: { campaignId: number; onClo
       {(res) => (
         <div class="space-y-4">
           <ImportSuccess
-            title={`Added ${res().added} of ${submittedLabels().length} recipient(s) to the campaign`}
+            title={`Added ${res().added} of ${submittedLabels().length} recipient${
+              submittedLabels().length === 1 ? '' : 's'
+            } to the campaign`}
           >
             <span class="block text-[#8696a0]">
-              {res().seeded} contact(s) saved to the contacts archive
+              {res().seeded} contact{res().seeded === 1 ? '' : 's'} saved to the contacts archive
             </span>
           </ImportSuccess>
           <InvalidRowsPanel

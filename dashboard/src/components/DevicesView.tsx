@@ -25,12 +25,8 @@ export default function DevicesView() {
             <Smartphone size={20} />
           </div>
           <div>
-            <h2 class="text-sm font-bold text-[#e9edef] tracking-wide">
-              Connected WhatsApp Accounts & Numbers
-            </h2>
-            <p class="text-xs text-[#8696a0]">
-              Manage linked WhatsApp web sessions, QR pairing, and 8-character phone pairing codes.
-            </p>
+            <h2 class="text-sm font-bold text-[#e9edef]">WhatsApp accounts</h2>
+            <p class="text-xs text-[#8696a0]">Link numbers by QR code or phone pairing code.</p>
           </div>
         </div>
 
@@ -39,7 +35,7 @@ export default function DevicesView() {
           onClick={() => setActiveModal({ type: 'add_account' })}
         >
           <Plus size={13} />
-          <span>Add Account</span>
+          <span>Add account</span>
         </button>
       </div>
 
@@ -49,7 +45,7 @@ export default function DevicesView() {
           when={accounts().length > 0}
           fallback={
             <div class="col-span-full card rounded-2xl p-10 text-center text-[#8696a0]">
-              No WhatsApp accounts registered. Click '+ Add Account' to link your first number.
+              No accounts yet. Add an account to link your first number.
             </div>
           }
         >
@@ -72,7 +68,7 @@ export default function DevicesView() {
                       color: '#00a884',
                       'box-shadow': 'none'
                     }}
-                    class="absolute top-3.5 right-3.5 px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider flex items-center gap-1"
+                    class="absolute top-3.5 right-3.5 px-2.5 py-0.5 rounded-full text-[11px] font-bold flex items-center gap-1"
                   >
                     <CheckCircle size={11} />
                     <span>Active</span>
@@ -90,14 +86,14 @@ export default function DevicesView() {
                       {acc.phone_number ? (
                         <MaskedPhone value={`+${acc.phone_number}`} />
                       ) : (
-                        'No Phone Linked'
+                        'No phone linked'
                       )}
                     </div>
                   </div>
                 </div>
 
                 <div class="flex items-center justify-between text-xs py-2 border-y border-[#222d34] mb-4">
-                  <span class="text-[#8696a0]">Connection State:</span>
+                  <span class="text-[#8696a0]">Connection:</span>
                   <span class={`pill ${getAccountStatusState(acc.status).toLowerCase()}`}>
                     <span
                       class={`status-dot mr-1 ${
@@ -133,35 +129,35 @@ export default function DevicesView() {
                       class="btn-secondary h-8 px-3 text-xs font-medium rounded-lg flex-1 cursor-pointer hover:border-[#00a884] hover:text-[#00a884] transition-colors"
                       onClick={() => setActiveAccount(acc.account_id)}
                     >
-                      Set Active
+                      Set active
                     </button>
                   </Show>
 
                   <Show when={getAccountStatusState(acc.status) !== 'Connected'}>
                     <button
                       class="btn-accent h-8 px-2.5 text-xs font-medium rounded-lg flex items-center justify-center gap-1 cursor-pointer"
-                      title="Scan QR Code"
+                      title="Scan QR code"
                       onClick={() => setActiveModal({ type: 'qr', accountId: acc.account_id })}
                     >
                       <QrCode size={13} />
-                      <span>QR Code</span>
+                      <span>QR code</span>
                     </button>
 
                     <button
                       class="btn-secondary h-8 px-2.5 text-xs font-medium rounded-lg flex items-center justify-center gap-1 cursor-pointer"
-                      title="Pair with Phone Code"
+                      title="Pair with phone code"
                       onClick={() =>
                         setActiveModal({ type: 'pair_phone', accountId: acc.account_id })
                       }
                     >
                       <KeyRound size={13} />
-                      <span>Pair Phone</span>
+                      <span>Pair phone</span>
                     </button>
                   </Show>
 
                   <button
                     class="token-chip-btn"
-                    title="Send Direct WhatsApp Message"
+                    title="Send direct message"
                     onClick={() =>
                       setActiveModal({
                         type: 'direct_message',
@@ -174,7 +170,7 @@ export default function DevicesView() {
 
                   <button
                     class="token-chip-btn"
-                    title="Reset Pairing Session"
+                    title="Reset pairing"
                     onClick={async () => {
                       try {
                         const res = await fetch(
@@ -192,7 +188,7 @@ export default function DevicesView() {
 
                   <button
                     class="token-chip-btn"
-                    title="Rename Account"
+                    title="Rename account"
                     onClick={() =>
                       setActiveModal({
                         type: 'rename_account',
@@ -206,12 +202,12 @@ export default function DevicesView() {
 
                   <button
                     class="token-chip-btn text-[#f15c6d]"
-                    title="Remove Account"
+                    title="Remove account"
                     onClick={() =>
                       setActiveModal({
                         type: 'confirm',
-                        title: 'Remove WhatsApp Account',
-                        message: `Are you sure you want to remove account '${acc.account_id}'? This will delete local authentication keys and close the connection.`,
+                        title: 'Remove WhatsApp account',
+                        message: `Remove account '${acc.account_id}'? This deletes its local authentication keys and closes the connection.`,
                         onConfirm: () => removeAccount(acc.account_id)
                       })
                     }

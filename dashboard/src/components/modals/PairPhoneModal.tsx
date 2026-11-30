@@ -8,7 +8,7 @@ export default function PairPhoneModal(props: { accountId: string; onClose: () =
   const handleRequestCode = async () => {
     const phone = pairPhoneInput().trim();
     if (!phone) {
-      showToast('Please enter a phone number', 'error');
+      showToast('Enter a phone number', 'error');
       return;
     }
     try {
@@ -20,13 +20,13 @@ export default function PairPhoneModal(props: { accountId: string; onClose: () =
       const data = await res.json();
       if (data.pairing_code) {
         setPairCode(data.pairing_code);
-        showToast('Pairing code generated!', 'success');
+        showToast('Pairing code generated', 'success');
       } else {
-        showToast(data.error || 'Failed to request pairing code', 'error');
+        showToast(data.error || 'Could not request a pairing code', 'error');
       }
     } catch (e: unknown) {
       const msg = e instanceof Error ? e.message : String(e);
-      showToast(`Error: ${msg}`, 'error');
+      showToast(`Could not reach Wasche: ${msg}`, 'error');
     }
   };
 
@@ -37,9 +37,7 @@ export default function PairPhoneModal(props: { accountId: string; onClose: () =
         phone.
       </p>
       <div>
-        <label class="block text-xs font-semibold uppercase tracking-wider text-[#8696a0] mb-1.5">
-          Phone Number
-        </label>
+        <label class="block text-xs font-semibold text-[#8696a0] mb-1.5">Phone number</label>
         <input
           type="text"
           class="w-full bg-[#111b21] border border-[#2a3942] rounded-xl px-3.5 py-2.5 text-sm text-[#e9edef] focus:outline-none focus:border-[#00a884]"
@@ -51,7 +49,7 @@ export default function PairPhoneModal(props: { accountId: string; onClose: () =
 
       <Show when={pairCode()}>
         <div class="p-4 bg-[#111b21] rounded-xl border border-[#00a884] text-center space-y-1">
-          <span class="text-xs text-[#8696a0] block uppercase tracking-wider">Pairing Code</span>
+          <span class="text-xs text-[#8696a0] block">Pairing code</span>
           <strong class="text-2xl font-mono text-[#00a884] tracking-widest block">
             {pairCode()}
           </strong>
@@ -72,7 +70,7 @@ export default function PairPhoneModal(props: { accountId: string; onClose: () =
           class="btn-accent h-8 px-3.5 text-xs font-medium rounded-lg cursor-pointer"
           onClick={handleRequestCode}
         >
-          Request Pairing Code
+          Request pairing code
         </button>
       </div>
     </div>

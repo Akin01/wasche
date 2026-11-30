@@ -53,7 +53,7 @@ export default function RenameModal(props: {
           disabled={!renameInput().trim()}
           onClick={handleSave}
         >
-          Save Changes
+          Save changes
         </button>
       </div>
     </div>

@@ -160,7 +160,7 @@ export function MaskedPhone(props: { value: string }) {
         type="button"
         aria-label={shown() ? undefined : 'Hidden phone number, show it'}
         aria-pressed={shown() ? 'true' : 'false'}
-        title={shown() ? 'Click to hide' : 'Click to reveal'}
+        title={shown() ? 'Hide number' : 'Show number'}
         class="outline-none focus-visible:ring-2 focus-visible:ring-[#00a884]/60"
         // Inline style: the global `button` rule would otherwise give it a background, border and size.
         style={{

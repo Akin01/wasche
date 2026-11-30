@@ -2,19 +2,9 @@ import { createSignal, createMemo, For, Show } from 'solid-js';
 import { campaigns, switchView, controlCampaign, renameCampaign, setActiveModal } from './store';
 import { Progress } from '@kobalte/core/progress';
 import { Checkbox } from '@kobalte/core/checkbox';
-import {
-  Layers,
-  Play,
-  CheckCircle,
-  Pencil,
-  Trash2,
-  Send,
-  Radio,
-  Plus,
-  Check,
-  X,
-  Search
-} from 'lucide-solid';
+import { Pencil, Trash2, Radio, Plus, Check, X, Search } from 'lucide-solid';
+
+const numberFormat = new Intl.NumberFormat();
 
 export default function CampaignsView() {
   const [selectedCampaignIds, setSelectedCampaignIds] = createSignal<number[]>([]);
@@ -34,7 +24,6 @@ export default function CampaignsView() {
     );
   });
   const activeCount = () => campaigns().filter((c) => c.status === 'running').length;
-  const completedCount = () => campaigns().filter((c) => c.status === 'completed').length;
   const totalSent = () =>
     campaigns().reduce(
       (acc, c) =>
@@ -66,8 +55,8 @@ export default function CampaignsView() {
     if (ids.length === 0) return;
     setActiveModal({
       type: 'confirm',
-      title: 'Delete Selected Campaigns',
-      message: `Are you sure you want to permanently delete ${ids.length} selected campaign(s)? All associated recipient queues and delivery logs will be deleted. This cannot be undone.`,
+      title: 'Delete selected campaigns',
+      message: `Permanently delete ${ids.length} selected campaign${ids.length === 1 ? '' : 's'}? Their recipient queues and delivery logs will be deleted too. This cannot be undone.`,
       onConfirm: async () => {
         for (const id of ids) {
           await controlCampaign(id, 'delete');
@@ -79,62 +68,17 @@ export default function CampaignsView() {
 
   return (
     <div class="space-y-6">
-      {/* Top 4 Macro Summary Cards */}
-      <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        <div class="metric-card">
-          <div class="metric-info">
-            <div class="metric-label">Total Campaigns</div>
-            <div class="metric-val text-xl font-bold text-[#e9edef]">{campaigns().length}</div>
-          </div>
-          <div class="metric-icon-wrap text-[#53bdeb]">
-            <Layers size={20} />
-          </div>
-        </div>
-
-        <div class="metric-card">
-          <div class="metric-info">
-            <div class="metric-label">Running Campaigns</div>
-            <div class="metric-val text-xl font-bold text-[#e9edef] flex items-baseline gap-1.5">
-              <span>{activeCount()}</span>
-              <span class="text-xs font-normal text-[#8696a0]">Active</span>
-            </div>
-          </div>
-          <div class="metric-icon-wrap text-[#00a884]">
-            <Play size={20} />
-          </div>
-        </div>
-
-        <div class="metric-card">
-          <div class="metric-info">
-            <div class="metric-label">Total Messages Sent</div>
-            <div class="metric-val text-xl font-bold text-[#e9edef] flex items-baseline gap-1.5">
-              <span>{totalSent()}</span>
-              <span class="text-xs font-normal text-[#8696a0]">Sent</span>
-            </div>
-          </div>
-          <div class="metric-icon-wrap text-[#00a884]">
-            <Send size={20} />
-          </div>
-        </div>
-
-        <div class="metric-card">
-          <div class="metric-info">
-            <div class="metric-label">Completed Campaigns</div>
-            <div class="metric-val text-xl font-bold text-[#e9edef]">{completedCount()}</div>
-          </div>
-          <div class="metric-icon-wrap text-[#8696a0]">
-            <CheckCircle size={20} />
-          </div>
-        </div>
-      </div>
-
-      {/* Table Header outside card: 0px left/right padding, flush with cards and table */}
+      {/* Table header: title, count and one summary line */}
       <div class="flex items-center justify-between flex-wrap gap-4 px-0">
-        <div class="flex items-center gap-2.5">
+        <div class="flex items-center gap-2.5 flex-wrap">
           <Radio size={16} class="text-[#00a884]" />
-          <h2 class="text-sm font-bold text-[#e9edef] tracking-wide">All Broadcast Campaigns</h2>
-          <span class="text-xs px-2 py-0.5 rounded-full bg-[#182229] border border-[#2a3942] text-[#8696a0] font-mono">
+          <h2 class="text-sm font-bold text-[#e9edef]">Campaigns</h2>
+          <span class="text-xs px-2 py-0.5 rounded-full bg-[#182229] border border-[#2a3942] text-[#8696a0] tabular-nums">
             {filteredCampaigns().length}
+          </span>
+          <span class="text-xs text-[#8696a0] tabular-nums">
+            <Show when={activeCount() > 0}>{numberFormat.format(activeCount())} running · </Show>
+            {numberFormat.format(totalSent())} messages sent
           </span>
         </div>
 
@@ -214,12 +158,12 @@ export default function CampaignsView() {
                   </Checkbox>
                 </th>
                 <th style={{ width: '50px' }}>#</th>
-                <th>Campaign Name</th>
-                <th>Sender Account</th>
+                <th>Campaign name</th>
+                <th>Sender account</th>
                 <th>Status</th>
-                <th style={{ 'min-width': '160px' }}>Delivery Progress</th>
-                <th>Sent / Total</th>
-                <th>Anti-Ban Delay</th>
+                <th style={{ 'min-width': '160px' }}>Delivery progress</th>
+                <th>Sent / total</th>
+                <th>Delay</th>
               </tr>
             </thead>
             <tbody>
@@ -230,9 +174,9 @@ export default function CampaignsView() {
                     <td colspan="8" class="text-center py-12 text-[#8696a0]">
                       <Show
                         when={searchQuery()}
-                        fallback="No broadcast campaigns found. Click '+ Create Campaign' to get started."
+                        fallback="No campaigns yet. Select Create to start one."
                       >
-                        No broadcast campaigns match "{searchQuery()}".
+                        No campaigns match "{searchQuery()}".
                       </Show>
                     </td>
                   </tr>
@@ -293,7 +237,7 @@ export default function CampaignsView() {
                                     padding: '0'
                                   }}
                                   class="text-[#8696a0] hover:text-[#00a884] opacity-50 group-hover:opacity-100 transition-opacity cursor-pointer p-0.5 flex items-center"
-                                  title="Rename Campaign inline"
+                                  title="Rename"
                                   onClick={(e) => {
                                     e.stopPropagation();
                                     setEditingId(c.id);
@@ -323,7 +267,7 @@ export default function CampaignsView() {
                               <button
                                 style={{ border: 'none', background: 'transparent' }}
                                 class="text-[#00a884] hover:text-[#06cf9c] cursor-pointer p-1"
-                                title="Save Name"
+                                title="Save"
                                 onClick={() => handleSaveInlineEdit(c.id)}
                               >
                                 <Check size={14} />
@@ -345,30 +289,30 @@ export default function CampaignsView() {
                         </td>
 
                         <td>
-                          <span class={`pill ${c.status}`}>{c.status}</span>
+                          <span class={`pill capitalize ${c.status}`}>{c.status}</span>
                         </td>
 
                         <td>
                           <Progress value={pct()} class="w-full">
                             <Progress.Track class="mini-progress-bar h-2 bg-[#202c33] rounded-full overflow-hidden border border-[#2a3942]">
                               <Progress.Fill
-                                class="mini-progress-fill h-full bg-linear-to-r from-[#00a884] to-[#00c49f] rounded-full transition-all"
+                                class="mini-progress-fill h-full bg-[#00a884] rounded-full transition-all"
                                 style={{ width: `${pct()}%` }}
                               />
                             </Progress.Track>
                           </Progress>
-                          <span class="text-[11px] text-[#8696a0] mt-1 block">
+                          <span class="text-[11px] text-[#8696a0] mt-1 block tabular-nums">
                             {c.sent_count}/{c.total_count} ({pct()}%)
                           </span>
                         </td>
 
                         <td>
-                          <code class="text-xs">
+                          <span class="text-xs tabular-nums">
                             {c.sent_count} / {c.total_count}
-                          </code>
+                          </span>
                           <Show when={(c.total_sent_all_runs ?? 0) > c.sent_count}>
                             <span
-                              class="text-[10px] text-[#8696a0] block font-mono mt-0.5"
+                              class="text-[11px] text-[#8696a0] block tabular-nums mt-0.5"
                               title="Total messages sent across all historical runs of this campaign"
                             >
                               {c.total_sent_all_runs} across runs

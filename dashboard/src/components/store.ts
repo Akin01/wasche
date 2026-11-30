@@ -95,6 +95,18 @@ if (typeof window !== 'undefined') {
     setActiveModal
   };
 }
+const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
+
+const ACTION_TOAST: Record<string, string> = {
+  pause: 'Campaign paused',
+  resume: 'Campaign resumed',
+  abort: 'Campaign aborted',
+  rerun: 'Campaign restarted',
+  retry_failed: 'Retrying failed recipients',
+  delete: 'Campaign deleted',
+  resend_aborted: 'Resending aborted recipients'
+};
+
 // Toast Notification
 export function showToast(message: string, type: 'success' | 'error' | 'info' = 'success') {
   const id = Math.random().toString(36).slice(2, 9);
@@ -324,10 +336,10 @@ export async function createContactGroup(
       await fetchContactGroups();
       return data.group ?? null;
     }
-    showToast(data.error || 'Failed to create group', 'error');
+    showToast(data.error || 'Could not create group', 'error');
   } catch (e: unknown) {
     const msg = e instanceof Error ? e.message : String(e);
-    showToast(`Error creating group: ${msg}`, 'error');
+    showToast(`Could not create the group: ${msg}`, 'error');
   }
   return null;
 }
@@ -345,10 +357,10 @@ export async function renameContactGroup(id: number, name: string): Promise<bool
       await Promise.all([fetchContactGroups(), refreshContactsView()]);
       return true;
     }
-    showToast(data.error || 'Failed to rename group', 'error');
+    showToast(data.error || 'Could not rename group', 'error');
   } catch (e: unknown) {
     const msg = e instanceof Error ? e.message : String(e);
-    showToast(`Error renaming group: ${msg}`, 'error');
+    showToast(`Could not rename the group: ${msg}`, 'error');
   }
   return false;
 }
@@ -367,10 +379,10 @@ export async function setContactGroupColor(id: number, color: string | null): Pr
       await Promise.all([fetchContactGroups(), refreshContactsView()]);
       return true;
     }
-    showToast(data.error || 'Failed to change group color', 'error');
+    showToast(data.error || 'Could not change group color', 'error');
   } catch (e: unknown) {
     const msg = e instanceof Error ? e.message : String(e);
-    showToast(`Error changing group color: ${msg}`, 'error');
+    showToast(`Could not change the group color: ${msg}`, 'error');
   }
   return false;
 }
@@ -389,10 +401,10 @@ export async function deleteContactGroup(id: number): Promise<boolean> {
       ]);
       return true;
     }
-    showToast(data.error || 'Failed to delete group', 'error');
+    showToast(data.error || 'Could not delete group', 'error');
   } catch (e: unknown) {
     const msg = e instanceof Error ? e.message : String(e);
-    showToast(`Error deleting group: ${msg}`, 'error');
+    showToast(`Could not delete the group: ${msg}`, 'error');
   }
   return false;
 }
@@ -407,14 +419,14 @@ export async function addContactsToGroup(groupId: number, contactIds: string[]):
     });
     const data = await res.json();
     if (res.ok && data.success) {
-      showToast(`Added ${data.added ?? contactIds.length} contact(s) to group`, 'success');
+      showToast(`Added ${plural(data.added ?? contactIds.length, 'contact')} to group`, 'success');
       await Promise.all([fetchContactGroups(), refreshContactsView()]);
       return true;
     }
-    showToast(data.error || 'Failed to assign contacts to group', 'error');
+    showToast(data.error || 'Could not assign contacts to group', 'error');
   } catch (e: unknown) {
     const msg = e instanceof Error ? e.message : String(e);
-    showToast(`Error assigning contacts: ${msg}`, 'error');
+    showToast(`Could not assign contacts: ${msg}`, 'error');
   }
   return false;
 }
@@ -432,14 +444,17 @@ export async function removeContactsFromGroup(
     });
     const data = await res.json();
     if (res.ok && data.success) {
-      showToast(`Removed ${data.removed ?? contactIds.length} contact(s) from group`, 'success');
+      showToast(
+        `Removed ${plural(data.removed ?? contactIds.length, 'contact')} from group`,
+        'success'
+      );
       await Promise.all([fetchContactGroups(), refreshContactsView()]);
       return true;
     }
-    showToast(data.error || 'Failed to remove contacts from group', 'error');
+    showToast(data.error || 'Could not remove contacts from group', 'error');
   } catch (e: unknown) {
     const msg = e instanceof Error ? e.message : String(e);
-    showToast(`Error removing contacts from group: ${msg}`, 'error');
+    showToast(`Could not remove contacts from the group: ${msg}`, 'error');
   }
   return false;
 }
@@ -460,10 +475,10 @@ export async function deleteContacts(contactIds: string[]): Promise<boolean> {
       await Promise.all([fetchContactGroups(), refreshContactsView()]);
       return true;
     }
-    showToast(data.error || 'Failed to delete contacts', 'error');
+    showToast(data.error || 'Could not delete contacts', 'error');
   } catch (e: unknown) {
     const msg = e instanceof Error ? e.message : String(e);
-    showToast(`Error deleting contacts: ${msg}`, 'error');
+    showToast(`Could not delete contacts: ${msg}`, 'error');
   }
   return false;
 }
@@ -489,7 +504,7 @@ export async function importContacts(payload: {
     });
     const data = await res.json();
     if (res.ok && data.success) {
-      showToast(`Imported ${data.imported ?? 0} contact(s)`, 'success');
+      showToast(`Imported ${plural(data.imported ?? 0, 'contact')}`, 'success');
       await Promise.all([fetchContactGroups(), refreshContactsView()]);
       return {
         imported: data.imported ?? 0,
@@ -497,10 +512,10 @@ export async function importContacts(payload: {
         group: data.group ?? null
       };
     }
-    showToast(data.error || 'Failed to import contacts', 'error');
+    showToast(data.error || 'Could not import contacts', 'error');
   } catch (e: unknown) {
     const msg = e instanceof Error ? e.message : String(e);
-    showToast(`Error importing contacts: ${msg}`, 'error');
+    showToast(`Could not import contacts: ${msg}`, 'error');
   }
   return null;
 }
@@ -568,7 +583,7 @@ export async function controlCampaign(
 
             if (conflictAccount) {
               showToast(
-                `Cannot start campaign #${id}: sender account '${conflictAccount}' is currently active in campaign #${other.id} ('${other.name}'). Pause or complete the existing campaign first.`,
+                `Could not start campaign #${id}: sender account '${conflictAccount}' is currently active in campaign #${other.id} ('${other.name}'). Pause or complete the existing campaign first.`,
                 'error'
               );
               return;
@@ -580,14 +595,14 @@ export async function controlCampaign(
     const res = await fetch(`/api/control/${id}/${action}`, { method: 'POST' });
     const data = await res.json();
     if (data.success) {
-      showToast(`Campaign action '${action}' succeeded`, 'success');
+      showToast(ACTION_TOAST[action], 'success');
       await Promise.all([fetchCampaigns(), fetchCampaignDetails(id)]);
     } else {
-      showToast(data.error || `Failed to execute ${action}`, 'error');
+      showToast(data.error || `Could not  the campaign`, 'error');
     }
   } catch (e: unknown) {
     const msg = e instanceof Error ? e.message : String(e);
-    showToast(`Network error executing ${action}: ${msg}`, 'error');
+    showToast(`Could not reach Wasche: ${msg}`, 'error');
   }
 }
 
@@ -596,15 +611,15 @@ export async function deleteCampaign(id: number) {
     const res = await fetch(`/api/control/${id}/delete`, { method: 'POST' });
     const data = await res.json();
     if (data.success) {
-      showToast('Campaign deleted successfully', 'success');
+      showToast('Campaign deleted', 'success');
       switchView('campaigns');
       await fetchCampaigns();
     } else {
-      showToast(data.error || 'Failed to delete campaign', 'error');
+      showToast(data.error || 'Could not delete campaign', 'error');
     }
   } catch (e: unknown) {
     const msg = e instanceof Error ? e.message : String(e);
-    showToast(`Network error deleting campaign: ${msg}`, 'error');
+    showToast(`Could not reach Wasche: ${msg}`, 'error');
   }
 }
 
@@ -617,15 +632,15 @@ export async function renameCampaign(id: number, newName: string) {
     });
     const data = await res.json();
     if (data.success) {
-      showToast('Campaign renamed successfully', 'success');
+      showToast('Campaign renamed', 'success');
       await Promise.all([fetchCampaigns(), fetchCampaignDetails(id)]);
       setActiveModal(null);
     } else {
-      showToast(data.error || 'Failed to rename campaign', 'error');
+      showToast(data.error || 'Could not rename campaign', 'error');
     }
   } catch (e: unknown) {
     const msg = e instanceof Error ? e.message : String(e);
-    showToast(`Error renaming campaign: ${msg}`, 'error');
+    showToast(`Could not rename the campaign: ${msg}`, 'error');
   }
 }
 
@@ -641,11 +656,11 @@ export async function updateCampaignTemplate(id: number, template: string) {
       showToast('Template body saved', 'success');
       await fetchCampaignDetails(id);
     } else {
-      showToast(data.error || 'Failed to update template', 'error');
+      showToast(data.error || 'Could not update template', 'error');
     }
   } catch (e: unknown) {
     const msg = e instanceof Error ? e.message : String(e);
-    showToast(`Error updating template: ${msg}`, 'error');
+    showToast(`Could not update the template: ${msg}`, 'error');
   }
 }
 
@@ -667,7 +682,7 @@ export async function addCampaignSender(campaignId: number, accountId: string) {
 
           if (isAll || otherIsAll || otherAccounts.includes(cleanAcc)) {
             showToast(
-              `Cannot add sender '${accountId}' to running campaign #${campaignId}: account is currently active in campaign #${other.id} ('${other.name}').`,
+              `Could not add sender '${accountId}' to running campaign #${campaignId}: account is currently active in campaign #${other.id} ('${other.name}').`,
               'error'
             );
             return;
@@ -685,11 +700,11 @@ export async function addCampaignSender(campaignId: number, accountId: string) {
       showToast(`Added sender '${accountId}'`, 'success');
       await fetchCampaignDetails(campaignId);
     } else {
-      showToast(data.error || 'Failed to add sender', 'error');
+      showToast(data.error || 'Could not add sender', 'error');
     }
   } catch (e: unknown) {
     const msg = e instanceof Error ? e.message : String(e);
-    showToast(`Error adding sender: ${msg}`, 'error');
+    showToast(`Could not add the sender: ${msg}`, 'error');
   }
 }
 
@@ -705,11 +720,11 @@ export async function removeCampaignSender(campaignId: number, accountId: string
       showToast(`Removed sender '${accountId}'`, 'success');
       await fetchCampaignDetails(campaignId);
     } else {
-      showToast(data.error || 'Failed to remove sender', 'error');
+      showToast(data.error || 'Could not remove sender', 'error');
     }
   } catch (e: unknown) {
     const msg = e instanceof Error ? e.message : String(e);
-    showToast(`Error removing sender: ${msg}`, 'error');
+    showToast(`Could not remove the sender: ${msg}`, 'error');
   }
 }
 
@@ -729,11 +744,11 @@ export async function updateCampaignDelayRange(
       showToast(`Delay range updated to ${minDelay}s – ${maxDelay}s`, 'success');
       await fetchCampaignDetails(campaignId);
     } else {
-      showToast(data.error || 'Failed to update delay range', 'error');
+      showToast(data.error || 'Could not update delay range', 'error');
     }
   } catch (e: unknown) {
     const msg = e instanceof Error ? e.message : String(e);
-    showToast(`Error updating delay range: ${msg}`, 'error');
+    showToast(`Could not update the delay range: ${msg}`, 'error');
   }
 }
 
@@ -749,15 +764,15 @@ export async function addRecipients(
     });
     const data = await res.json();
     if (data.success) {
-      showToast(`Added ${recipients.length} target contacts`, 'success');
+      showToast(`Added ${plural(recipients.length, 'recipient')}`, 'success');
       await fetchCampaignDetails(campaignId);
       setActiveModal(null);
     } else {
-      showToast(data.error || 'Failed to add contacts', 'error');
+      showToast(data.error || 'Could not add contacts', 'error');
     }
   } catch (e: unknown) {
     const msg = e instanceof Error ? e.message : String(e);
-    showToast(`Error adding recipients: ${msg}`, 'error');
+    showToast(`Could not add recipients: ${msg}`, 'error');
   }
 }
 
@@ -787,14 +802,14 @@ export async function importCampaignRecipients(
     });
     const data = await res.json();
     if (res.ok && data.success) {
-      showToast(`Imported ${data.added ?? 0} target contact(s)`, 'success');
+      showToast(`Imported ${plural(data.added ?? 0, 'recipient')}`, 'success');
       await fetchCampaignDetails(campaignId);
       return { added: data.added ?? 0, invalid: data.invalid || [], seeded: data.seeded ?? 0 };
     }
-    showToast(data.error || 'Failed to import recipients', 'error');
+    showToast(data.error || 'Could not import recipients', 'error');
   } catch (e: unknown) {
     const msg = e instanceof Error ? e.message : String(e);
-    showToast(`Error importing recipients: ${msg}`, 'error');
+    showToast(`Could not import recipients: ${msg}`, 'error');
   }
   return null;
 }
@@ -827,16 +842,18 @@ export async function deleteRecipients(campaignId: number, recipientIds: number[
     const data = await res.json();
     if (data.success && data.deleted > 0) {
       showToast(
-        recipientIds.length === 1 ? 'Recipient removed' : `Removed ${data.deleted} recipient(s)`,
+        recipientIds.length === 1
+          ? 'Recipient removed'
+          : `Removed ${plural(data.deleted, 'recipient')}`,
         'success'
       );
       await fetchCampaignDetails(campaignId);
     } else {
-      showToast(data.error || 'Failed to remove recipient(s)', 'error');
+      showToast(data.error || 'Could not remove recipients', 'error');
     }
   } catch (e: unknown) {
     const msg = e instanceof Error ? e.message : String(e);
-    showToast(`Error removing recipient: ${msg}`, 'error');
+    showToast(`Could not remove the recipient: ${msg}`, 'error');
   }
 }
 
@@ -850,11 +867,11 @@ export async function resendRecipient(campaignId: number, recipientId: number) {
       showToast('Recipient requeued for delivery', 'success');
       await fetchCampaignDetails(campaignId);
     } else {
-      showToast(data.error || 'Failed to resend recipient', 'error');
+      showToast(data.error || 'Could not resend recipient', 'error');
     }
   } catch (e: unknown) {
     const msg = e instanceof Error ? e.message : String(e);
-    showToast(`Error resending recipient: ${msg}`, 'error');
+    showToast(`Could not resend the recipient: ${msg}`, 'error');
   }
 }
 
@@ -899,15 +916,15 @@ export async function uploadCampaignAttachments(
     });
     const data = await res.json();
     if (data.success) {
-      showToast(`Attached ${files.length} file(s) to campaign`, 'success');
+      showToast(`Attached ${plural(files.length, 'file')} to campaign`, 'success');
       await fetchCampaignAttachments(campaignId);
       await fetchCampaignDetails(campaignId);
     } else {
-      showToast(data.error || 'Failed to upload attachments', 'error');
+      showToast(data.error || 'Could not upload attachments', 'error');
     }
   } catch (e) {
     const msg = e instanceof Error ? e.message : String(e);
-    showToast(`Error uploading attachments: ${msg}`, 'error');
+    showToast(`Could not upload attachments: ${msg}`, 'error');
   }
 }
 
@@ -935,11 +952,11 @@ export async function deleteCampaignAttachment(campaignId: number, fileName?: st
       await fetchCampaignAttachments(campaignId);
       await fetchCampaignDetails(campaignId);
     } else {
-      showToast(data.error || 'Failed to remove attachment', 'error');
+      showToast(data.error || 'Could not remove attachment', 'error');
     }
   } catch (e) {
     const msg = e instanceof Error ? e.message : String(e);
-    showToast(`Error removing attachment: ${msg}`, 'error');
+    showToast(`Could not remove the attachment: ${msg}`, 'error');
   }
 }
 
@@ -961,12 +978,12 @@ export async function updateAttachmentMode(
       await fetchCampaignDetails(campaignId);
       return true;
     } else {
-      showToast(data.error || 'Failed to update attachment mode', 'error');
+      showToast(data.error || 'Could not update attachment mode', 'error');
       return false;
     }
   } catch (e) {
     const msg = e instanceof Error ? e.message : String(e);
-    showToast(`Error updating attachment mode: ${msg}`, 'error');
+    showToast(`Could not update the attachment mode: ${msg}`, 'error');
     return false;
   }
 }
@@ -997,17 +1014,17 @@ export async function trimVideoAttachment(
     clearTimeout(timeoutId);
     const data = await res.json();
     if (data.success) {
-      showToast(`Trimmed video saved successfully`, 'success');
+      showToast('Video trimmed', 'success');
       await fetchCampaignAttachments(campaignId);
       await fetchCampaignDetails(campaignId);
       return true;
     } else {
-      showToast(data.error || 'Failed to trim video', 'error');
+      showToast(data.error || 'Could not trim video', 'error');
       return false;
     }
   } catch (e) {
     const msg = e instanceof Error ? e.message : String(e);
-    showToast(`Error trimming video: ${msg}`, 'error');
+    showToast(`Could not trim the video: ${msg}`, 'error');
     return false;
   }
 }
@@ -1040,12 +1057,12 @@ export async function captureVideoFrame(
       await fetchCampaignDetails(campaignId);
       return true;
     } else {
-      showToast(data.error || 'Failed to capture frame', 'error');
+      showToast(data.error || 'Could not capture frame', 'error');
       return false;
     }
   } catch (e) {
     const msg = e instanceof Error ? e.message : String(e);
-    showToast(`Error capturing frame: ${msg}`, 'error');
+    showToast(`Could not capture the frame: ${msg}`, 'error');
     return false;
   }
 }
@@ -1082,17 +1099,17 @@ export async function saveEditedPhoto(campaignId: number, fileName: string, data
     });
     const data = await res.json();
     if (data.success) {
-      showToast('Edited photo saved successfully', 'success');
+      showToast('Photo saved', 'success');
       await fetchCampaignAttachments(campaignId);
       await fetchCampaignDetails(campaignId);
       return true;
     } else {
-      showToast(data.error || 'Failed to save photo', 'error');
+      showToast(data.error || 'Could not save photo', 'error');
       return false;
     }
   } catch (e) {
     const msg = e instanceof Error ? e.message : String(e);
-    showToast(`Error saving photo: ${msg}`, 'error');
+    showToast(`Could not save the photo: ${msg}`, 'error');
     return false;
   }
 }
@@ -1115,12 +1132,12 @@ export async function setActiveAccount(id: string) {
       showToast(`Active account switched to '${id}'`, 'success');
       await fetchAccounts();
     } else {
-      showToast(data.error || 'Failed to switch active account', 'error');
+      showToast(data.error || 'Could not switch active account', 'error');
       await fetchAccounts();
     }
   } catch (e: unknown) {
     const msg = e instanceof Error ? e.message : String(e);
-    showToast(`Error setting active account: ${msg}`, 'error');
+    showToast(`Could not set the active account: ${msg}`, 'error');
     await fetchAccounts();
   }
 }
@@ -1144,11 +1161,11 @@ export async function removeAccount(id: string) {
       }
       await fetchAccounts();
     } else {
-      showToast(data.error || 'Failed to remove account', 'error');
+      showToast(data.error || 'Could not remove account', 'error');
     }
   } catch (e: unknown) {
     const msg = e instanceof Error ? e.message : String(e);
-    showToast(`Error removing account: ${msg}`, 'error');
+    showToast(`Could not remove the account: ${msg}`, 'error');
   }
 }
 
@@ -1165,11 +1182,11 @@ export async function renameAccount(oldId: string, newId: string) {
       await fetchAccounts();
       setActiveModal(null);
     } else {
-      showToast(data.error || 'Failed to rename account', 'error');
+      showToast(data.error || 'Could not rename account', 'error');
     }
   } catch (e: unknown) {
     const msg = e instanceof Error ? e.message : String(e);
-    showToast(`Error renaming account: ${msg}`, 'error');
+    showToast(`Could not rename the account: ${msg}`, 'error');
   }
 }
 
@@ -1230,14 +1247,14 @@ export async function syncContacts() {
     const res = await fetch('/api/contacts/sync', { method: 'POST' });
     const data = await res.json();
     if (data.success) {
-      showToast('Syncing contacts...', 'success');
+      showToast('Syncing contacts…', 'success');
       setTimeout(() => Promise.all([refreshContactsView(), fetchContactGroups()]), 1200);
     } else {
-      showToast(data.error || 'Failed to sync contacts', 'error');
+      showToast(data.error || 'Could not sync contacts', 'error');
     }
   } catch (e: unknown) {
     const msg = e instanceof Error ? e.message : String(e);
-    showToast(`Error syncing contacts: ${msg}`, 'error');
+    showToast(`Could not sync contacts: ${msg}`, 'error');
   }
 }
 
@@ -1250,7 +1267,7 @@ export async function updateContactName(jid: string, name: string): Promise<bool
     });
     const data = await res.json();
     if (res.ok && data.success !== false) {
-      showToast('Contact name updated successfully', 'success');
+      showToast('Contact name updated', 'success');
       const trimmed = name.trim();
       const firstName = trimmed.split(/\s+/)[0] || trimmed;
       setContacts((prev) =>
@@ -1267,12 +1284,12 @@ export async function updateContactName(jid: string, name: string): Promise<bool
       );
       return true;
     } else {
-      showToast(data.error || 'Failed to update contact name', 'error');
+      showToast(data.error || 'Could not update contact name', 'error');
       return false;
     }
   } catch (e: unknown) {
     const msg = e instanceof Error ? e.message : String(e);
-    showToast(`Error updating contact: ${msg}`, 'error');
+    showToast(`Could not update the contact: ${msg}`, 'error');
     return false;
   }
 }
