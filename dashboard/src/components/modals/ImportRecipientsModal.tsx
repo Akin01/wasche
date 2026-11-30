@@ -16,7 +16,7 @@ import {
   PreviewTable,
   createSpreadsheetSource
 } from '../import/ImportFields';
-import { ChevronDown, Download } from '../../icons';
+import { ChevronDown, Download, FileUp } from '../../icons';
 
 /** What a recipients sheet looks like: an example behind a disclosure, also offered as a CSV. */
 const SAMPLE_HEADERS = ['phone', 'name', 'invoice_no', 'amount_due'];
@@ -286,15 +286,13 @@ export default function ImportRecipientsModal(props: { campaignId: number; onClo
               </button>
               <button
                 type="button"
-                class="btn-accent h-8 px-3.5 text-xs font-medium rounded-lg cursor-pointer"
+                class="btn-accent h-8 px-3.5 text-xs font-medium rounded-lg cursor-pointer flex items-center gap-1.5"
                 disabled={!canSubmit()}
                 onClick={handleSubmit}
               >
-                {submitting()
-                  ? 'Importing...'
-                  : pending().length > 0
-                    ? `Import ${pending().length} recipient${pending().length === 1 ? '' : 's'}`
-                    : 'Import recipients'}
+                {/* The count is in the footer status beside it. */}
+                <FileUp size={13} />
+                {submitting() ? 'Importing…' : 'Import'}
               </button>
             </div>
           </div>

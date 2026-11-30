@@ -25,7 +25,7 @@ import {
   createSpreadsheetSource
 } from '../import/ImportFields';
 import { groupColor } from '../groups';
-import { FileText, Type, Users } from '../../icons';
+import { FileText, FileUp, Type, Users } from '../../icons';
 import Segmented from '../Segmented';
 import { phoneText } from '../MaskedPhone';
 
@@ -289,11 +289,13 @@ export default function ImportContactsModal(props: { onClose: () => void }) {
               </button>
               <button
                 type="button"
-                class="btn-accent h-8 px-3.5 text-xs font-medium rounded-lg cursor-pointer"
+                class="btn-accent h-8 px-3.5 text-xs font-medium rounded-lg cursor-pointer flex items-center gap-1.5"
                 disabled={!canSubmit()}
                 onClick={handleSubmit}
               >
-                {submitting() ? 'Importing...' : `Import ${pending().length} contacts`}
+                {/* The count is in the footer status beside it. */}
+                <FileUp size={13} />
+                {submitting() ? 'Importing…' : 'Import'}
               </button>
             </div>
           </div>
