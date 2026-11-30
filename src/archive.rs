@@ -117,6 +117,7 @@ CREATE TABLE IF NOT EXISTS contact_groups (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     name TEXT NOT NULL UNIQUE,
     description TEXT,
+    color TEXT,
     created_at INTEGER NOT NULL DEFAULT (strftime('%s', 'now')),
     updated_at INTEGER NOT NULL DEFAULT (strftime('%s', 'now'))
 );
@@ -286,6 +287,9 @@ pub struct ContactGroup {
     pub id: i64,
     pub name: String,
     pub description: Option<String>,
+    /// Chosen color as `#rrggbb`; `None` lets the dashboard pick one from the group id.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<String>,
     pub member_count: i64,
     pub created_at: i64,
     pub updated_at: i64,
@@ -295,6 +299,8 @@ pub struct ContactGroup {
 pub struct GroupTag {
     pub id: i64,
     pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<String>,
 }
 
 /// Result of adding or removing group members.
@@ -361,7 +367,7 @@ pub struct AddRecipientsOutcome {
 
 const GROUP_SELECT: &str = "SELECT g.id, g.name, g.description,
         (SELECT COUNT(*) FROM contact_group_members m WHERE m.group_id = g.id),
-        g.created_at, g.updated_at
+        g.created_at, g.updated_at, g.color
      FROM contact_groups g";
 
 const CONTACT_COLUMNS: &str =
@@ -456,6 +462,7 @@ impl Archive {
             "ALTER TABLE broadcast_delivery_logs ADD COLUMN sender_account TEXT",
             [],
         );
+        let _ = connection.execute("ALTER TABLE contact_groups ADD COLUMN color TEXT", []);
         let _ = connection.execute_batch(
             "CREATE TABLE IF NOT EXISTS broadcast_campaign_runs (
                 campaign_id INTEGER NOT NULL REFERENCES broadcast_campaigns(id) ON DELETE CASCADE,
@@ -2340,24 +2347,27 @@ impl Archive {
         group_by_name(&conn, name.trim())
     }
 
-    /// Creates a group. Fails with [`ArchiveError::Invalid`] for a blank name and
-    /// [`ArchiveError::Conflict`] when the name (ignoring case) is taken.
+    /// Creates a group. Fails with [`ArchiveError::Invalid`] for a blank name or a color that is
+    /// not `#rrggbb`, and [`ArchiveError::Conflict`] when the name (ignoring case) is taken.
     pub fn create_contact_group(
         &self,
         name: &str,
         description: Option<&str>,
+        color: Option<&str>,
         now: i64,
     ) -> Result<ContactGroup> {
         let conn = self.conn.lock().unwrap();
-        insert_group(&conn, name, description, now)
+        insert_group(&conn, name, description, color, now)
     }
 
-    /// Renames a group and/or replaces its description (an empty description clears it).
+    /// Renames a group, replaces its description and/or sets its color. An empty description
+    /// clears it; an empty color goes back to the automatic one.
     pub fn update_contact_group(
         &self,
         group_id: i64,
         name: Option<&str>,
         description: Option<&str>,
+        color: Option<&str>,
         now: i64,
     ) -> Result<ContactGroup> {
         let mut conn = self.conn.lock().unwrap();
@@ -2387,6 +2397,13 @@ impl Archive {
             tx.execute(
                 "UPDATE contact_groups SET description = ?1, updated_at = ?2 WHERE id = ?3",
                 params![description, now, group_id],
+            )?;
+        }
+        if let Some(raw_color) = color {
+            let color = normalize_group_color(raw_color)?;
+            tx.execute(
+                "UPDATE contact_groups SET color = ?1, updated_at = ?2 WHERE id = ?3",
+                params![color, now, group_id],
             )?;
         }
         let group = group_by_id(&tx, group_id)?.ok_or_else(|| group_not_found(group_id))?;
@@ -2577,7 +2594,7 @@ impl Archive {
                 }
                 Some(id)
             }
-            (None, Some(name)) => Some(insert_group(&tx, name, None, now)?.id),
+            (None, Some(name)) => Some(insert_group(&tx, name, None, None, now)?.id),
             (None, None) => None,
         };
 
@@ -2682,6 +2699,7 @@ fn map_group_row(row: &rusqlite::Row) -> rusqlite::Result<ContactGroup> {
         member_count: row.get(3)?,
         created_at: row.get(4)?,
         updated_at: row.get(5)?,
+        color: row.get(6)?,
     })
 }
 
@@ -2721,21 +2739,42 @@ fn validate_group_name(raw: &str) -> Result<&str> {
     Ok(name)
 }
 
+/// `#rrggbb` (the `#` is optional, case is folded) or blank for "no color chosen".
+fn normalize_group_color(raw: &str) -> Result<Option<String>> {
+    let value = raw.trim();
+    if value.is_empty() {
+        return Ok(None);
+    }
+    let hex = value.strip_prefix('#').unwrap_or(value);
+    if hex.len() != 6 || !hex.chars().all(|c| c.is_ascii_hexdigit()) {
+        return Err(ArchiveError::Invalid(format!(
+            "Group color must be a hex color like #53bdeb, got '{value}'"
+        ))
+        .into());
+    }
+    Ok(Some(format!("#{}", hex.to_ascii_lowercase())))
+}
+
 fn insert_group(
     conn: &Connection,
     name: &str,
     description: Option<&str>,
+    color: Option<&str>,
     now: i64,
 ) -> Result<ContactGroup> {
     let name = validate_group_name(name)?;
+    let color = match color {
+        Some(raw) => normalize_group_color(raw)?,
+        None => None,
+    };
     if group_by_name(conn, name)?.is_some() {
         return Err(duplicate_group(name));
     }
     let description = description.map(str::trim).filter(|d| !d.is_empty());
     conn.execute(
-        "INSERT INTO contact_groups (name, description, created_at, updated_at)
-         VALUES (?1, ?2, ?3, ?3)",
-        params![name, description, now],
+        "INSERT INTO contact_groups (name, description, color, created_at, updated_at)
+         VALUES (?1, ?2, ?3, ?4, ?4)",
+        params![name, description, color, now],
     )?;
     let id = conn.last_insert_rowid();
     group_by_id(conn, id)?.ok_or_else(|| group_not_found(id))
@@ -2793,7 +2832,7 @@ fn attach_contact_groups(conn: &Connection, contacts: &mut [Contact]) -> Result<
     for chunk in contacts.chunks(500) {
         let placeholders = vec!["?"; chunk.len()].join(", ");
         let mut stmt = conn.prepare(&format!(
-            "SELECT m.contact_id, g.id, g.name
+            "SELECT m.contact_id, g.id, g.name, g.color
              FROM contact_group_members m
              JOIN contact_groups g ON g.id = m.group_id
              WHERE m.contact_id IN ({placeholders})
@@ -2807,6 +2846,7 @@ fn attach_contact_groups(conn: &Connection, contacts: &mut [Contact]) -> Result<
                     GroupTag {
                         id: row.get(1)?,
                         name: row.get(2)?,
+                        color: row.get(3)?,
                     },
                 ))
             },
@@ -3116,19 +3156,30 @@ mod tests {
     fn test_contact_group_crud_membership_and_cascade() {
         let archive = Archive::in_memory().unwrap();
         let vip = archive
-            .create_contact_group("  VIP ", Some("Top buyers"), 100)
+            .create_contact_group("  VIP ", Some("Top buyers"), Some(" 53BDEB "), 100)
             .unwrap();
         assert_eq!(vip.name, "VIP");
         assert_eq!(vip.description.as_deref(), Some("Top buyers"));
         assert_eq!(vip.member_count, 0);
-        let alpha = archive.create_contact_group("alpha", None, 100).unwrap();
+        assert_eq!(vip.color.as_deref(), Some("#53bdeb"));
+        let alpha = archive
+            .create_contact_group("alpha", None, None, 100)
+            .unwrap();
 
         assert!(matches!(
-            archive_error(archive.create_contact_group("vip", None, 100).unwrap_err()),
+            archive_error(
+                archive
+                    .create_contact_group("vip", None, None, 100)
+                    .unwrap_err()
+            ),
             ArchiveError::Conflict(_)
         ));
         assert!(matches!(
-            archive_error(archive.create_contact_group("   ", None, 100).unwrap_err()),
+            archive_error(
+                archive
+                    .create_contact_group("   ", None, None, 100)
+                    .unwrap_err()
+            ),
             ArchiveError::Invalid(_)
         ));
 
@@ -3196,6 +3247,10 @@ mod tests {
         );
         let olivia = archive.get_contact("+447911123456").unwrap().unwrap();
         assert_eq!(group_names(&olivia), vec!["alpha", "VIP"]);
+        // Tags carry the group's color; groups without one leave it to the dashboard.
+        let tag_colors: Vec<Option<&str>> =
+            olivia.groups.iter().map(|g| g.color.as_deref()).collect();
+        assert_eq!(tag_colors, vec![None, Some("#53bdeb")]);
         let all = archive.list_contacts(None, None, None, 50, 0).unwrap();
         let created = all
             .iter()
@@ -3205,14 +3260,27 @@ mod tests {
 
         // Rename / describe, with conflict and not-found handling.
         let gold = archive
-            .update_contact_group(vip.id, Some("Gold"), Some(""), 300)
+            .update_contact_group(vip.id, Some("Gold"), Some(""), Some("#F472B6"), 300)
             .unwrap();
         assert_eq!(gold.name, "Gold");
         assert_eq!(gold.description, None);
+        assert_eq!(gold.color.as_deref(), Some("#f472b6"));
         assert!(matches!(
             archive_error(
                 archive
-                    .update_contact_group(vip.id, Some("ALPHA"), None, 300)
+                    .update_contact_group(vip.id, None, None, Some("teal"), 300)
+                    .unwrap_err()
+            ),
+            ArchiveError::Invalid(_)
+        ));
+        let auto = archive
+            .update_contact_group(vip.id, None, None, Some(""), 310)
+            .unwrap();
+        assert_eq!(auto.color, None);
+        assert!(matches!(
+            archive_error(
+                archive
+                    .update_contact_group(vip.id, Some("ALPHA"), None, None, 300)
                     .unwrap_err()
             ),
             ArchiveError::Conflict(_)
@@ -3220,7 +3288,7 @@ mod tests {
         assert!(matches!(
             archive_error(
                 archive
-                    .update_contact_group(999, Some("x"), None, 300)
+                    .update_contact_group(999, Some("x"), None, None, 300)
                     .unwrap_err()
             ),
             ArchiveError::NotFound(_)
@@ -3549,7 +3617,9 @@ mod tests {
         );
 
         // Group members become recipients with their best-known names.
-        let group = archive.create_contact_group("Leads", None, 5).unwrap();
+        let group = archive
+            .create_contact_group("Leads", None, None, 5)
+            .unwrap();
         archive
             .add_contacts_to_group(
                 group.id,

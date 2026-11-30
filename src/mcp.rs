@@ -629,6 +629,11 @@ pub struct CreateContactGroupParams {
     #[schemars(description = "Optional description of the group")]
     #[serde(default)]
     pub description: Option<String>,
+    #[schemars(
+        description = "Optional badge color as a hex value like '#53bdeb'; omitted picks one automatically"
+    )]
+    #[serde(default)]
+    pub color: Option<String>,
 }
 
 #[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
@@ -645,6 +650,11 @@ pub struct UpdateContactGroupParams {
     #[schemars(description = "Optional new description; an empty string clears it")]
     #[serde(default)]
     pub description: Option<String>,
+    #[schemars(
+        description = "Optional new badge color as a hex value like '#53bdeb'; an empty string goes back to the automatic color"
+    )]
+    #[serde(default)]
+    pub color: Option<String>,
 }
 
 #[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
@@ -2357,6 +2367,7 @@ impl WascheMcpServer {
             let body = serde_json::json!({
                 "name": params.name,
                 "description": params.description,
+                "color": params.color,
             });
             group_from_response(&self.bridge_post_json("/api/contact-groups", &body)?)?
         } else {
@@ -2364,7 +2375,12 @@ impl WascheMcpServer {
                 .as_ref()
                 .unwrap()
                 .archive()
-                .create_contact_group(&params.name, params.description.as_deref(), now_secs())
+                .create_contact_group(
+                    &params.name,
+                    params.description.as_deref(),
+                    params.color.as_deref(),
+                    now_secs(),
+                )
                 .map_err(|e| e.to_string())?
         };
         Ok(format!(
@@ -2373,13 +2389,15 @@ impl WascheMcpServer {
         ))
     }
 
-    #[tool(description = "Rename a contact group and/or change its description.")]
+    #[tool(
+        description = "Rename a contact group, change its description, and/or set its badge color."
+    )]
     pub async fn whatsapp_update_contact_group(
         &self,
         Parameters(params): Parameters<UpdateContactGroupParams>,
     ) -> Result<String, String> {
-        if params.new_name.is_none() && params.description.is_none() {
-            return Err("Provide new_name and/or description to update".to_string());
+        if params.new_name.is_none() && params.description.is_none() && params.color.is_none() {
+            return Err("Provide new_name, description and/or color to update".to_string());
         }
         let group_id = self.require_group(params.group_id, params.group_name.as_deref())?;
         let group = if self.bridge_port.is_some() {
@@ -2389,6 +2407,9 @@ impl WascheMcpServer {
             }
             if let Some(description) = &params.description {
                 body.insert("description".to_string(), description.clone().into());
+            }
+            if let Some(color) = &params.color {
+                body.insert("color".to_string(), color.clone().into());
             }
             group_from_response(&self.bridge_put_json(
                 &format!("/api/contact-groups/{}", group_id),
@@ -2403,6 +2424,7 @@ impl WascheMcpServer {
                     group_id,
                     params.new_name.as_deref(),
                     params.description.as_deref(),
+                    params.color.as_deref(),
                     now_secs(),
                 )
                 .map_err(|e| e.to_string())?

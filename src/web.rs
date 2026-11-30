@@ -2809,7 +2809,8 @@ impl WebDashboard {
                         .and_then(|v| v.as_str())
                         .unwrap_or_default();
                     let description = body.get("description").and_then(|v| v.as_str());
-                    match archive.create_contact_group(name, description, now_secs()) {
+                    let color = body.get("color").and_then(|v| v.as_str());
+                    match archive.create_contact_group(name, description, color, now_secs()) {
                         Ok(group) => json_response(
                             "200 OK",
                             &serde_json::json!({ "success": true, "group": group }),
@@ -2836,11 +2837,13 @@ impl WebDashboard {
             ("PUT" | "PATCH", []) => {
                 let body = request_json(request_str).unwrap_or_default();
                 let name = body.get("name").and_then(|v| v.as_str());
-                // `"description": null` clears the description.
+                // `"description": null` clears the description; `"color": null` (or "") goes
+                // back to the automatic color.
                 let description = body
                     .get("description")
                     .map(|v| v.as_str().unwrap_or_default());
-                match archive.update_contact_group(group_id, name, description, now_secs()) {
+                let color = body.get("color").map(|v| v.as_str().unwrap_or_default());
+                match archive.update_contact_group(group_id, name, description, color, now_secs()) {
                     Ok(group) => json_response(
                         "200 OK",
                         &serde_json::json!({ "success": true, "group": group }),
@@ -3501,7 +3504,9 @@ mod tests {
         let campaign_id = archive
             .create_campaign("sales", "Promo", "Hi {{name}}", None, 10, 20, None, 1)
             .unwrap();
-        let group = archive.create_contact_group("Leads", None, 1).unwrap();
+        let group = archive
+            .create_contact_group("Leads", None, None, 1)
+            .unwrap();
         archive
             .add_contacts_to_group(group.id, &["+14155552671".to_string()], 1)
             .unwrap();

@@ -857,6 +857,7 @@ async fn test_mcp_contact_group_tools() {
         .whatsapp_create_contact_group(Parameters(CreateContactGroupParams {
             name: "VIP Clients".to_string(),
             description: Some("Top buyers".to_string()),
+            color: None,
         }))
         .await
         .unwrap();
@@ -865,6 +866,7 @@ async fn test_mcp_contact_group_tools() {
         .whatsapp_create_contact_group(Parameters(CreateContactGroupParams {
             name: "vip clients".to_string(),
             description: None,
+            color: None,
         }))
         .await;
     assert!(duplicate.unwrap_err().contains("already exists"));
@@ -901,6 +903,7 @@ async fn test_mcp_contact_group_tools() {
             group_name: Some("VIP Clients".to_string()),
             new_name: Some("Gold".to_string()),
             description: None,
+            color: None,
         }))
         .await
         .unwrap();
@@ -1140,9 +1143,19 @@ async fn test_mcp_bridge_mode_groups_and_import() {
         .whatsapp_create_contact_group(Parameters(CreateContactGroupParams {
             name: "Resellers".to_string(),
             description: None,
+            color: Some("#06CF9C".to_string()),
         }))
         .await
         .unwrap();
+    assert_eq!(
+        archive
+            .find_contact_group_by_name("Resellers")
+            .unwrap()
+            .unwrap()
+            .color
+            .as_deref(),
+        Some("#06cf9c")
+    );
     let added = bridge
         .whatsapp_add_contacts_to_group(Parameters(members("resellers", &["+447911123456"])))
         .await
@@ -1219,9 +1232,25 @@ async fn test_mcp_bridge_mode_groups_and_import() {
             group_name: Some("Resellers".to_string()),
             new_name: Some("Partners".to_string()),
             description: Some("Channel partners".to_string()),
+            color: Some("#fb923c".to_string()),
         }))
         .await
         .unwrap();
+    let partners = archive
+        .find_contact_group_by_name("Partners")
+        .unwrap()
+        .unwrap();
+    assert_eq!(partners.color.as_deref(), Some("#fb923c"));
+    let bad_color = bridge
+        .whatsapp_update_contact_group(Parameters(UpdateContactGroupParams {
+            group_id: None,
+            group_name: Some("Partners".to_string()),
+            new_name: None,
+            description: None,
+            color: Some("orange".to_string()),
+        }))
+        .await;
+    assert!(bad_color.unwrap_err().contains("hex color"));
     let removed = bridge
         .whatsapp_remove_contacts_from_group(Parameters(members("partners", &["+447911123456"])))
         .await
