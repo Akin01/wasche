@@ -3,6 +3,7 @@ import { Checkbox } from '@kobalte/core/checkbox';
 import { deleteRecipients, setActiveModal } from '../store';
 import type { Recipient } from '../types';
 import { Search, Plus, Trash2, Check, Filter, X, RotateCw, FileUp } from '../../icons';
+import { MaskedPhone } from '../MaskedPhone';
 
 export default function CampaignContactsTab(props: {
   campaignId: number;
@@ -272,20 +273,26 @@ export default function CampaignContactsTab(props: {
                                 </div>
                               </div>
                               <strong class="text-xs text-[#e9edef]">
-                                {r.display_name || r.phone_number}
+                                {r.display_name || <MaskedPhone value={r.phone_number} />}
                               </strong>
                             </div>
                           );
                         })()}
                       </td>
                       <td>
-                        <span class="text-xs font-mono text-[#00a884]">{r.phone_number}</span>
+                        <span class="text-xs font-mono text-[#00a884]">
+                          <MaskedPhone value={r.phone_number} />
+                        </span>
                       </td>
                       <td>
                         <span class="text-xs font-mono text-[#8696a0]">
-                          {r.jid && r.jid.includes('@')
-                            ? r.jid
-                            : `${r.phone_number.replace(/\D/g, '')}@s.whatsapp.net`}
+                          <MaskedPhone
+                            value={
+                              r.jid && r.jid.includes('@')
+                                ? r.jid
+                                : `${r.phone_number.replace(/\D/g, '')}@s.whatsapp.net`
+                            }
+                          />
                         </span>
                       </td>
                     </tr>

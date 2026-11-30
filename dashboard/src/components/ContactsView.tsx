@@ -42,6 +42,7 @@ import {
   Plus,
   Trash2
 } from 'lucide-solid';
+import { MaskedPhone, phoneText } from './MaskedPhone';
 
 const contactKey = (c: Contact) => c.jid || c.id || '';
 const contactName = (c: Contact) =>
@@ -505,7 +506,7 @@ export default function ContactsView() {
                                     {opt.label}
                                   </strong>
                                   <span class="block text-[10px] text-text-muted font-mono truncate">
-                                    {opt.phone ||
+                                    {(opt.phone && phoneText(opt.phone)) ||
                                       (isAll ? 'All synced contacts' : 'WhatsApp Account')}
                                   </span>
                                 </div>
@@ -731,7 +732,7 @@ export default function ContactsView() {
                                   </div>
                                 </Show>
                                 <span class="md:hidden block text-[11px] font-mono text-accent truncate">
-                                  {displayPhone(c)}
+                                  <MaskedPhone value={displayPhone(c)} />
                                 </span>
                                 <Show when={c.business_name}>
                                   <span class="text-[10px] text-text-muted block truncate">
@@ -768,10 +769,14 @@ export default function ContactsView() {
                             </div>
                           </td>
                           <td class="hidden md:table-cell">
-                            <span class="text-xs font-mono text-accent">{displayPhone(c)}</span>
+                            <span class="text-xs font-mono text-accent">
+                              <MaskedPhone value={displayPhone(c)} />
+                            </span>
                           </td>
                           <td class="hidden 2xl:table-cell">
-                            <span class="text-xs font-mono text-text-muted">{c.jid}</span>
+                            <span class="text-xs font-mono text-text-muted">
+                              <MaskedPhone value={c.jid} />
+                            </span>
                           </td>
                           <td style={{ 'text-align': 'right' }}>
                             <div class="flex items-center justify-end gap-1.5">

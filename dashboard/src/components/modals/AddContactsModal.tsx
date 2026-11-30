@@ -19,6 +19,7 @@ import {
 import { groupChipStyle } from '../groups';
 import GroupTree from '../GroupTree';
 import { Search, Users, Smartphone, ChevronDown, Check, RefreshCw, Layers } from '../../icons';
+import { MaskedPhone, phoneText } from '../MaskedPhone';
 
 export default function AddContactsModal(props: { campaignId: number; onClose: () => void }) {
   const [selectedContactsMap, setSelectedContactsMap] = createSignal<Record<string, Contact>>({});
@@ -200,7 +201,8 @@ export default function AddContactsModal(props: { campaignId: number; onClose: (
                             {opt.label}
                           </strong>
                           <span class="block text-[10px] text-[#8696a0] font-mono truncate">
-                            {opt.phone || (isAll ? 'All synced contacts' : 'WhatsApp Account')}
+                            {(opt.phone && phoneText(opt.phone)) ||
+                              (isAll ? 'All synced contacts' : 'WhatsApp Account')}
                           </span>
                         </div>
                       </div>
@@ -388,14 +390,18 @@ export default function AddContactsModal(props: { campaignId: number; onClose: (
                           </div>
                           <div class="flex items-center gap-1.5 mt-0.5">
                             <span class="text-xs font-mono text-[#00a884]">
-                              {c.phone_number
-                                ? c.phone_number.startsWith('+')
-                                  ? c.phone_number
-                                  : `+${c.phone_number}`
-                                : c.jid.split('@')[0]}
+                              <MaskedPhone
+                                value={
+                                  c.phone_number
+                                    ? c.phone_number.startsWith('+')
+                                      ? c.phone_number
+                                      : `+${c.phone_number}`
+                                    : c.jid.split('@')[0]
+                                }
+                              />
                             </span>
                             <span class="text-[10.5px] font-mono text-[#8696a0] truncate">
-                              &bull; {c.jid}
+                              &bull; <MaskedPhone value={c.jid} />
                             </span>
                           </div>
                           <Show when={(c.groups || []).length > 0}>

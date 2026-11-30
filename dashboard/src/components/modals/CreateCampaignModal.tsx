@@ -45,6 +45,7 @@ import {
   Crop,
   Plus
 } from '../../icons';
+import { MaskedPhone } from '../MaskedPhone';
 
 export default function CreateCampaignModal(props: {
   preserveState?: boolean;
@@ -255,7 +256,11 @@ export default function CreateCampaignModal(props: {
                             {acc.account_id}
                           </span>
                           <span class="text-[10px] font-mono block mt-0.5 text-[#8696a0] truncate">
-                            {acc.phone_number ? `+${acc.phone_number}` : status()}
+                            {acc.phone_number ? (
+                              <MaskedPhone value={`+${acc.phone_number}`} />
+                            ) : (
+                              status()
+                            )}
                           </span>
                         </div>
                       </div>

@@ -27,6 +27,7 @@ import {
 } from '../import/ImportFields';
 import { groupColor } from '../groups';
 import { FileText, Users } from '../../icons';
+import { phoneText } from '../MaskedPhone';
 
 type SourceMode = 'file' | 'paste';
 type GroupMode = 'none' | 'existing' | 'new';
@@ -228,7 +229,7 @@ export default function ImportContactsModal(props: { onClose: () => void }) {
                   ...accounts().map((a) => ({
                     value: a.account_id,
                     label: a.account_id,
-                    detail: a.phone_number ? `+${a.phone_number}` : undefined
+                    detail: a.phone_number ? phoneText(`+${a.phone_number}`) : undefined
                   }))
                 ]}
               />

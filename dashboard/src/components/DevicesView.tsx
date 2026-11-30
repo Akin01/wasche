@@ -13,6 +13,7 @@ import {
   Check,
   Plus
 } from 'lucide-solid';
+import { MaskedPhone } from './MaskedPhone';
 
 export default function DevicesView() {
   return (
@@ -86,7 +87,11 @@ export default function DevicesView() {
                       <strong class="text-sm text-[#e9edef] truncate">{acc.account_id}</strong>
                     </div>
                     <div class="text-xs font-mono text-[#00a884]">
-                      {acc.phone_number ? `+${acc.phone_number}` : 'No Phone Linked'}
+                      {acc.phone_number ? (
+                        <MaskedPhone value={`+${acc.phone_number}`} />
+                      ) : (
+                        'No Phone Linked'
+                      )}
                     </div>
                   </div>
                 </div>

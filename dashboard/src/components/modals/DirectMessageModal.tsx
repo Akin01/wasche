@@ -42,6 +42,7 @@ import {
   HelpCircle,
   RefreshCw
 } from '../../icons';
+import { phoneText } from '../MaskedPhone';
 
 export default function DirectMessageModal(props: {
   preserveState?: boolean;
@@ -133,7 +134,7 @@ export default function DirectMessageModal(props: {
                     </Select.ItemLabel>
                     <span class="block text-[10px] text-[#8696a0] font-mono truncate">
                       {props.item.rawValue.phone_number
-                        ? `+${props.item.rawValue.phone_number}`
+                        ? phoneText(`+${props.item.rawValue.phone_number}`)
                         : status()}
                     </span>
                   </div>

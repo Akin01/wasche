@@ -34,6 +34,7 @@ import {
   FileText,
   History
 } from '../../icons';
+import { MaskedPhone } from '../MaskedPhone';
 
 export default function CampaignMacroCards(props: {
   campaign: Campaign;
@@ -357,7 +358,7 @@ export default function CampaignMacroCards(props: {
                                         </div>
                                         <Show when={acc.phone_number}>
                                           <div class="text-[10px] font-mono text-[#8696a0] truncate">
-                                            +{acc.phone_number}
+                                            <MaskedPhone value={`+${acc.phone_number}`} />
                                           </div>
                                         </Show>
                                       </div>
@@ -417,10 +418,16 @@ export default function CampaignMacroCards(props: {
                           </Show>
                         </div>
                         <span class="text-[11px] text-[#8696a0] font-mono block mt-0.5 truncate">
-                          {accounts().find((a) => a.account_id === props.campaign.account_id)
-                            ?.phone_number
-                            ? `+${accounts().find((a) => a.account_id === props.campaign.account_id)?.phone_number}`
-                            : 'Dedicated WhatsApp Line'}
+                          {(() => {
+                            const phone = accounts().find(
+                              (a) => a.account_id === props.campaign.account_id
+                            )?.phone_number;
+                            return phone ? (
+                              <MaskedPhone value={`+${phone}`} />
+                            ) : (
+                              'Dedicated WhatsApp Line'
+                            );
+                          })()}
                         </span>
                       </div>
                     }

@@ -11,6 +11,7 @@ import {
 } from './store';
 import { getAccountStatusState } from './types';
 import { Menu, Smartphone } from 'lucide-solid';
+import { MaskedPhone } from './MaskedPhone';
 
 export default function Header() {
   const activeAccount = () => accounts().find((a) => a.is_active) || accounts()[0];
@@ -91,7 +92,14 @@ export default function Header() {
             <Smartphone size={13} class="text-[#00a884]" />
             <span class="font-medium text-[#e9edef] truncate max-w-[160px]">
               {activeAccount()?.account_id}
-              {activeAccount()?.phone_number ? ` (+${activeAccount()?.phone_number})` : ''}
+              <Show when={activeAccount()?.phone_number}>
+                {(phone) => (
+                  <>
+                    {' ('}
+                    <MaskedPhone value={`+${phone()}`} />)
+                  </>
+                )}
+              </Show>
             </span>
             <span
               class={`w-2 h-2 rounded-full ${
