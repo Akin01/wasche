@@ -3,6 +3,7 @@ import { Checkbox } from '@kobalte/core/checkbox';
 import {
   contacts,
   contactsTotal,
+  contactsArchiveTotal,
   contactsLoading,
   contactsHasMore,
   contactsSearchQuery,
@@ -16,6 +17,7 @@ import {
   refreshContactsView,
   addContactsToGroup,
   removeContactsFromGroup,
+  createContactGroup,
   accounts,
   fetchContacts,
   syncContacts,
@@ -25,6 +27,7 @@ import {
 import { getAccountStatusState } from './types';
 import type { Contact, GroupTag } from './types';
 import { groupChipStyle, groupColor } from './groups';
+import GroupTree from './GroupTree';
 import {
   Users,
   Search,
@@ -36,30 +39,32 @@ import {
   Pencil,
   X,
   FileUp,
-  Layers,
   Plus,
   Trash2
 } from 'lucide-solid';
 
 const contactKey = (c: Contact) => c.jid || c.id || '';
+const contactName = (c: Contact) =>
+  c.full_name || c.first_name || c.push_name || c.business_name || 'Unknown contact';
+
+const MENU_CLASS =
+  'absolute left-0 top-full mt-1.5 bg-card border border-border-light rounded-xl shadow-dropdown p-1.5 z-50 min-w-56 max-h-72 overflow-y-auto animate-popover';
+const MENU_ITEM_CLASS =
+  'w-full px-2.5 py-2 text-xs! font-normal! rounded-lg! cursor-pointer flex items-center gap-2 text-text-main bg-transparent! hover:bg-[#202c33]! focus-visible:bg-[#202c33]! outline-none border-none! text-left';
+const ROW_CHECKBOX_CONTROL =
+  'w-4 h-4 rounded border border-border-light bg-card flex items-center justify-center cursor-pointer';
 
 export default function ContactsView() {
-  let searchTimer: any;
-  const handleSearch = (e: InputEvent & { currentTarget: HTMLInputElement }) => {
-    const q = e.currentTarget.value;
+  let searchTimer: number | undefined;
+  const handleSearch = (q: string) => {
     setContactsSearchQuery(q);
     clearTimeout(searchTimer);
-    searchTimer = setTimeout(() => {
+    searchTimer = window.setTimeout(() => {
       fetchContacts(q, selectedAccountForContacts(), false, selectedGroupForContacts());
     }, 250);
   };
   const [editingJid, setEditingJid] = createSignal<string | null>(null);
   const [editingName, setEditingName] = createSignal('');
-
-  const handleStartEdit = (jid: string, currentName: string) => {
-    setEditingJid(jid);
-    setEditingName(currentName);
-  };
 
   const handleSaveEdit = async (jid: string) => {
     const newName = editingName().trim();
@@ -67,10 +72,7 @@ export default function ContactsView() {
       setEditingJid(null);
       return;
     }
-    const ok = await updateContactName(jid, newName);
-    if (ok) {
-      setEditingJid(null);
-    }
+    if (await updateContactName(jid, newName)) setEditingJid(null);
   };
 
   const handleTableScroll = (e: Event) => {
@@ -92,6 +94,8 @@ export default function ContactsView() {
 
   const [selectedIds, setSelectedIds] = createSignal<string[]>([]);
   const [bulkMenu, setBulkMenu] = createSignal<'assign' | 'remove' | null>(null);
+  const [newGroupName, setNewGroupName] = createSignal('');
+  const [bulkBusy, setBulkBusy] = createSignal(false);
   let bulkMenuRef: HTMLDivElement | undefined;
 
   onSettled(() => {
@@ -106,9 +110,16 @@ export default function ContactsView() {
         setBulkMenu(null);
       }
     };
+    const handleEscape = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      setAccountDropdownOpen(false);
+      setBulkMenu(null);
+    };
     document.addEventListener('mousedown', handleOutsideClick);
+    document.addEventListener('keydown', handleEscape);
     return () => {
       document.removeEventListener('mousedown', handleOutsideClick);
+      document.removeEventListener('keydown', handleEscape);
     };
   });
 
@@ -139,10 +150,15 @@ export default function ContactsView() {
   };
 
   const handleGroupFilter = (groupId: number | null) => {
+    if (groupId === selectedGroupForContacts()) return;
     setSelectedGroupForContacts(groupId);
     setSelectedIds([]);
+    setBulkMenu(null);
     fetchContacts(contactsSearchQuery(), selectedAccountForContacts(), false, groupId);
   };
+
+  const activeGroup = () =>
+    contactGroups().find((g) => g.id === selectedGroupForContacts()) ?? null;
 
   const isAllSelected = () =>
     contacts().length > 0 && contacts().every((c) => selectedIds().includes(contactKey(c)));
@@ -162,18 +178,31 @@ export default function ContactsView() {
     return [...found.values()].sort((a, b) => a.name.localeCompare(b.name));
   };
 
-  const handleBulkAssign = async (groupId: number) => {
+  const runBulk = async (action: () => Promise<boolean>) => {
+    if (bulkBusy()) return;
     setBulkMenu(null);
-    if (await addContactsToGroup(groupId, selectedIds())) setSelectedIds([]);
+    setBulkBusy(true);
+    const ok = await action();
+    setBulkBusy(false);
+    if (ok) setSelectedIds([]);
   };
 
-  const handleBulkRemove = async (groupId: number) => {
-    setBulkMenu(null);
-    if (await removeContactsFromGroup(groupId, selectedIds())) setSelectedIds([]);
+  const assignToNewGroup = () => {
+    const name = newGroupName().trim();
+    if (!name) return;
+    runBulk(async () => {
+      const group = await createContactGroup(name);
+      if (!group) return false;
+      setNewGroupName('');
+      return addContactsToGroup(group.id, selectedIds());
+    });
   };
+
+  const hasFilters = () =>
+    contactsSearchQuery().trim() !== '' || selectedAccountForContacts() !== 'all';
 
   return (
-    <div class="space-y-6">
+    <div class="space-y-4">
       {/* Header and Controls Card */}
       <div class="card p-4 px-5 flex items-center justify-between flex-wrap gap-4">
         <div class="flex items-center gap-3">
@@ -181,35 +210,35 @@ export default function ContactsView() {
             <Users size={20} />
           </div>
           <div>
-            <h2 class="text-sm font-bold text-text-main tracking-wide">
-              WhatsApp Contacts Archive
-            </h2>
+            <h2 class="text-sm font-bold text-text-main">WhatsApp Contacts Archive</h2>
             <p class="text-xs text-text-muted">
-              Synced address book contacts and JID mappings across your linked WhatsApp accounts.
+              Synced address book contacts and imported numbers across your linked accounts.
             </p>
           </div>
         </div>
 
         <div class="flex items-center gap-2.5 flex-wrap">
-          {/* Search Input */}
           <div class="search-input-wrap">
             <Search size={14} class="search-icon" />
             <input
-              type="text"
-              placeholder="Search contacts..."
+              type="search"
+              placeholder="Search name or number"
+              aria-label="Search contacts"
               class="search-input"
               value={contactsSearchQuery()}
-              onInput={handleSearch}
+              onInput={(e) => handleSearch(e.currentTarget.value)}
             />
           </div>
 
-          {/* Account Filter */}
-          {/* Account Filter Custom Dropdown */}
+          {/* Account Filter Dropdown */}
           <div class="relative shrink-0" ref={dropdownWrapRef}>
             <button
               type="button"
+              aria-haspopup="listbox"
+              aria-expanded={accountDropdownOpen() ? 'true' : 'false'}
+              aria-label="Filter by account"
               style={{ border: '1px solid #2a3942', background: '#182229' }}
-              class="h-8 px-3 rounded-lg text-xs text-text-main flex items-center justify-between gap-2.5 cursor-pointer hover:border-accent transition-colors focus:outline-none focus:border-accent min-w-38.75"
+              class="h-8 px-3 rounded-lg text-xs text-text-main flex items-center justify-between gap-2.5 cursor-pointer hover:border-accent transition-colors focus:outline-none focus-visible:border-accent min-w-38.75"
               onClick={() => setAccountDropdownOpen(!accountDropdownOpen())}
             >
               <div class="flex items-center gap-2 truncate">
@@ -233,33 +262,34 @@ export default function ContactsView() {
             </button>
 
             <Show when={accountDropdownOpen()}>
-              <div class="absolute right-0 top-full mt-1.5 bg-card border border-border-light rounded-xl shadow-dropdown p-1.5 z-50 min-w-57.5 max-h-60 overflow-y-auto space-y-1 animate-popover">
+              <div
+                role="listbox"
+                aria-label="Accounts"
+                class="absolute right-0 top-full mt-1.5 bg-card border border-border-light rounded-xl shadow-dropdown p-1.5 z-50 min-w-57.5 max-h-60 overflow-y-auto space-y-1 animate-popover"
+              >
                 <For each={accountOptions()}>
                   {(opt) => {
                     const isSelected = () => opt.value === selectedAccountForContacts();
                     const isAll = opt.value === 'all';
                     return (
-                      <div
-                        class={`px-2.5 py-2 text-xs rounded-lg cursor-pointer flex items-center justify-between transition-colors ${
+                      <button
+                        type="button"
+                        role="option"
+                        aria-selected={isSelected() ? 'true' : 'false'}
+                        class={`w-full px-2.5 py-2 text-xs! font-normal! rounded-lg! cursor-pointer flex items-center justify-between transition-colors border-none! outline-none focus-visible:bg-[#202c33]! ${
                           isSelected()
-                            ? 'bg-[#202c33] text-accent'
-                            : 'text-text-main hover:bg-[#202c33]'
+                            ? 'bg-[#202c33]! text-accent'
+                            : 'bg-transparent! text-text-main hover:bg-[#202c33]!'
                         }`}
                         onClick={() => {
                           handleAccountChange(opt.value);
                           setAccountDropdownOpen(false);
                         }}
                       >
-                        <div class="flex items-center gap-2.5 min-w-0">
-                          {isAll ? (
-                            <div class="w-6 h-6 rounded-full bg-[#202c33] border border-border-light flex items-center justify-center text-accent shrink-0">
-                              <Users size={12} />
-                            </div>
-                          ) : (
-                            <div class="w-6 h-6 rounded-full bg-[#202c33] border border-border-light flex items-center justify-center text-[10.5px] font-bold text-accent shrink-0">
-                              {opt.label.charAt(0).toUpperCase()}
-                            </div>
-                          )}
+                        <div class="flex items-center gap-2.5 min-w-0 text-left">
+                          <div class="w-6 h-6 rounded-full bg-[#202c33] border border-border-light flex items-center justify-center text-[10.5px] font-bold text-accent shrink-0">
+                            {isAll ? <Users size={12} /> : opt.label.charAt(0).toUpperCase()}
+                          </div>
                           <div class="min-w-0">
                             <strong class="font-medium text-text-main block truncate">
                               {opt.label}
@@ -275,433 +305,504 @@ export default function ContactsView() {
                               class={`w-1.5 h-1.5 rounded-full ${
                                 opt.isOnline ? 'bg-accent' : 'bg-danger'
                               }`}
+                              title={opt.isOnline ? 'Connected' : 'Disconnected'}
                             />
                           )}
                           {isSelected() && <Check size={13} class="text-accent" />}
                         </div>
-                      </div>
+                      </button>
                     );
                   }}
                 </For>
               </div>
             </Show>
           </div>
-          {/* Sync Button */}
           <button
+            type="button"
             class="btn-secondary h-8 px-3 text-xs font-medium rounded-lg flex items-center gap-1.5 cursor-pointer"
             onClick={() => syncContacts()}
-            title="Sync WhatsApp contacts archive"
+            title="Pull address book names from linked accounts"
           >
             <RefreshCw size={13} />
             <span>Sync</span>
           </button>
-          {/* Import Button */}
-          <button
-            class="btn-accent h-8 px-3 text-xs font-medium rounded-lg flex items-center gap-1.5 cursor-pointer"
-            onClick={() => setActiveModal({ type: 'import_contacts' })}
-            title="Import contacts from CSV / Excel or pasted numbers"
-          >
-            <FileUp size={13} />
-            <span>Import Contacts</span>
-          </button>
-        </div>
-      </div>
-
-      {/* Group Filter Pills */}
-      <div class="card p-3 px-5 flex items-center gap-3">
-        <div class="flex flex-wrap items-center gap-1.5 flex-1 min-w-0">
-          <span class="text-xs text-text-muted mr-1 flex items-center gap-1 shrink-0">
-            <Layers size={12} />
-            <span>Groups:</span>
-          </span>
           <button
             type="button"
-            style={{
-              background:
-                selectedGroupForContacts() === null ? 'rgba(0,168,132,0.15)' : 'transparent',
-              border:
-                selectedGroupForContacts() === null
-                  ? '1px solid rgba(0,168,132,0.45)'
-                  : '1px solid #2a3942',
-              color: selectedGroupForContacts() === null ? '#00a884' : '#8696a0'
-            }}
-            class="h-7 px-2.5 rounded-lg text-xs font-medium cursor-pointer transition-all hover:text-text-main shrink-0"
-            onClick={() => handleGroupFilter(null)}
+            class="btn-accent h-8 px-3 text-xs font-medium rounded-lg flex items-center gap-1.5 cursor-pointer"
+            onClick={() => setActiveModal({ type: 'import_contacts' })}
           >
-            All Contacts
+            <FileUp size={13} />
+            <span>Import contacts</span>
           </button>
-          <For each={contactGroups()}>
-            {(g) => {
-              const isSelected = () => selectedGroupForContacts() === g.id;
-              return (
-                <button
-                  type="button"
-                  style={
-                    isSelected()
-                      ? groupChipStyle(g.id)
-                      : { background: 'transparent', border: '1px solid #2a3942', color: '#8696a0' }
-                  }
-                  class="h-7 px-2.5 rounded-lg text-xs font-medium cursor-pointer transition-all hover:text-text-main flex items-center gap-1.5 shrink-0"
-                  onClick={() => handleGroupFilter(g.id)}
-                >
-                  <span
-                    class="w-2 h-2 rounded-full shrink-0"
-                    style={{ background: groupColor(g.id) }}
-                  />
-                  <span>{g.name}</span>
-                  <span class="text-[10px] font-mono opacity-80">({g.member_count})</span>
-                </button>
-              );
-            }}
-          </For>
         </div>
-        <button
-          class="btn-secondary h-8 px-3 text-xs font-medium rounded-lg flex items-center gap-1.5 cursor-pointer shrink-0"
-          onClick={() => setActiveModal({ type: 'manage_groups' })}
-        >
-          <Layers size={13} />
-          <span>Manage Groups</span>
-        </button>
       </div>
 
-      {/* Contacts Table */}
-      <div class="card p-0 overflow-hidden">
-        <div class="p-3 px-5 border-b border-border flex items-center justify-between gap-3 flex-wrap text-xs text-text-muted min-h-14">
-          <Show
-            when={selectedIds().length > 0}
-            fallback={
-              <span>
-                Showing {contacts().length} of {contactsTotal()} contacts
-              </span>
-            }
-          >
-            <div class="flex items-center gap-2 flex-wrap" ref={bulkMenuRef}>
-              <span class="font-medium text-text-main">{selectedIds().length} selected</span>
-              <div class="relative">
-                <button
-                  class="btn-accent h-7 px-2.5 text-xs font-medium rounded-lg flex items-center gap-1.5 cursor-pointer"
-                  onClick={() => setBulkMenu(bulkMenu() === 'assign' ? null : 'assign')}
-                >
-                  <Plus size={12} />
-                  <span>Assign to Group</span>
-                  <ChevronDown size={12} />
-                </button>
-                <Show when={bulkMenu() === 'assign'}>
-                  <div class="absolute left-0 top-full mt-1.5 bg-card border border-border-light rounded-xl shadow-dropdown p-1.5 z-50 min-w-52 max-h-60 overflow-y-auto space-y-0.5 animate-popover">
-                    <Show
-                      when={contactGroups().length > 0}
-                      fallback={
-                        <div
-                          class="px-2.5 py-2 text-xs rounded-lg cursor-pointer text-accent hover:bg-[#202c33]"
-                          onClick={() => {
-                            setBulkMenu(null);
-                            setActiveModal({ type: 'manage_groups' });
-                          }}
-                        >
-                          No groups yet. Create one…
-                        </div>
-                      }
-                    >
-                      <For each={contactGroups()}>
-                        {(g) => (
-                          <div
-                            class="px-2.5 py-2 text-xs rounded-lg cursor-pointer flex items-center gap-2 text-text-main hover:bg-[#202c33]"
-                            onClick={() => handleBulkAssign(g.id)}
-                          >
-                            <span
-                              class="w-2 h-2 rounded-full shrink-0"
-                              style={{ background: groupColor(g.id) }}
-                            />
-                            <span class="truncate">{g.name}</span>
-                          </div>
-                        )}
-                      </For>
-                    </Show>
-                  </div>
-                </Show>
-              </div>
-              <Show when={removableGroups().length > 0}>
+      <div class="grid gap-4 lg:grid-cols-[232px_minmax(0,1fr)] items-start">
+        {/* Group tree */}
+        <aside
+          aria-label="Contact groups"
+          class="card p-2.5 flex flex-col max-h-72 lg:max-h-[calc(100vh-210px)] lg:sticky lg:top-4"
+        >
+          <GroupTree
+            groups={contactGroups()}
+            selectedId={selectedGroupForContacts()}
+            onSelect={handleGroupFilter}
+            totalCount={contactsArchiveTotal()}
+            manageable
+          />
+        </aside>
+
+        {/* Contacts Table */}
+        <section class="card p-0 overflow-hidden min-w-0" aria-label="Contacts">
+          <div class="p-3 px-5 border-b border-border flex items-center justify-between gap-3 flex-wrap text-xs text-text-muted min-h-14">
+            <Show
+              when={selectedIds().length > 0}
+              fallback={
+                <div class="flex items-center gap-2 min-w-0">
+                  <Show
+                    when={activeGroup()}
+                    fallback={<Users size={14} class="text-text-muted shrink-0" />}
+                  >
+                    {(g) => (
+                      <span
+                        class="w-2.5 h-2.5 rounded-[3px] shrink-0"
+                        style={{ background: groupColor(g().id) }}
+                      />
+                    )}
+                  </Show>
+                  <h3 class="text-sm font-semibold text-text-main truncate">
+                    {activeGroup()?.name ?? 'All contacts'}
+                  </h3>
+                  <span class="tabular-nums shrink-0">
+                    {contacts().length < contactsTotal()
+                      ? `${contacts().length} of ${contactsTotal()} shown`
+                      : `${contactsTotal()} contact${contactsTotal() === 1 ? '' : 's'}`}
+                  </span>
+                </div>
+              }
+            >
+              <div class="flex items-center gap-2 flex-wrap" ref={bulkMenuRef}>
+                <span class="font-semibold text-text-main tabular-nums">
+                  {selectedIds().length} selected
+                </span>
                 <div class="relative">
                   <button
-                    class="btn-secondary h-7 px-2.5 text-xs font-medium rounded-lg flex items-center gap-1.5 cursor-pointer"
-                    onClick={() => setBulkMenu(bulkMenu() === 'remove' ? null : 'remove')}
+                    type="button"
+                    aria-haspopup="menu"
+                    aria-expanded={bulkMenu() === 'assign' ? 'true' : 'false'}
+                    disabled={bulkBusy()}
+                    class="btn-accent h-7! px-2.5! text-xs font-medium rounded-lg flex items-center gap-1.5 cursor-pointer"
+                    onClick={() => setBulkMenu(bulkMenu() === 'assign' ? null : 'assign')}
                   >
-                    <Trash2 size={12} />
-                    <span>Remove from Group</span>
+                    <Plus size={12} />
+                    <span>Add to group</span>
                     <ChevronDown size={12} />
                   </button>
-                  <Show when={bulkMenu() === 'remove'}>
-                    <div class="absolute left-0 top-full mt-1.5 bg-card border border-border-light rounded-xl shadow-dropdown p-1.5 z-50 min-w-52 max-h-60 overflow-y-auto space-y-0.5 animate-popover">
-                      <For each={removableGroups()}>
+                  <Show when={bulkMenu() === 'assign'}>
+                    <div role="menu" aria-label="Add to group" class={MENU_CLASS}>
+                      <For each={contactGroups()}>
                         {(g) => (
-                          <div
-                            class="px-2.5 py-2 text-xs rounded-lg cursor-pointer flex items-center gap-2 text-text-main hover:bg-[#202c33]"
-                            onClick={() => handleBulkRemove(g.id)}
+                          <button
+                            type="button"
+                            role="menuitem"
+                            class={MENU_ITEM_CLASS}
+                            onClick={() => runBulk(() => addContactsToGroup(g.id, selectedIds()))}
                           >
                             <span
-                              class="w-2 h-2 rounded-full shrink-0"
+                              class="w-2 h-2 rounded-[3px] shrink-0"
                               style={{ background: groupColor(g.id) }}
                             />
-                            <span class="truncate">{g.name}</span>
-                          </div>
+                            <span class="flex-1 truncate">{g.name}</span>
+                            <span class="tabular-nums text-text-muted">{g.member_count}</span>
+                          </button>
                         )}
                       </For>
+                      <div
+                        class={`flex items-center gap-1.5 p-1 ${
+                          contactGroups().length > 0 ? 'mt-1 pt-2 border-t border-border' : ''
+                        }`}
+                      >
+                        <input
+                          class="flex-1 min-w-0 h-7 bg-[#0b141a] border border-border-light focus:border-accent rounded-md px-2 text-xs text-text-main placeholder-text-muted outline-none"
+                          placeholder="New group name"
+                          aria-label="New group name"
+                          value={newGroupName()}
+                          onInput={(e) => setNewGroupName(e.currentTarget.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter') assignToNewGroup();
+                          }}
+                        />
+                        <button
+                          type="button"
+                          class="btn-accent h-7! px-2! text-[11px] font-medium rounded-md cursor-pointer"
+                          disabled={newGroupName().trim() === ''}
+                          onClick={assignToNewGroup}
+                        >
+                          Create
+                        </button>
+                      </div>
                     </div>
                   </Show>
                 </div>
-              </Show>
-              <button
-                type="button"
-                style={{ border: 'none', background: 'transparent' }}
-                class="h-7 px-2 text-[11px] font-medium text-text-muted hover:text-danger cursor-pointer"
-                onClick={() => setSelectedIds([])}
-              >
-                Clear selection
-              </button>
-            </div>
-          </Show>
-          <Show when={contactsLoading()}>
-            <span class="text-accent flex items-center gap-1">
-              <RefreshCw size={12} class="animate-spin" /> Loading contacts...
-            </span>
-          </Show>
-        </div>
 
-        <div
-          class="table-responsive max-h-[calc(100vh-270px)] min-h-100 overflow-y-auto"
-          onScroll={handleTableScroll}
-        >
-          <table class="data-table">
-            <thead class="sticky top-0 bg-[#111b21] z-10 shadow-xs">
-              <tr>
-                <th style={{ width: '40px', 'text-align': 'center' }}>
-                  <Checkbox
-                    checked={isAllSelected()}
-                    onChange={(checked) =>
-                      setSelectedIds(checked ? contacts().map(contactKey) : [])
-                    }
-                  >
-                    <Checkbox.Input class="sr-only" />
-                    <Checkbox.Control class="w-4 h-4 rounded border border-border-light bg-card flex items-center justify-center cursor-pointer">
-                      <Checkbox.Indicator>
-                        <Check size={11} class="text-accent" />
-                      </Checkbox.Indicator>
-                    </Checkbox.Control>
-                  </Checkbox>
-                </th>
-                <th style={{ width: '50px' }}>#</th>
-                <th>Contact Name</th>
-                <th>Phone Number</th>
-                <th>WhatsApp JID</th>
-                <th style={{ 'text-align': 'right' }}>Actions</th>
-              </tr>
-            </thead>
-            <tbody>
-              <Show
-                when={contacts().length > 0}
-                fallback={
-                  <tr>
-                    <td colspan="6" class="text-center py-12 text-text-muted">
-                      {contactsLoading() ? 'Loading contacts...' : 'No contacts found.'}
-                    </td>
-                  </tr>
-                }
-              >
-                <For each={contacts()}>
-                  {(c, idx) => (
-                    <tr class={selectedIds().includes(contactKey(c)) ? 'bg-[#202c33]/40' : ''}>
-                      <td style={{ 'text-align': 'center' }}>
-                        <Checkbox
-                          checked={selectedIds().includes(contactKey(c))}
-                          onChange={(checked) => toggleSelect(contactKey(c), checked)}
+                <Show
+                  when={activeGroup()}
+                  fallback={
+                    <Show when={removableGroups().length > 0}>
+                      <div class="relative">
+                        <button
+                          type="button"
+                          aria-haspopup="menu"
+                          aria-expanded={bulkMenu() === 'remove' ? 'true' : 'false'}
+                          disabled={bulkBusy()}
+                          class="btn-secondary h-7! px-2.5! text-xs font-medium rounded-lg flex items-center gap-1.5 cursor-pointer"
+                          onClick={() => setBulkMenu(bulkMenu() === 'remove' ? null : 'remove')}
                         >
-                          <Checkbox.Input class="sr-only" />
-                          <Checkbox.Control class="w-4 h-4 rounded border border-border-light bg-card flex items-center justify-center cursor-pointer">
-                            <Checkbox.Indicator>
-                              <Check size={11} class="text-accent" />
-                            </Checkbox.Indicator>
-                          </Checkbox.Control>
-                        </Checkbox>
-                      </td>
-                      <td>
-                        <span class="text-xs text-text-muted font-mono">{idx() + 1}</span>
-                      </td>
-                      <td>
-                        <div class="flex items-center gap-2.5">
-                          <div class="relative w-8 h-8 shrink-0">
-                            <img
-                              src={
-                                c.avatar_url ||
-                                `/api/contacts/${encodeURIComponent(c.jid || c.id || '')}/avatar-image`
-                              }
-                              alt={c.full_name || 'Contact'}
-                              loading="lazy"
-                              referrerpolicy="no-referrer"
-                              class="w-8 h-8 rounded-full object-cover shrink-0 border border-border-light"
-                              onError={(e) => {
-                                e.currentTarget.style.display = 'none';
-                                const next = e.currentTarget
-                                  .nextElementSibling as HTMLElement | null;
-                                if (next) next.style.display = 'flex';
-                              }}
-                            />
-                            <div
-                              style={{ display: 'none' }}
-                              class="w-8 h-8 rounded-full bg-[#202c33] border border-border-light items-center justify-center text-xs font-bold text-accent shrink-0"
-                            >
-                              {(c.full_name || c.first_name || c.push_name || c.phone_number || 'U')
-                                .charAt(0)
-                                .toUpperCase()}
-                            </div>
+                          <Trash2 size={12} />
+                          <span>Remove from group</span>
+                          <ChevronDown size={12} />
+                        </button>
+                        <Show when={bulkMenu() === 'remove'}>
+                          <div role="menu" aria-label="Remove from group" class={MENU_CLASS}>
+                            <For each={removableGroups()}>
+                              {(g) => (
+                                <button
+                                  type="button"
+                                  role="menuitem"
+                                  class={MENU_ITEM_CLASS}
+                                  onClick={() =>
+                                    runBulk(() => removeContactsFromGroup(g.id, selectedIds()))
+                                  }
+                                >
+                                  <span
+                                    class="w-2 h-2 rounded-[3px] shrink-0"
+                                    style={{ background: groupColor(g.id) }}
+                                  />
+                                  <span class="truncate">{g.name}</span>
+                                </button>
+                              )}
+                            </For>
                           </div>
-                          <div class="flex-1 min-w-0">
+                        </Show>
+                      </div>
+                    </Show>
+                  }
+                >
+                  {(g) => (
+                    <button
+                      type="button"
+                      disabled={bulkBusy()}
+                      class="btn-secondary h-7! px-2.5! text-xs font-medium rounded-lg flex items-center gap-1.5 cursor-pointer"
+                      onClick={() => runBulk(() => removeContactsFromGroup(g().id, selectedIds()))}
+                    >
+                      <Trash2 size={12} />
+                      <span class="truncate max-w-48">Remove from {g().name}</span>
+                    </button>
+                  )}
+                </Show>
+
+                <button
+                  type="button"
+                  class="h-7 px-2 text-[11px]! font-medium text-text-muted hover:text-text-main cursor-pointer border-none! bg-transparent! rounded-md! focus-visible:ring-2 focus-visible:ring-accent/70 outline-none"
+                  onClick={() => setSelectedIds([])}
+                >
+                  Clear selection
+                </button>
+              </div>
+            </Show>
+            <Show when={contactsLoading() || bulkBusy()}>
+              <span class="text-accent flex items-center gap-1" role="status">
+                <RefreshCw size={12} class="animate-spin" />
+                {bulkBusy() ? 'Updating groups…' : 'Loading contacts…'}
+              </span>
+            </Show>
+          </div>
+
+          <div
+            class="table-responsive max-h-[calc(100vh-270px)] min-h-100 overflow-y-auto"
+            onScroll={handleTableScroll}
+          >
+            <table class="data-table">
+              <thead class="sticky top-0 bg-[#111b21] z-10 shadow-xs">
+                <tr>
+                  <th style={{ width: '40px', 'text-align': 'center' }}>
+                    <Checkbox
+                      checked={isAllSelected()}
+                      onChange={(checked) =>
+                        setSelectedIds(checked ? contacts().map(contactKey) : [])
+                      }
+                    >
+                      <Checkbox.Input class="sr-only" aria-label="Select all loaded contacts" />
+                      <Checkbox.Control class={ROW_CHECKBOX_CONTROL}>
+                        <Checkbox.Indicator>
+                          <Check size={11} class="text-accent" />
+                        </Checkbox.Indicator>
+                      </Checkbox.Control>
+                    </Checkbox>
+                  </th>
+                  <th>Contact</th>
+                  <th>Phone number</th>
+                  <th>WhatsApp JID</th>
+                  <th style={{ 'text-align': 'right' }}>
+                    <span class="sr-only">Actions</span>
+                  </th>
+                </tr>
+              </thead>
+              <tbody>
+                <Show
+                  when={contacts().length > 0}
+                  fallback={
+                    <tr>
+                      <td colspan="5" class="py-14">
+                        <div class="max-w-sm mx-auto text-center space-y-3">
+                          <Show
+                            when={!contactsLoading()}
+                            fallback={<p class="text-xs text-text-muted">Loading contacts…</p>}
+                          >
                             <Show
-                              when={editingJid() === (c.jid || c.id)}
+                              when={hasFilters()}
                               fallback={
-                                <div class="flex items-center gap-1.5 group">
-                                  <strong class="text-xs text-text-main block truncate">
-                                    {c.full_name ||
-                                      c.first_name ||
-                                      c.push_name ||
-                                      c.business_name ||
-                                      'Unknown Contact'}
-                                  </strong>
-                                  <button
-                                    type="button"
-                                    style={{
-                                      border: 'none',
-                                      background: 'transparent',
-                                      padding: '0'
-                                    }}
-                                    class="text-text-muted hover:text-accent opacity-0 group-hover:opacity-100 transition-opacity cursor-pointer p-0.5 flex items-center shrink-0"
-                                    title="Edit contact name"
-                                    onClick={() =>
-                                      handleStartEdit(
-                                        c.jid || c.id || '',
-                                        c.full_name || c.first_name || c.push_name || ''
-                                      )
-                                    }
-                                  >
-                                    <Pencil size={12} />
-                                  </button>
-                                </div>
+                                <Show
+                                  when={activeGroup()}
+                                  fallback={
+                                    <p class="text-xs text-text-muted leading-relaxed">
+                                      No contacts yet. Sync a linked account or import a spreadsheet
+                                      to fill the archive.
+                                    </p>
+                                  }
+                                >
+                                  {(g) => (
+                                    <>
+                                      <p class="text-xs text-text-muted leading-relaxed">
+                                        <strong class="text-text-main font-semibold">
+                                          {g().name}
+                                        </strong>{' '}
+                                        has no members yet. Select contacts under All contacts and
+                                        choose Add to group, or import a spreadsheet into this
+                                        group.
+                                      </p>
+                                      <button
+                                        type="button"
+                                        class="btn-secondary h-8 px-3 text-xs font-medium rounded-lg cursor-pointer"
+                                        onClick={() => handleGroupFilter(null)}
+                                      >
+                                        Show all contacts
+                                      </button>
+                                    </>
+                                  )}
+                                </Show>
                               }
                             >
-                              <div class="flex items-center gap-1.5">
-                                <input
-                                  type="text"
-                                  class="bg-[#111b21] border border-accent rounded-lg px-2 py-0.5 text-xs text-text-main focus:outline-none focus:ring-1 focus:ring-accent min-w-35"
-                                  value={editingName()}
-                                  onInput={(e) => setEditingName(e.currentTarget.value)}
-                                  onKeyDown={(e) => {
-                                    if (e.key === 'Enter') handleSaveEdit(c.jid || c.id || '');
-                                    if (e.key === 'Escape') setEditingJid(null);
-                                  }}
-                                  autofocus
-                                />
-                                <button
-                                  type="button"
-                                  style={{ border: 'none', background: 'transparent' }}
-                                  class="text-accent hover:text-[#06cf9c] cursor-pointer p-1"
-                                  title="Save Name"
-                                  onClick={() => handleSaveEdit(c.jid || c.id || '')}
-                                >
-                                  <Check size={13} />
-                                </button>
-                                <button
-                                  type="button"
-                                  style={{ border: 'none', background: 'transparent' }}
-                                  class="text-text-muted hover:text-text-main cursor-pointer p-1"
-                                  title="Cancel"
-                                  onClick={() => setEditingJid(null)}
-                                >
-                                  <X size={13} />
-                                </button>
-                              </div>
+                              <p class="text-xs text-text-muted leading-relaxed">
+                                No contacts match the current search or account filter.
+                              </p>
+                              <button
+                                type="button"
+                                class="btn-secondary h-8 px-3 text-xs font-medium rounded-lg cursor-pointer"
+                                onClick={() => {
+                                  setSelectedAccountForContacts('all');
+                                  handleSearch('');
+                                }}
+                              >
+                                Clear filters
+                              </button>
                             </Show>
-                            <Show when={c.business_name}>
-                              <span class="text-[10px] text-text-muted block truncate">
-                                {c.business_name}
-                              </span>
-                            </Show>
-                            <Show when={(c.groups || []).length > 0}>
-                              <div class="flex items-center gap-1 flex-wrap mt-1">
-                                <For each={c.groups || []}>
-                                  {(g) => (
-                                    <span
-                                      class="h-4.5 px-1.5 rounded-full text-[10px] font-medium flex items-center"
-                                      style={groupChipStyle(g.id)}
-                                    >
-                                      {g.name}
-                                    </span>
-                                  )}
-                                </For>
-                              </div>
-                            </Show>
-                          </div>
-                        </div>
-                      </td>
-                      <td>
-                        <span class="text-xs font-mono text-accent">
-                          {c.phone_number && !c.phone_number.includes('@')
-                            ? c.phone_number.startsWith('+')
-                              ? c.phone_number
-                              : `+${c.phone_number}`
-                            : 'No phone number'}
-                        </span>
-                      </td>
-                      <td>
-                        <span class="text-xs font-mono text-text-muted">{c.jid}</span>
-                      </td>
-                      <td style={{ 'text-align': 'right' }}>
-                        <div class="flex items-center justify-end gap-1.5">
-                          <button
-                            class="token-chip-btn"
-                            title="Edit Contact Name"
-                            onClick={() =>
-                              handleStartEdit(
-                                c.jid || c.id || '',
-                                c.full_name || c.first_name || c.push_name || ''
-                              )
-                            }
-                          >
-                            <Pencil size={13} />
-                          </button>
-                          <button
-                            class="token-chip-btn"
-                            title="Send Direct WhatsApp Message"
-                            onClick={() =>
-                              setActiveModal({
-                                type: 'direct_message',
-                                jid: c.jid,
-                                name: c.full_name || c.phone_number || c.jid
-                              })
-                            }
-                          >
-                            <Send size={13} />
-                          </button>
+                          </Show>
                         </div>
                       </td>
                     </tr>
-                  )}
-                </For>
-              </Show>
-            </tbody>
-          </table>
-        </div>
+                  }
+                >
+                  <For each={contacts()}>
+                    {(c) => {
+                      const key = contactKey(c);
+                      const isSelected = () => selectedIds().includes(key);
+                      return (
+                        <tr class={isSelected() ? 'bg-[#202c33]/40' : ''}>
+                          <td style={{ 'text-align': 'center' }}>
+                            <Checkbox
+                              checked={isSelected()}
+                              onChange={(checked) => toggleSelect(key, checked)}
+                            >
+                              <Checkbox.Input
+                                class="sr-only"
+                                aria-label={`Select ${contactName(c)}`}
+                              />
+                              <Checkbox.Control class={ROW_CHECKBOX_CONTROL}>
+                                <Checkbox.Indicator>
+                                  <Check size={11} class="text-accent" />
+                                </Checkbox.Indicator>
+                              </Checkbox.Control>
+                            </Checkbox>
+                          </td>
+                          <td>
+                            <div class="flex items-center gap-2.5">
+                              <div class="relative w-8 h-8 shrink-0">
+                                <img
+                                  src={
+                                    c.avatar_url ||
+                                    `/api/contacts/${encodeURIComponent(key)}/avatar-image`
+                                  }
+                                  alt=""
+                                  width="32"
+                                  height="32"
+                                  loading="lazy"
+                                  referrerpolicy="no-referrer"
+                                  class="w-8 h-8 rounded-full object-cover shrink-0 border border-border-light"
+                                  onError={(e) => {
+                                    e.currentTarget.style.display = 'none';
+                                    const next = e.currentTarget
+                                      .nextElementSibling as HTMLElement | null;
+                                    if (next) next.style.display = 'flex';
+                                  }}
+                                />
+                                <div
+                                  style={{ display: 'none' }}
+                                  aria-hidden="true"
+                                  class="w-8 h-8 rounded-full bg-[#202c33] border border-border-light items-center justify-center text-xs font-bold text-accent shrink-0"
+                                >
+                                  {(
+                                    c.full_name ||
+                                    c.first_name ||
+                                    c.push_name ||
+                                    c.phone_number ||
+                                    'U'
+                                  )
+                                    .charAt(0)
+                                    .toUpperCase()}
+                                </div>
+                              </div>
+                              <div class="flex-1 min-w-44">
+                                <Show
+                                  when={editingJid() === key}
+                                  fallback={
+                                    <strong class="text-xs text-text-main block truncate">
+                                      {contactName(c)}
+                                    </strong>
+                                  }
+                                >
+                                  <div class="flex items-center gap-1.5">
+                                    <input
+                                      type="text"
+                                      aria-label={`Name for ${contactName(c)}`}
+                                      class="bg-[#111b21] border border-accent rounded-lg px-2 py-0.5 text-xs text-text-main focus:outline-none focus:ring-1 focus:ring-accent min-w-35"
+                                      value={editingName()}
+                                      onInput={(e) => setEditingName(e.currentTarget.value)}
+                                      onKeyDown={(e) => {
+                                        if (e.key === 'Enter') handleSaveEdit(key);
+                                        if (e.key === 'Escape') setEditingJid(null);
+                                      }}
+                                      autofocus
+                                    />
+                                    <button
+                                      type="button"
+                                      aria-label="Save name"
+                                      style={{ border: 'none', background: 'transparent' }}
+                                      class="text-accent hover:text-[#06cf9c] cursor-pointer p-1"
+                                      onClick={() => handleSaveEdit(key)}
+                                    >
+                                      <Check size={13} />
+                                    </button>
+                                    <button
+                                      type="button"
+                                      aria-label="Cancel editing"
+                                      style={{ border: 'none', background: 'transparent' }}
+                                      class="text-text-muted hover:text-text-main cursor-pointer p-1"
+                                      onClick={() => setEditingJid(null)}
+                                    >
+                                      <X size={13} />
+                                    </button>
+                                  </div>
+                                </Show>
+                                <Show when={c.business_name}>
+                                  <span class="text-[10px] text-text-muted block truncate">
+                                    {c.business_name}
+                                  </span>
+                                </Show>
+                                <Show when={(c.groups || []).length > 0}>
+                                  <div class="flex items-center gap-1 flex-wrap mt-1">
+                                    <For each={c.groups || []}>
+                                      {(g) => (
+                                        <button
+                                          type="button"
+                                          class="h-4.5 px-1.5! gap-0! rounded-md! text-[10px]! font-medium flex items-center cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-accent/70"
+                                          style={groupChipStyle(g.id)}
+                                          title={`Show ${g.name}`}
+                                          onClick={() => handleGroupFilter(g.id)}
+                                        >
+                                          {g.name}
+                                        </button>
+                                      )}
+                                    </For>
+                                  </div>
+                                </Show>
+                              </div>
+                            </div>
+                          </td>
+                          <td>
+                            <span class="text-xs font-mono text-accent">
+                              {c.phone_number && !c.phone_number.includes('@')
+                                ? c.phone_number.startsWith('+')
+                                  ? c.phone_number
+                                  : `+${c.phone_number}`
+                                : 'No phone number'}
+                            </span>
+                          </td>
+                          <td>
+                            <span class="text-xs font-mono text-text-muted">{c.jid}</span>
+                          </td>
+                          <td style={{ 'text-align': 'right' }}>
+                            <div class="flex items-center justify-end gap-1.5">
+                              <button
+                                type="button"
+                                class="token-chip-btn"
+                                aria-label={`Edit name of ${contactName(c)}`}
+                                title="Edit name"
+                                onClick={() => {
+                                  setEditingName(c.full_name || c.first_name || c.push_name || '');
+                                  setEditingJid(key);
+                                }}
+                              >
+                                <Pencil size={13} />
+                              </button>
+                              <button
+                                type="button"
+                                class="token-chip-btn"
+                                aria-label={`Message ${contactName(c)}`}
+                                title="Send a direct message"
+                                onClick={() =>
+                                  setActiveModal({
+                                    type: 'direct_message',
+                                    jid: c.jid,
+                                    name: c.full_name || c.phone_number || c.jid
+                                  })
+                                }
+                              >
+                                <Send size={13} />
+                              </button>
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    }}
+                  </For>
+                </Show>
+              </tbody>
+            </table>
+          </div>
 
-        {/* Infinite Scroll Status */}
-        <Show when={contactsLoading() && contacts().length > 0}>
-          <div class="p-3 text-center text-xs text-accent flex items-center justify-center gap-1.5 border-t border-border">
-            <RefreshCw size={12} class="animate-spin" />
-            <span>Loading more contacts...</span>
-          </div>
-        </Show>
-        <Show when={!contactsHasMore() && contacts().length > 0}>
-          <div class="p-3 text-center text-xs text-text-muted border-t border-border">
-            All {contactsTotal()} contacts loaded
-          </div>
-        </Show>
+          <Show when={contactsLoading() && contacts().length > 0}>
+            <div class="p-3 text-center text-xs text-accent flex items-center justify-center gap-1.5 border-t border-border">
+              <RefreshCw size={12} class="animate-spin" />
+              <span>Loading more contacts…</span>
+            </div>
+          </Show>
+          <Show when={!contactsHasMore() && contacts().length > 0}>
+            <div class="p-3 text-center text-xs text-text-muted border-t border-border">
+              All {contactsTotal()} contacts loaded
+            </div>
+          </Show>
+        </section>
       </div>
     </div>
   );

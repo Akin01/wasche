@@ -7,6 +7,7 @@ import {
   fetchAccounts,
   fetchCampaigns,
   fetchContacts,
+  fetchContactGroups,
   pollData,
   selectedCampaignDetails,
   setSidebarCollapsed,
@@ -60,7 +61,7 @@ export default function Dashboard(props: DashboardProps) {
     }
 
     // Initial data fetch
-    Promise.all([fetchAccounts(), fetchCampaigns(), fetchContacts()]);
+    Promise.all([fetchAccounts(), fetchCampaigns(), fetchContacts(), fetchContactGroups()]);
 
     // Responsive setup
     if (window.innerWidth <= 900) {

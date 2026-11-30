@@ -154,7 +154,6 @@ export type ActiveModal =
   | { type: 'add_contacts'; campaignId: number }
   | { type: 'import_recipients'; campaignId: number }
   | { type: 'import_contacts' }
-  | { type: 'manage_groups' }
   | { type: 'create_campaign'; preserveState?: boolean }
   | { type: 'rename_campaign'; campaignId: number; currentName: string }
   | { type: 'rename_account'; accountId: string; currentName: string }

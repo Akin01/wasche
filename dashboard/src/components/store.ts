@@ -56,6 +56,8 @@ export const [selectedAccountForContacts, setSelectedAccountForContacts] =
   createSignal<string>('all');
 export const [contactsSearchQuery, setContactsSearchQuery] = createSignal<string>('');
 export const [contactGroups, setContactGroups] = createSignal<ContactGroup[]>([]);
+/** Unfiltered size of the contacts archive (sidebar badge and the group tree root). */
+export const [contactsArchiveTotal, setContactsArchiveTotal] = createSignal(0);
 export const [selectedGroupForContacts, setSelectedGroupForContacts] = createSignal<number | null>(
   null
 );
@@ -246,12 +248,20 @@ export function refreshContactsView(groupId: number | null = selectedGroupForCon
   return fetchContacts(contactsSearchQuery(), selectedAccountForContacts(), false, groupId);
 }
 
+/** Reloads the group list and the unfiltered archive size shown by the group tree. */
 export async function fetchContactGroups() {
   try {
-    const res = await fetch('/api/contact-groups');
-    if (res.ok) {
-      const data = await res.json();
+    const [groupsRes, totalRes] = await Promise.all([
+      fetch('/api/contact-groups'),
+      fetch('/api/contacts?limit=1')
+    ]);
+    if (groupsRes.ok) {
+      const data = await groupsRes.json();
       setContactGroups(data.groups || []);
+    }
+    if (totalRes.ok) {
+      const data = await totalRes.json();
+      setContactsArchiveTotal(data.total || 0);
     }
   } catch (e: unknown) {
     console.error('Error fetching contact groups', e);
@@ -1142,7 +1152,7 @@ export async function syncContacts() {
     const data = await res.json();
     if (data.success) {
       showToast('Syncing contacts...', 'success');
-      setTimeout(() => refreshContactsView(), 1200);
+      setTimeout(() => Promise.all([refreshContactsView(), fetchContactGroups()]), 1200);
     } else {
       showToast(data.error || 'Failed to sync contacts', 'error');
     }

@@ -4,7 +4,7 @@ import {
   switchView,
   campaigns,
   accounts,
-  contactsTotal,
+  contactsArchiveTotal,
   sidebarCollapsed,
   mobileSidebarOpen,
   setMobileSidebarOpen
@@ -193,7 +193,7 @@ export default function Sidebar() {
                 </div>
                 <Show when={!sidebarCollapsed()}>
                   <span class="text-[12px] font-mono px-2 py-0.5 rounded-full bg-[#202c33] text-[#8696a0]">
-                    {contactsTotal()}
+                    {contactsArchiveTotal()}
                   </span>
                 </Show>
               </a>
@@ -201,7 +201,7 @@ export default function Sidebar() {
             <Show when={sidebarCollapsed()}>
               <Tooltip.Portal>
                 <Tooltip.Content class="bg-[#182229] border border-[#2a3942] text-xs px-2.5 py-1 rounded-lg text-[#e9edef] z-50 shadow-xl">
-                  Contacts ({contactsTotal()})
+                  Contacts ({contactsArchiveTotal()})
                 </Tooltip.Content>
               </Tooltip.Portal>
             </Show>

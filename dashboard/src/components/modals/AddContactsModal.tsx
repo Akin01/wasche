@@ -9,13 +9,15 @@ import {
   contactsLoading,
   contactsHasMore,
   contactGroups,
+  contactsArchiveTotal,
   fetchContactGroups,
   fetchContacts,
   selectedCampaignDetails,
   addRecipients,
   addGroupToCampaign
 } from '../store';
-import { groupColor, groupChipStyle } from '../groups';
+import { groupChipStyle } from '../groups';
+import GroupTree from '../GroupTree';
 import { Search, Users, Smartphone, ChevronDown, Check, RefreshCw, Layers } from '../../icons';
 
 export default function AddContactsModal(props: { campaignId: number; onClose: () => void }) {
@@ -131,8 +133,9 @@ export default function AddContactsModal(props: { campaignId: number; onClose: (
           <Search size={14} class="search-icon" />
           <input
             type="text"
-            placeholder="Search contacts archive by name, phone, or JID..."
-            class="search-input"
+            placeholder="Search name, number or JID"
+            class="search-input w-full!"
+            aria-label="Search contacts"
             value={contactSearchFilter()}
             onInput={(e) => onSearchInput(e.currentTarget.value)}
           />
@@ -220,247 +223,220 @@ export default function AddContactsModal(props: { campaignId: number; onClose: (
         </div>
       </div>
 
-      {/* Group Filter Pills */}
-      <Show when={contactGroups().length > 0}>
-        <div class="flex flex-wrap items-center gap-1.5">
-          <span class="text-xs text-[#8696a0] mr-1 flex items-center gap-1 shrink-0">
-            <Layers size={11} />
-            <span>Group:</span>
-          </span>
-          <button
-            type="button"
-            style={{
-              background: selectedGroupFilter() === null ? 'rgba(0,168,132,0.15)' : 'transparent',
-              border:
-                selectedGroupFilter() === null
-                  ? '1px solid rgba(0,168,132,0.45)'
-                  : '1px solid #2a3942',
-              color: selectedGroupFilter() === null ? '#00a884' : '#8696a0'
-            }}
-            class="h-7 px-2.5 rounded-lg text-xs font-medium cursor-pointer transition-all hover:text-[#e9edef] shrink-0"
-            onClick={() => onGroupSelect(null)}
-          >
-            All Contacts
-          </button>
-          <For each={contactGroups()}>
-            {(g) => (
-              <button
-                type="button"
-                style={
-                  selectedGroupFilter() === g.id
-                    ? groupChipStyle(g.id)
-                    : { background: 'transparent', border: '1px solid #2a3942', color: '#8696a0' }
-                }
-                class="h-7 px-2.5 rounded-lg text-xs font-medium cursor-pointer transition-all hover:text-[#e9edef] flex items-center gap-1.5 shrink-0"
-                onClick={() => onGroupSelect(g.id)}
-              >
-                <span
-                  class="w-2 h-2 rounded-full shrink-0"
-                  style={{ background: groupColor(g.id) }}
-                />
-                <span>{g.name}</span>
-                <span class="text-[10px] font-mono opacity-80">({g.member_count})</span>
-              </button>
-            )}
-          </For>
-        </div>
-      </Show>
-
-      {/* Quick Action & Count Strip */}
-      <div class="flex items-center justify-between text-xs px-1 text-[#8696a0]">
-        <div class="flex items-center gap-2">
-          <span>
-            Showing {contacts().length} of {contactsTotal()} contacts
-          </span>
-          <Show when={contactsLoading()}>
-            <span class="text-[#00a884] flex items-center gap-1 text-[11px]">
-              <RefreshCw size={11} class="animate-spin" /> Loading...
-            </span>
-          </Show>
-        </div>
-        <div class="flex items-center gap-2">
-          <Show when={activeGroup()}>
-            {(group) => (
-              <button
-                type="button"
-                class="btn-accent h-7 px-2.5 text-xs font-medium rounded-lg flex items-center gap-1.5 cursor-pointer"
-                disabled={queueingGroup() || group().member_count === 0}
-                title={`Queue every member of "${group().name}" into this campaign`}
-                onClick={handleQueueGroup}
-              >
-                <Layers size={12} />
-                <span>
-                  {queueingGroup()
-                    ? 'Queueing...'
-                    : `Select All in Group (${group().member_count})`}
-                </span>
-              </button>
-            )}
-          </Show>
-          <button
-            type="button"
-            style={{ border: '1px solid #2a3942', background: '#182229' }}
-            class="h-7 px-2.5 text-xs font-medium rounded-lg flex items-center gap-1.5 cursor-pointer hover:border-[#00a884] hover:text-[#00a884] text-[#e9edef] transition-colors select-none"
-            onClick={toggleSelectAll}
-          >
-            <Check size={12} class={isAllSelected() ? 'text-[#00a884]' : 'text-[#8696a0]'} />
-            <span>{isAllSelected() ? 'Deselect All' : 'Select All'}</span>
-          </button>
-        </div>
-      </div>
-
-      {/* Contacts Infinite Scroll List */}
-      <div
-        class="max-h-[350px] overflow-y-auto border border-[#2a3942] rounded-xl divide-y divide-[#2a3942]/50 bg-[#111b21]"
-        onScroll={handleScroll}
-      >
-        <Show
-          when={contacts().length > 0}
-          fallback={
-            <div class="text-center py-12 text-[#8696a0] text-xs">
-              {contactsLoading() ? 'Loading contacts from archive...' : 'No contacts found.'}
-            </div>
-          }
+      <div class="grid gap-3 sm:grid-cols-[210px_minmax(0,1fr)] items-start">
+        <aside
+          aria-label="Filter by group"
+          class="rounded-xl border border-[#2a3942] bg-[#111b21] p-2 flex flex-col max-h-48 sm:max-h-[min(470px,58vh)]"
         >
-          <For each={contacts()}>
-            {(c) => {
-              const isAlreadyAdded = () => {
-                const existing = selectedCampaignDetails()?.recent_recipients || [];
-                return existing.some(
-                  (r) =>
-                    (r.jid && r.jid === c.jid) ||
-                    (r.phone_number && c.phone_number && r.phone_number === c.phone_number) ||
-                    (r.phone_number && c.jid && c.jid.startsWith(r.phone_number.replace(/\D/g, '')))
-                );
-              };
-              const isSelected = () => !!selectedContactsMap()[c.jid];
-              return (
-                <div
-                  class={`p-2.5 px-3 flex items-center justify-between text-xs transition-colors ${
-                    isAlreadyAdded()
-                      ? 'opacity-40 cursor-not-allowed bg-[#141f26]'
-                      : isSelected()
-                        ? 'bg-[#202c33]/40 hover:bg-[#202c33]/80 cursor-pointer'
-                        : 'hover:bg-[#202c33]/80 cursor-pointer'
-                  }`}
-                  onClick={() => {
-                    if (isAlreadyAdded()) return;
-                    const map = { ...selectedContactsMap() };
-                    if (map[c.jid]) {
-                      delete map[c.jid];
-                    } else {
-                      map[c.jid] = c;
-                    }
-                    setSelectedContactsMap(map);
-                  }}
-                >
-                  <div class="flex items-center gap-3 min-w-0">
-                    <Show
-                      when={!isAlreadyAdded()}
-                      fallback={
-                        <span class="text-[10px] text-[#8696a0] bg-[#182229] border border-[#2a3942] px-1.5 py-0.5 rounded-full font-medium shrink-0">
-                          Added
-                        </span>
-                      }
-                    >
-                      <Checkbox checked={isSelected()} onChange={() => {}}>
-                        <Checkbox.Input class="sr-only" />
-                        <Checkbox.Control class="w-4 h-4 rounded border border-[#2a3942] bg-[#182229] flex items-center justify-center shrink-0">
-                          <Checkbox.Indicator>
-                            <Check size={11} class="text-[#00a884]" />
-                          </Checkbox.Indicator>
-                        </Checkbox.Control>
-                      </Checkbox>
-                    </Show>
+          <GroupTree
+            groups={contactGroups()}
+            selectedId={selectedGroupFilter()}
+            onSelect={onGroupSelect}
+            totalCount={contactsArchiveTotal()}
+            emptyHint="No groups yet. Create groups on the Contacts page."
+          />
+        </aside>
 
-                    {/* Profile Picture / Avatar with Lazy Loading & Fallback */}
-                    <div class="relative w-8 h-8 shrink-0">
-                      <img
-                        src={
-                          c.avatar_url ||
-                          `/api/contacts/${encodeURIComponent(c.jid || c.id || '')}/avatar-image`
-                        }
-                        alt={c.full_name || 'Contact'}
-                        loading="lazy"
-                        referrerpolicy="no-referrer"
-                        class="w-8 h-8 rounded-full object-cover border border-[#2a3942] shrink-0"
-                        onError={(e) => {
-                          e.currentTarget.style.display = 'none';
-                          const next = e.currentTarget.nextElementSibling as HTMLElement | null;
-                          if (next) next.style.display = 'flex';
-                        }}
-                      />
-                      <div
-                        style={{ display: 'none' }}
-                        class="w-8 h-8 rounded-full bg-[#202c33] border border-[#2a3942] items-center justify-center text-xs font-bold text-[#00a884] shrink-0"
-                      >
-                        {(c.full_name || c.first_name || c.push_name || c.phone_number || 'U')
-                          .charAt(0)
-                          .toUpperCase()}
-                      </div>
-                    </div>
+        <div class="min-w-0 space-y-2.5">
+          {/* Quick Action & Count Strip */}
+          <div class="flex items-center justify-between gap-2 flex-wrap text-xs px-1 text-[#8696a0]">
+            <div class="flex items-center gap-2">
+              <span>
+                Showing {contacts().length} of {contactsTotal()} contacts
+              </span>
+              <Show when={contactsLoading()}>
+                <span class="text-[#00a884] flex items-center gap-1 text-[11px]">
+                  <RefreshCw size={11} class="animate-spin" /> Loading...
+                </span>
+              </Show>
+            </div>
+            <div class="flex items-center gap-2">
+              <Show when={activeGroup()}>
+                {(group) => (
+                  <button
+                    type="button"
+                    class="btn-accent h-7 px-2.5 text-xs font-medium rounded-lg flex items-center gap-1.5 cursor-pointer"
+                    disabled={queueingGroup() || group().member_count === 0}
+                    title={`Queue every member of "${group().name}" into this campaign`}
+                    onClick={handleQueueGroup}
+                  >
+                    <Layers size={12} />
+                    <span>
+                      {queueingGroup()
+                        ? 'Queueing...'
+                        : `Add whole group (${group().member_count})`}
+                    </span>
+                  </button>
+                )}
+              </Show>
+              <button
+                type="button"
+                style={{ border: '1px solid #2a3942', background: '#182229' }}
+                class="h-7 px-2.5 text-xs font-medium rounded-lg flex items-center gap-1.5 cursor-pointer hover:border-[#00a884] hover:text-[#00a884] text-[#e9edef] transition-colors select-none"
+                onClick={toggleSelectAll}
+              >
+                <Check size={12} class={isAllSelected() ? 'text-[#00a884]' : 'text-[#8696a0]'} />
+                <span>{isAllSelected() ? 'Deselect loaded' : 'Select loaded'}</span>
+              </button>
+            </div>
+          </div>
 
-                    {/* Name and Phone Details */}
-                    <div class="min-w-0">
-                      <div class="flex items-center gap-2">
-                        <strong class="text-xs text-[#e9edef] block truncate">
-                          {c.full_name || c.first_name || c.push_name || 'Unknown Contact'}
-                        </strong>
-                        <Show when={c.business_name}>
-                          <span class="text-[10px] text-[#8696a0] px-1.5 py-0.2 rounded bg-[#202c33] border border-[#2a3942] shrink-0">
-                            {c.business_name}
-                          </span>
-                        </Show>
-                      </div>
-                      <div class="flex items-center gap-1.5 mt-0.5">
-                        <span class="text-xs font-mono text-[#00a884]">
-                          {c.phone_number
-                            ? c.phone_number.startsWith('+')
-                              ? c.phone_number
-                              : `+${c.phone_number}`
-                            : c.jid.split('@')[0]}
-                        </span>
-                        <span class="text-[10.5px] font-mono text-[#8696a0] truncate">
-                          &bull; {c.jid}
-                        </span>
-                      </div>
-                      <Show when={(c.groups || []).length > 0}>
-                        <div class="flex items-center gap-1 flex-wrap mt-1">
-                          <For each={c.groups || []}>
-                            {(g) => (
-                              <span
-                                class="h-4.5 px-1.5 rounded-full text-[10px] font-medium flex items-center"
-                                style={groupChipStyle(g.id)}
-                              >
-                                {g.name}
-                              </span>
-                            )}
-                          </For>
-                        </div>
-                      </Show>
-                    </div>
-                  </div>
+          {/* Contacts Infinite Scroll List */}
+          <div
+            class="max-h-[min(420px,52vh)] overflow-y-auto border border-[#2a3942] rounded-xl divide-y divide-[#2a3942]/50 bg-[#111b21]"
+            onScroll={handleScroll}
+          >
+            <Show
+              when={contacts().length > 0}
+              fallback={
+                <div class="text-center py-12 text-[#8696a0] text-xs">
+                  {contactsLoading() ? 'Loading contacts from archive...' : 'No contacts found.'}
                 </div>
-              );
-            }}
-          </For>
-        </Show>
+              }
+            >
+              <For each={contacts()}>
+                {(c) => {
+                  const isAlreadyAdded = () => {
+                    const existing = selectedCampaignDetails()?.recent_recipients || [];
+                    return existing.some(
+                      (r) =>
+                        (r.jid && r.jid === c.jid) ||
+                        (r.phone_number && c.phone_number && r.phone_number === c.phone_number) ||
+                        (r.phone_number &&
+                          c.jid &&
+                          c.jid.startsWith(r.phone_number.replace(/\D/g, '')))
+                    );
+                  };
+                  const isSelected = () => !!selectedContactsMap()[c.jid];
+                  return (
+                    <div
+                      class={`p-2.5 px-3 flex items-center justify-between text-xs transition-colors ${
+                        isAlreadyAdded()
+                          ? 'opacity-40 cursor-not-allowed bg-[#141f26]'
+                          : isSelected()
+                            ? 'bg-[#202c33]/40 hover:bg-[#202c33]/80 cursor-pointer'
+                            : 'hover:bg-[#202c33]/80 cursor-pointer'
+                      }`}
+                      onClick={() => {
+                        if (isAlreadyAdded()) return;
+                        const map = { ...selectedContactsMap() };
+                        if (map[c.jid]) {
+                          delete map[c.jid];
+                        } else {
+                          map[c.jid] = c;
+                        }
+                        setSelectedContactsMap(map);
+                      }}
+                    >
+                      <div class="flex items-center gap-3 min-w-0">
+                        <Show
+                          when={!isAlreadyAdded()}
+                          fallback={
+                            <span class="text-[10px] text-[#8696a0] bg-[#182229] border border-[#2a3942] px-1.5 py-0.5 rounded-full font-medium shrink-0">
+                              Added
+                            </span>
+                          }
+                        >
+                          <Checkbox checked={isSelected()} onChange={() => {}}>
+                            <Checkbox.Input class="sr-only" />
+                            <Checkbox.Control class="w-4 h-4 rounded border border-[#2a3942] bg-[#182229] flex items-center justify-center shrink-0">
+                              <Checkbox.Indicator>
+                                <Check size={11} class="text-[#00a884]" />
+                              </Checkbox.Indicator>
+                            </Checkbox.Control>
+                          </Checkbox>
+                        </Show>
 
-        {/* Infinite Scroll Indicator at Bottom */}
-        <Show when={contactsLoading() && contacts().length > 0}>
-          <div class="p-3 text-center text-xs text-[#00a884] flex items-center justify-center gap-1.5">
-            <RefreshCw size={12} class="animate-spin" /> Loading more contacts...
+                        {/* Profile Picture / Avatar with Lazy Loading & Fallback */}
+                        <div class="relative w-8 h-8 shrink-0">
+                          <img
+                            src={
+                              c.avatar_url ||
+                              `/api/contacts/${encodeURIComponent(c.jid || c.id || '')}/avatar-image`
+                            }
+                            alt={c.full_name || 'Contact'}
+                            loading="lazy"
+                            referrerpolicy="no-referrer"
+                            class="w-8 h-8 rounded-full object-cover border border-[#2a3942] shrink-0"
+                            onError={(e) => {
+                              e.currentTarget.style.display = 'none';
+                              const next = e.currentTarget.nextElementSibling as HTMLElement | null;
+                              if (next) next.style.display = 'flex';
+                            }}
+                          />
+                          <div
+                            style={{ display: 'none' }}
+                            class="w-8 h-8 rounded-full bg-[#202c33] border border-[#2a3942] items-center justify-center text-xs font-bold text-[#00a884] shrink-0"
+                          >
+                            {(c.full_name || c.first_name || c.push_name || c.phone_number || 'U')
+                              .charAt(0)
+                              .toUpperCase()}
+                          </div>
+                        </div>
+
+                        {/* Name and Phone Details */}
+                        <div class="min-w-0">
+                          <div class="flex items-center gap-2">
+                            <strong class="text-xs text-[#e9edef] block truncate">
+                              {c.full_name || c.first_name || c.push_name || 'Unknown Contact'}
+                            </strong>
+                            <Show when={c.business_name}>
+                              <span class="text-[10px] text-[#8696a0] px-1.5 py-0.2 rounded bg-[#202c33] border border-[#2a3942] shrink-0">
+                                {c.business_name}
+                              </span>
+                            </Show>
+                          </div>
+                          <div class="flex items-center gap-1.5 mt-0.5">
+                            <span class="text-xs font-mono text-[#00a884]">
+                              {c.phone_number
+                                ? c.phone_number.startsWith('+')
+                                  ? c.phone_number
+                                  : `+${c.phone_number}`
+                                : c.jid.split('@')[0]}
+                            </span>
+                            <span class="text-[10.5px] font-mono text-[#8696a0] truncate">
+                              &bull; {c.jid}
+                            </span>
+                          </div>
+                          <Show when={(c.groups || []).length > 0}>
+                            <div class="flex items-center gap-1 flex-wrap mt-1">
+                              <For each={c.groups || []}>
+                                {(g) => (
+                                  <span
+                                    class="h-4.5 px-1.5 rounded-md text-[10px] font-medium flex items-center"
+                                    style={groupChipStyle(g.id)}
+                                  >
+                                    {g.name}
+                                  </span>
+                                )}
+                              </For>
+                            </div>
+                          </Show>
+                        </div>
+                      </div>
+                    </div>
+                  );
+                }}
+              </For>
+            </Show>
+
+            {/* Infinite Scroll Indicator at Bottom */}
+            <Show when={contactsLoading() && contacts().length > 0}>
+              <div class="p-3 text-center text-xs text-[#00a884] flex items-center justify-center gap-1.5">
+                <RefreshCw size={12} class="animate-spin" /> Loading more contacts...
+              </div>
+            </Show>
+            <Show when={!contactsHasMore() && contacts().length > 0}>
+              <div class="p-2.5 text-center text-[11px] text-[#8696a0] border-t border-[#2a3942]/30">
+                All {contactsTotal()} contacts loaded
+              </div>
+            </Show>
           </div>
-        </Show>
-        <Show when={!contactsHasMore() && contacts().length > 0}>
-          <div class="p-2.5 text-center text-[11px] text-[#8696a0] border-t border-[#2a3942]/30">
-            All {contactsTotal()} contacts loaded
-          </div>
-        </Show>
+        </div>
       </div>
 
       {/* Modal Footer */}
-      <div class="flex justify-between items-center pt-3 border-t border-[#222d34]">
+      <div class="modal-footer flex justify-between items-center">
         <div class="flex items-center gap-2">
           <span class="text-xs font-medium text-[#e9edef]">{selectedCount()} selected</span>
           <Show when={selectedCount() > 0}>
@@ -506,7 +482,7 @@ export default function AddContactsModal(props: { campaignId: number; onClose: (
               addRecipients(props.campaignId, recipientsPayload);
             }}
           >
-            Add {selectedCount()} Contacts
+            Add {selectedCount()} contact{selectedCount() === 1 ? '' : 's'}
           </button>
         </div>
       </div>

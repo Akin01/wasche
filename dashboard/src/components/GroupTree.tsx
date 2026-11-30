@@ -1,0 +1,463 @@
+import { createSignal, Show, For } from 'solid-js';
+import type { ContactGroup } from './types';
+import { createContactGroup, deleteContactGroup, renameContactGroup } from './store';
+import { groupColor } from './groups';
+import { Check, ChevronDown, Pencil, Plus, Trash2, Users, X } from '../icons';
+
+const OPEN_STORAGE_KEY = 'wasche_group_tree_open';
+const ROOT_KEY = 'all';
+const groupKey = (id: number) => `g:${id}`;
+
+function readOpenState(): boolean {
+  try {
+    return localStorage.getItem(OPEN_STORAGE_KEY) !== '0';
+  } catch {
+    return true;
+  }
+}
+
+const ROW_CLASS =
+  'w-full flex items-center gap-2 h-8 px-2 rounded-lg text-xs text-left cursor-pointer outline-none transition-colors focus-visible:ring-2 focus-visible:ring-accent/70';
+const ICON_BTN_CLASS =
+  'w-6 h-6 p-0! shrink-0 rounded-md! flex items-center justify-center text-text-muted hover:text-text-main bg-transparent! hover:bg-[#2a3942]! border-none! cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-accent/70';
+const INPUT_CLASS =
+  'flex-1 min-w-0 h-7 bg-[#0b141a] border border-accent rounded-md px-2 text-xs text-text-main placeholder-text-muted outline-none';
+
+/**
+ * Contact groups as a two-level tree: "All contacts" at the root, each group a leaf.
+ * Implements the WAI-ARIA tree pattern (roving tabindex, arrow keys, Home/End).
+ * With `manageable`, groups can be created, renamed and deleted in place.
+ */
+export default function GroupTree(props: {
+  groups: ContactGroup[];
+  selectedId: number | null;
+  onSelect: (id: number | null) => void;
+  totalCount: number;
+  manageable?: boolean;
+  emptyHint?: string;
+}) {
+  const [open, setOpen] = createSignal(readOpenState());
+  const [focusKey, setFocusKey] = createSignal<string | null>(null);
+  const [creating, setCreating] = createSignal(false);
+  const [newName, setNewName] = createSignal('');
+  const [renamingId, setRenamingId] = createSignal<number | null>(null);
+  const [renameValue, setRenameValue] = createSignal('');
+  const [confirmDeleteId, setConfirmDeleteId] = createSignal<number | null>(null);
+  const [busy, setBusy] = createSignal(false);
+  let treeRef: HTMLUListElement | undefined;
+
+  /** The one item that is reachable with Tab: the last focused item, else the selection. */
+  const tabStop = () => {
+    const key = focusKey();
+    const visible = visibleKeys();
+    if (key && visible.includes(key)) return key;
+    const selected = props.selectedId === null ? ROOT_KEY : groupKey(props.selectedId);
+    return visible.includes(selected) ? selected : ROOT_KEY;
+  };
+
+  const visibleKeys = () =>
+    open() ? [ROOT_KEY, ...props.groups.map((g) => groupKey(g.id))] : [ROOT_KEY];
+
+  const setOpenPersisted = (value: boolean) => {
+    setOpen(value);
+    try {
+      localStorage.setItem(OPEN_STORAGE_KEY, value ? '1' : '0');
+    } catch {}
+  };
+
+  const focusItem = (key: string) => {
+    setFocusKey(key);
+    treeRef?.querySelector<HTMLElement>(`[data-key="${key}"]`)?.focus();
+  };
+
+  const selectKey = (key: string) => {
+    if (key === ROOT_KEY) props.onSelect(null);
+    else props.onSelect(Number(key.slice(2)));
+  };
+
+  const handleKeyDown = (e: KeyboardEvent, key: string) => {
+    const keys = visibleKeys();
+    const idx = keys.indexOf(key);
+    switch (e.key) {
+      case 'ArrowDown':
+        if (idx < keys.length - 1) focusItem(keys[idx + 1]);
+        break;
+      case 'ArrowUp':
+        if (idx > 0) focusItem(keys[idx - 1]);
+        break;
+      case 'Home':
+        focusItem(keys[0]);
+        break;
+      case 'End':
+        focusItem(keys[keys.length - 1]);
+        break;
+      case 'ArrowRight':
+        if (key !== ROOT_KEY) return;
+        if (!open()) setOpenPersisted(true);
+        else if (props.groups.length > 0) focusItem(groupKey(props.groups[0].id));
+        break;
+      case 'ArrowLeft':
+        if (key === ROOT_KEY) setOpenPersisted(false);
+        else focusItem(ROOT_KEY);
+        break;
+      case 'Enter':
+      case ' ':
+        selectKey(key);
+        break;
+      case 'F2':
+        if (!props.manageable || key === ROOT_KEY) return;
+        startRename(props.groups.find((g) => groupKey(g.id) === key));
+        break;
+      case 'Delete':
+        if (!props.manageable || key === ROOT_KEY) return;
+        setConfirmDeleteId(Number(key.slice(2)));
+        break;
+      default:
+        return;
+    }
+    e.preventDefault();
+  };
+
+  const startRename = (group: ContactGroup | undefined) => {
+    if (!group) return;
+    setConfirmDeleteId(null);
+    setRenameValue(group.name);
+    setRenamingId(group.id);
+  };
+
+  const submitCreate = async () => {
+    const name = newName().trim();
+    if (!name || busy()) return;
+    setBusy(true);
+    const group = await createContactGroup(name);
+    setBusy(false);
+    if (group) {
+      setNewName('');
+      setCreating(false);
+      setOpenPersisted(true);
+    }
+  };
+
+  const submitRename = async (group: ContactGroup) => {
+    const name = renameValue().trim();
+    if (!name || name === group.name) {
+      setRenamingId(null);
+      return;
+    }
+    if (busy()) return;
+    setBusy(true);
+    const ok = await renameContactGroup(group.id, name);
+    setBusy(false);
+    if (ok) {
+      setRenamingId(null);
+      focusItem(groupKey(group.id));
+    }
+  };
+
+  const submitDelete = async (group: ContactGroup) => {
+    if (busy()) return;
+    setBusy(true);
+    const ok = await deleteContactGroup(group.id);
+    setBusy(false);
+    if (ok) {
+      setConfirmDeleteId(null);
+      focusItem(ROOT_KEY);
+    }
+  };
+
+  const rowStateClass = (selected: boolean) =>
+    selected
+      ? 'bg-[#2a3942] text-text-main font-semibold'
+      : 'text-[#d1d7db] hover:bg-[#202c33] font-normal';
+
+  return (
+    <div class="flex flex-col min-h-0">
+      <div class="flex items-center justify-between px-2 pb-2">
+        <span id="group-tree-label" class="text-xs font-semibold text-text-main">
+          Groups
+        </span>
+        <Show when={props.manageable}>
+          <button
+            type="button"
+            class={ICON_BTN_CLASS}
+            aria-label="New group"
+            title="New group"
+            onClick={() => {
+              setCreating(true);
+              setOpenPersisted(true);
+            }}
+          >
+            <Plus size={14} />
+          </button>
+        </Show>
+      </div>
+
+      <ul
+        ref={treeRef}
+        role="tree"
+        aria-labelledby="group-tree-label"
+        class="min-h-0 overflow-y-auto space-y-0.5"
+      >
+        <li role="none">
+          <div
+            data-key={ROOT_KEY}
+            role="treeitem"
+            aria-level={1}
+            aria-expanded={open() ? 'true' : 'false'}
+            aria-selected={props.selectedId === null ? 'true' : 'false'}
+            tabindex={tabStop() === ROOT_KEY ? 0 : -1}
+            class={`${ROW_CLASS} ${rowStateClass(props.selectedId === null)}`}
+            onClick={() => {
+              setFocusKey(ROOT_KEY);
+              props.onSelect(null);
+            }}
+            onKeyDown={(e) => handleKeyDown(e, ROOT_KEY)}
+          >
+            <button
+              type="button"
+              tabindex={-1}
+              aria-hidden="true"
+              class="w-4 h-4 shrink-0 flex items-center justify-center text-text-muted hover:text-text-main cursor-pointer border-none! bg-transparent! p-0!"
+              onClick={(e) => {
+                e.stopPropagation();
+                setOpenPersisted(!open());
+              }}
+            >
+              <ChevronDown
+                size={13}
+                class={`transition-transform duration-150 ${open() ? '' : '-rotate-90'}`}
+              />
+            </button>
+            <Users size={13} class="shrink-0 text-text-muted" />
+            <span class="flex-1 min-w-0 truncate">All contacts</span>
+            <span class="tabular-nums text-[11px] text-text-muted">{props.totalCount}</span>
+          </div>
+
+          <Show when={open()}>
+            <ul role="group" class="mt-0.5 ml-[15px] pl-2 border-l border-[#2a3942] space-y-0.5">
+              <Show when={creating()}>
+                <li role="none" class="flex items-center gap-1 h-8 px-1">
+                  <input
+                    class={INPUT_CLASS}
+                    placeholder="Group name"
+                    aria-label="New group name"
+                    value={newName()}
+                    disabled={busy()}
+                    ref={(el) => queueMicrotask(() => el.focus())}
+                    onInput={(e) => setNewName(e.currentTarget.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') submitCreate();
+                      if (e.key === 'Escape') {
+                        e.stopPropagation();
+                        setCreating(false);
+                        setNewName('');
+                      }
+                    }}
+                  />
+                  <button
+                    type="button"
+                    class={ICON_BTN_CLASS}
+                    aria-label="Create group"
+                    disabled={busy() || newName().trim() === ''}
+                    onClick={submitCreate}
+                  >
+                    <Check size={13} />
+                  </button>
+                  <button
+                    type="button"
+                    class={ICON_BTN_CLASS}
+                    aria-label="Cancel new group"
+                    onClick={() => {
+                      setCreating(false);
+                      setNewName('');
+                    }}
+                  >
+                    <X size={13} />
+                  </button>
+                </li>
+              </Show>
+
+              <For each={props.groups}>
+                {(g) => {
+                  const key = groupKey(g.id);
+                  const selected = () => props.selectedId === g.id;
+                  return (
+                    <li role="none">
+                      <Show
+                        when={renamingId() === g.id}
+                        fallback={
+                          <Show
+                            when={confirmDeleteId() === g.id}
+                            fallback={
+                              <div
+                                data-key={key}
+                                role="treeitem"
+                                aria-level={2}
+                                aria-selected={selected() ? 'true' : 'false'}
+                                tabindex={tabStop() === key ? 0 : -1}
+                                class={`group/row ${ROW_CLASS} ${rowStateClass(selected())}`}
+                                title={g.description || undefined}
+                                onClick={() => {
+                                  setFocusKey(key);
+                                  props.onSelect(g.id);
+                                }}
+                                onKeyDown={(e) => handleKeyDown(e, key)}
+                              >
+                                <span
+                                  class="w-2 h-2 rounded-[3px] shrink-0"
+                                  style={{ background: groupColor(g.id) }}
+                                />
+                                <span class="flex-1 min-w-0 truncate">{g.name}</span>
+                                <Show when={props.manageable}>
+                                  <span class="hidden items-center gap-0.5 group-hover/row:flex group-focus-within/row:flex">
+                                    <button
+                                      type="button"
+                                      tabindex={-1}
+                                      class={ICON_BTN_CLASS}
+                                      aria-label={`Rename ${g.name}`}
+                                      title="Rename (F2)"
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        startRename(g);
+                                      }}
+                                    >
+                                      <Pencil size={12} />
+                                    </button>
+                                    <button
+                                      type="button"
+                                      tabindex={-1}
+                                      class={`${ICON_BTN_CLASS} hover:text-danger!`}
+                                      aria-label={`Delete ${g.name}`}
+                                      title="Delete (Del)"
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        setRenamingId(null);
+                                        setConfirmDeleteId(g.id);
+                                      }}
+                                    >
+                                      <Trash2 size={12} />
+                                    </button>
+                                  </span>
+                                </Show>
+                                <span
+                                  class={`tabular-nums text-[11px] text-text-muted min-w-4 text-right ${
+                                    props.manageable
+                                      ? 'group-hover/row:hidden group-focus-within/row:hidden'
+                                      : ''
+                                  }`}
+                                >
+                                  {g.member_count}
+                                </span>
+                              </div>
+                            }
+                          >
+                            <div
+                              role="alertdialog"
+                              aria-label={`Delete group ${g.name}`}
+                              class="rounded-lg border border-danger/40 bg-danger/10 p-2 space-y-2"
+                            >
+                              <p class="text-xs text-text-main leading-snug">
+                                Delete <strong class="font-semibold">{g.name}</strong>?{' '}
+                                {g.member_count === 0
+                                  ? 'It has no members.'
+                                  : `Its ${g.member_count} contact${g.member_count === 1 ? '' : 's'} stay in the archive.`}
+                              </p>
+                              <div class="flex justify-end gap-1.5">
+                                <button
+                                  type="button"
+                                  class="btn-cancel h-7! px-2.5! text-[11px] font-medium rounded-md cursor-pointer"
+                                  ref={(el) => queueMicrotask(() => el.focus())}
+                                  onClick={() => {
+                                    setConfirmDeleteId(null);
+                                    focusItem(key);
+                                  }}
+                                  onKeyDown={(e) => {
+                                    if (e.key === 'Escape') {
+                                      e.stopPropagation();
+                                      setConfirmDeleteId(null);
+                                      focusItem(key);
+                                    }
+                                  }}
+                                >
+                                  Keep
+                                </button>
+                                <button
+                                  type="button"
+                                  class="btn-danger h-7! px-2.5! text-[11px] font-medium rounded-md cursor-pointer"
+                                  disabled={busy()}
+                                  onClick={() => submitDelete(g)}
+                                >
+                                  Delete group
+                                </button>
+                              </div>
+                            </div>
+                          </Show>
+                        }
+                      >
+                        <div class="flex items-center gap-1 h-8 px-1">
+                          <input
+                            class={INPUT_CLASS}
+                            aria-label={`New name for ${g.name}`}
+                            value={renameValue()}
+                            disabled={busy()}
+                            ref={(el) =>
+                              queueMicrotask(() => {
+                                el.focus();
+                                el.select();
+                              })
+                            }
+                            onInput={(e) => setRenameValue(e.currentTarget.value)}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter') submitRename(g);
+                              if (e.key === 'Escape') {
+                                e.stopPropagation();
+                                setRenamingId(null);
+                                focusItem(key);
+                              }
+                            }}
+                          />
+                          <button
+                            type="button"
+                            class={ICON_BTN_CLASS}
+                            aria-label="Save name"
+                            disabled={busy()}
+                            onClick={() => submitRename(g)}
+                          >
+                            <Check size={13} />
+                          </button>
+                          <button
+                            type="button"
+                            class={ICON_BTN_CLASS}
+                            aria-label="Cancel rename"
+                            onClick={() => setRenamingId(null)}
+                          >
+                            <X size={13} />
+                          </button>
+                        </div>
+                      </Show>
+                    </li>
+                  );
+                }}
+              </For>
+
+              <Show when={props.groups.length === 0 && !creating()}>
+                <li role="none" class="px-2 py-2 text-[11px] leading-relaxed text-text-muted">
+                  <Show when={props.manageable} fallback={props.emptyHint ?? 'No groups yet.'}>
+                    <span>No groups yet. </span>
+                    <button
+                      type="button"
+                      class="text-accent hover:underline cursor-pointer border-none! bg-transparent! p-0! text-[11px]! font-normal!"
+                      onClick={() => setCreating(true)}
+                    >
+                      Create the first group
+                    </button>
+                  </Show>
+                </li>
+              </Show>
+            </ul>
+          </Show>
+        </li>
+      </ul>
+    </div>
+  );
+}
