@@ -1,7 +1,12 @@
-import { createSignal, createMemo, createUniqueId, Show, For } from 'solid-js';
+import { createSignal, createMemo, createUniqueId, onSettled, Show, For } from 'solid-js';
 import type { Accessor, Setter } from 'solid-js';
 import type { JSX } from '@solidjs/web';
 import { Checkbox } from '@kobalte/core/checkbox';
+import { Popover } from '@kobalte/core/popover';
+import { Select } from '@kobalte/core/select';
+import { accounts } from '../store';
+import { COUNTRIES, countryForNumber } from './countries';
+import type { Country } from './countries';
 import type { ImportInvalidRow } from '../types';
 import type { ParsedTable } from './spreadsheet';
 import {
@@ -10,16 +15,22 @@ import {
   detectNameColumn,
   detectPhoneColumn,
   firstRowLooksLikeHeader,
-  readSpreadsheetFile,
-  sanitizeCountryCode
+  readSpreadsheetFile
 } from './spreadsheet';
-import { AlertTriangle, Check, CheckCircle2, FileText, FileUp, RefreshCw } from '../../icons';
+import {
+  AlertTriangle,
+  Check,
+  CheckCircle2,
+  ChevronDown,
+  FileText,
+  FileUp,
+  RefreshCw,
+  Search
+} from '../../icons';
 
 export const FIELD_LABEL_CLASS = 'block text-xs font-medium text-[#aebac1] mb-1.5';
 export const SECTION_TITLE_CLASS = 'text-sm font-semibold text-[#e9edef] m-0';
 export const HINT_CLASS = 'text-[11px] text-[#8696a0] mt-1';
-export const SELECT_CLASS =
-  'w-full h-8 bg-[#111b21] border border-[#2a3942] rounded-lg px-2.5 text-xs text-[#e9edef] focus:outline-none focus:border-[#00a884] focus-visible:ring-2 focus-visible:ring-[#00a884]/40 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer';
 export const TEXT_INPUT_CLASS =
   'w-full h-8 bg-[#111b21] border border-[#2a3942] rounded-lg px-2.5 text-xs text-[#e9edef] placeholder-[#8696a0] focus:outline-none focus:border-[#00a884] focus-visible:ring-2 focus-visible:ring-[#00a884]/40';
 
@@ -294,6 +305,95 @@ export function FilePickerField(props: { source: SpreadsheetSource }) {
   );
 }
 
+/**
+ * Group color square inside a line of text. `align-middle` centers it on the lowercase x-height,
+ * where the eye reads the middle of the label; flex centering puts it visibly too high.
+ */
+function OptionSwatch(props: { color?: string }) {
+  return (
+    <Show when={props.color}>
+      {(color) => (
+        <span
+          aria-hidden="true"
+          class="inline-block w-2 h-2 rounded-[3px] mr-2 align-middle"
+          style={{ background: color() }}
+        />
+      )}
+    </Show>
+  );
+}
+
+export interface SelectOption {
+  value: string;
+  label: string;
+  /** Secondary text on the right of the option (a count, a phone number). */
+  detail?: string;
+  /** Color square shown before the label (group color). */
+  swatch?: string;
+}
+
+/** Styled single-choice dropdown (Kobalte Select) used by the import modals. */
+export function OptionSelect(props: {
+  label: JSX.Element;
+  options: SelectOption[];
+  value: string;
+  onChange: (value: string) => void;
+  /** Shown when no option matches `value`. */
+  placeholder: string;
+}) {
+  const selected = () => props.options.find((o) => o.value === props.value);
+  return (
+    <Select<SelectOption>
+      class="min-w-0"
+      options={props.options}
+      optionValue="value"
+      optionTextValue="label"
+      value={selected()}
+      onChange={(o) => o && props.onChange(o.value)}
+      placeholder={props.placeholder}
+      itemComponent={(itemProps) => (
+        <Select.Item
+          item={itemProps.item}
+          class="px-2.5 py-2 text-xs rounded-lg cursor-pointer flex items-center gap-2 text-[#e9edef] outline-none data-[highlighted]:bg-[#202c33]"
+        >
+          <Select.ItemLabel class="flex-1 truncate">
+            <OptionSwatch color={itemProps.item.rawValue.swatch} />
+            {itemProps.item.rawValue.label}
+          </Select.ItemLabel>
+          <Show when={itemProps.item.rawValue.detail}>
+            <span class="text-[11px] text-[#8696a0] tabular-nums">
+              {itemProps.item.rawValue.detail}
+            </span>
+          </Show>
+          <Select.ItemIndicator>
+            <Check size={13} class="text-[#00a884]" />
+          </Select.ItemIndicator>
+        </Select.Item>
+      )}
+    >
+      <Select.Label class={FIELD_LABEL_CLASS}>{props.label}</Select.Label>
+      <Select.Trigger class="w-full! h-8! px-2.5! flex! items-center! gap-2 bg-[#111b21]! border! border-[#2a3942]! rounded-lg! text-xs! font-normal! text-[#e9edef] cursor-pointer outline-none hover:border-[#3b4a54]! focus-visible:border-[#00a884]! focus-visible:ring-2 focus-visible:ring-[#00a884]/40">
+        <Select.Value<SelectOption> class="flex-1 min-w-0 truncate text-left data-[placeholder-shown]:text-[#8696a0]">
+          {(state) => (
+            <>
+              <OptionSwatch color={state.selectedOption()?.swatch} />
+              {state.selectedOption()?.label}
+            </>
+          )}
+        </Select.Value>
+        <Select.Icon class="shrink-0 text-[#8696a0]">
+          <ChevronDown size={14} />
+        </Select.Icon>
+      </Select.Trigger>
+      <Select.Portal>
+        <Select.Content class="bg-[#182229] border border-[#2a3942] rounded-xl shadow-dropdown p-1.5 z-[100] animate-popover">
+          <Select.Listbox class="max-h-64 overflow-y-auto space-y-0.5 outline-none" />
+        </Select.Content>
+      </Select.Portal>
+    </Select>
+  );
+}
+
 export function ColumnSelect(props: {
   label: string;
   headers: string[];
@@ -301,34 +401,25 @@ export function ColumnSelect(props: {
   onChange: (index: number) => void;
   optional?: boolean;
 }) {
-  const id = createUniqueId();
+  const options = () => [
+    { value: '-1', label: props.optional ? 'None' : 'Select a column' },
+    ...props.headers.map((h, i) => ({ value: String(i), label: h || `Column ${i + 1}` }))
+  ];
   return (
-    <div class="min-w-0">
-      <label for={id} class={FIELD_LABEL_CLASS}>
-        {props.label}
-        <Show when={props.optional}>
-          <span class="text-[#8696a0] font-normal"> (optional)</span>
-        </Show>
-      </label>
-      <select
-        id={id}
-        class={SELECT_CLASS}
-        aria-required={props.optional ? undefined : 'true'}
-        value={String(props.value)}
-        onChange={(e) => props.onChange(Number(e.currentTarget.value))}
-      >
-        <option value="-1" selected={props.value === -1}>
-          {props.optional ? 'None' : 'Select a column'}
-        </option>
-        <For each={props.headers} keyed={false}>
-          {(h, i) => (
-            <option value={String(i)} selected={i === props.value}>
-              {h()}
-            </option>
-          )}
-        </For>
-      </select>
-    </div>
+    <OptionSelect
+      label={
+        <>
+          {props.label}
+          <Show when={props.optional}>
+            <span class="text-[#8696a0] font-normal"> (optional)</span>
+          </Show>
+        </>
+      }
+      options={options()}
+      value={String(props.value)}
+      onChange={(v) => props.onChange(Number(v))}
+      placeholder="Select a column"
+    />
   );
 }
 
@@ -432,50 +523,296 @@ export function countLocalNumbers(phones: string[]): number {
   return phones.filter((p) => /^0(?!0)/.test(p.replace(/[^\d+]/g, ''))).length;
 }
 
-export function CountryCodeInput(props: {
+const COUNTRY_STORAGE_KEY = 'wasche_import_country';
+/** First option: imported numbers already carry their country code. */
+const NO_COUNTRY: Country = { iso: '', name: 'No default code', dial: '' };
+const COUNTRY_OPTIONS = [NO_COUNTRY, ...COUNTRIES];
+
+/** Last country picked in an import, else the country of the first linked account's number. */
+function suggestedCountry(): { country: Country; source: string } | null {
+  try {
+    const iso = localStorage.getItem(COUNTRY_STORAGE_KEY);
+    if (iso !== null) {
+      const stored = COUNTRY_OPTIONS.find((c) => c.iso === iso);
+      if (stored) return { country: stored, source: 'Last used' };
+    }
+  } catch {}
+  for (const account of accounts()) {
+    const digits = (account.phone_number || '').replace(/\D/g, '');
+    const country = digits ? countryForNumber(digits) : null;
+    if (country) return { country, source: `From account ${account.account_id}` };
+  }
+  return null;
+}
+
+const countryLabel = (c: Country) => (c.iso ? `${c.name} (+${c.dial})` : c.name);
+
+/**
+ * Match rank for a search query, lower is better, -1 for no match. Digits (with or without "+")
+ * match calling codes by prefix; text matches the ISO code exactly or the name.
+ */
+function countryRank(c: Country, query: string): number {
+  const q = query.trim().toLowerCase();
+  if (!q) return 0;
+  const digits = q.replace(/^\+\s*/, '');
+  if (/^\d+$/.test(digits)) {
+    if (!c.dial.startsWith(digits)) return -1;
+    // Exact code first, then codes with fewer extra digits: "+6" lists +60…+66 before +670….
+    return c.dial.length - digits.length;
+  }
+  const name = c.name.toLowerCase();
+  if (c.iso.toLowerCase() === q) return 0;
+  if (name.startsWith(q)) return 1;
+  if (name.includes(` ${q}`)) return 2;
+  return name.includes(q) ? 3 : -1;
+}
+
+/**
+ * Searchable picker for the calling code applied to local numbers (`0812…`). Search matches the
+ * country name, its ISO code or the digits of the calling code.
+ */
+export function CountryCodeSelect(props: {
+  /** Calling code digits ("62"), or "" for none. */
   value: string;
-  onInput: (value: string) => void;
+  onChange: (dial: string) => void;
   /** How many rows start with a local 0; shown as a warning while no code is set. */
   localCount: number;
 }) {
   const id = createUniqueId();
+  const [selected, setSelected] = createSignal<Country>(
+    COUNTRY_OPTIONS.find((c) => c.dial === props.value && c.dial !== '') ?? NO_COUNTRY
+  );
+  const [source, setSource] = createSignal('');
+
+  const choose = (country: Country | null, origin = '') => {
+    const next = country ?? NO_COUNTRY;
+    setSelected(next);
+    setSource(origin);
+    props.onChange(next.dial);
+  };
+
+  onSettled(() => {
+    if (props.value !== '') return;
+    const suggestion = suggestedCountry();
+    if (suggestion) choose(suggestion.country, suggestion.source);
+  });
+
+  // Kobalte's Combobox (2.0 alpha) loses its highlighted option on every arrow key under Solid 2,
+  // so the listbox pattern is implemented here and Kobalte only positions the popup.
+  const listId = createUniqueId();
+  const inputId = createUniqueId();
+  const [open, setOpen] = createSignal(false);
+  /** Text typed since opening; null while the input shows the selected country. */
+  const [query, setQuery] = createSignal<string | null>(null);
+  const [active, setActive] = createSignal(0);
+  let controlEl: HTMLDivElement | undefined;
+  let inputEl: HTMLInputElement | undefined;
+  let listEl: HTMLUListElement | undefined;
+
+  /** Matches for the typed text, best rank first; every country when nothing is typed. */
+  const matches = createMemo(() => {
+    const q = query() ?? '';
+    if (!q.trim()) return COUNTRY_OPTIONS;
+    return COUNTRY_OPTIONS.map((c, i) => ({ c, i, rank: countryRank(c, q) }))
+      .filter((r) => r.rank >= 0)
+      .sort((a, b) => a.rank - b.rank || a.i - b.i)
+      .map((r) => r.c);
+  });
+  const optionId = (c: Country) => `${listId}-${c.iso || 'none'}`;
+  const activeOption = () => (open() ? matches()[active()] : undefined);
+
+  const reveal = (index: number) => {
+    const c = matches()[index];
+    if (c) listEl?.querySelector(`[id="${optionId(c)}"]`)?.scrollIntoView({ block: 'nearest' });
+  };
+  const highlight = (index: number) => {
+    const count = matches().length;
+    if (count === 0) return;
+    const next = Math.max(0, Math.min(count - 1, index));
+    setActive(next);
+    reveal(next);
+  };
+  const openList = () => {
+    if (open()) return;
+    setQuery(null);
+    const index = Math.max(0, COUNTRY_OPTIONS.indexOf(selected()));
+    setActive(index);
+    setOpen(true);
+    // The list renders on open; wait a frame before scrolling the selected country into view.
+    requestAnimationFrame(() => reveal(index));
+  };
+  const closeList = () => {
+    setOpen(false);
+    setQuery(null);
+  };
+  const commit = (country: Country) => {
+    choose(country);
+    try {
+      localStorage.setItem(COUNTRY_STORAGE_KEY, country.iso);
+    } catch {}
+    closeList();
+  };
+
+  const onKeyDown = (e: KeyboardEvent) => {
+    switch (e.key) {
+      case 'ArrowDown':
+      case 'ArrowUp': {
+        e.preventDefault();
+        if (!open()) return openList();
+        highlight(active() + (e.key === 'ArrowDown' ? 1 : -1));
+        return;
+      }
+      case 'PageDown':
+      case 'PageUp':
+        if (!open()) return;
+        e.preventDefault();
+        highlight(active() + (e.key === 'PageDown' ? 8 : -8));
+        return;
+      case 'Enter': {
+        const c = activeOption();
+        if (!c) return;
+        e.preventDefault();
+        commit(c);
+        return;
+      }
+      case 'Tab':
+        closeList();
+    }
+  };
+
+  const isInControl = (target: EventTarget | null) =>
+    target instanceof Node && !!controlEl?.contains(target);
+
   return (
     <div>
-      <label for={id} class={FIELD_LABEL_CLASS}>
-        Default country code <span class="text-[#8696a0] font-normal">(optional)</span>
+      <label for={inputId} class={FIELD_LABEL_CLASS}>
+        Default country code
       </label>
-      <div class="flex items-center gap-1.5">
-        <span aria-hidden="true" class="text-xs font-mono text-[#8696a0]">
-          +
-        </span>
-        <input
-          id={id}
-          type="text"
-          inputmode="numeric"
-          maxlength={3}
-          placeholder="e.g. 62"
-          aria-describedby={`${id}-hint`}
-          class={`${TEXT_INPUT_CLASS} font-mono w-24`}
-          value={props.value}
-          onInput={(e) => {
-            const v = sanitizeCountryCode(e.currentTarget.value);
-            e.currentTarget.value = v;
-            props.onInput(v);
-          }}
-        />
-      </div>
+      <Popover
+        open={open()}
+        onOpenChange={(next) => (next ? openList() : closeList())}
+        anchorRef={() => controlEl}
+        placement="bottom-start"
+        gutter={4}
+        sameWidth
+        fitViewport
+      >
+        <div
+          ref={controlEl}
+          class="flex items-center h-8 bg-[#111b21] border border-[#2a3942] rounded-lg focus-within:border-[#00a884] focus-within:ring-2 focus-within:ring-[#00a884]/40"
+        >
+          <Search size={13} class="ml-2.5 shrink-0 text-[#8696a0]" />
+          <input
+            ref={inputEl}
+            id={inputId}
+            type="text"
+            role="combobox"
+            autocomplete="off"
+            spellcheck={false}
+            aria-autocomplete="list"
+            aria-expanded={open() ? 'true' : 'false'}
+            aria-controls={listId}
+            aria-activedescendant={activeOption() ? optionId(activeOption()!) : undefined}
+            aria-describedby={`${id}-hint`}
+            placeholder="Search country or code"
+            class="flex-1 min-w-0 h-full bg-transparent! px-2! text-xs! text-[#e9edef] placeholder-[#8696a0] outline-none border-none!"
+            value={query() ?? countryLabel(selected())}
+            onInput={(e) => {
+              setQuery(e.currentTarget.value);
+              setActive(0);
+              setOpen(true);
+              listEl?.scrollTo({ top: 0 });
+            }}
+            onKeyDown={onKeyDown}
+            onClick={(e) => {
+              // Typing right after opening replaces the shown country instead of appending to it.
+              if (query() === null) e.currentTarget.select();
+              openList();
+            }}
+          />
+          <button
+            type="button"
+            tabindex={-1}
+            aria-label={open() ? 'Hide countries' : 'Show countries'}
+            class="h-full w-8! flex-none! flex items-center justify-center text-[#8696a0] hover:text-[#e9edef] bg-transparent! border-none! p-0! rounded-none! cursor-pointer"
+            onClick={() => {
+              if (open()) closeList();
+              else openList();
+              inputEl?.focus();
+            }}
+          >
+            <ChevronDown size={14} />
+          </button>
+        </div>
+        <Popover.Portal>
+          <Popover.Content
+            class="bg-[#182229] border border-[#2a3942] rounded-xl shadow-dropdown p-1.5 z-[100] animate-popover outline-none"
+            onOpenAutoFocus={(e) => e.preventDefault()}
+            onCloseAutoFocus={(e) => e.preventDefault()}
+            onInteractOutside={(e) => {
+              if (isInControl(e.target)) e.preventDefault();
+            }}
+          >
+            <Show
+              when={matches().length > 0}
+              fallback={
+                <p class="px-2.5 py-2 text-xs text-[#8696a0] m-0">No country matches "{query()}"</p>
+              }
+            >
+              <ul
+                ref={listEl}
+                id={listId}
+                role="listbox"
+                aria-label="Countries"
+                class="max-h-64 overflow-y-auto space-y-0.5 m-0 p-0 list-none"
+              >
+                <For each={matches()}>
+                  {(c, i) => (
+                    <li
+                      id={optionId(c)}
+                      role="option"
+                      aria-selected={c === selected() ? 'true' : 'false'}
+                      data-active={i() === active() ? '' : undefined}
+                      class="px-2.5 py-2 text-xs rounded-lg cursor-pointer flex items-baseline gap-2.5 text-[#e9edef] data-[active]:bg-[#202c33]"
+                      // Keep focus in the input so typing continues to filter.
+                      onMouseDown={(e) => e.preventDefault()}
+                      onMouseMove={() => setActive(i())}
+                      onClick={() => commit(c)}
+                    >
+                      <span class="w-7 shrink-0 text-[10px] font-semibold text-[#8696a0] tabular-nums">
+                        {c.iso || '-'}
+                      </span>
+                      <span class="flex-1 truncate">{c.name}</span>
+                      <Show when={c.dial}>
+                        <span class="font-mono text-[11px] text-[#8696a0]">+{c.dial}</span>
+                      </Show>
+                      <span class="w-[13px] shrink-0 self-center">
+                        <Show when={c === selected()}>
+                          <Check size={13} class="text-[#00a884]" />
+                        </Show>
+                      </span>
+                    </li>
+                  )}
+                </For>
+              </ul>
+            </Show>
+          </Popover.Content>
+        </Popover.Portal>
+      </Popover>
       <Show
         when={props.value === '' && props.localCount > 0}
         fallback={
           <p id={`${id}-hint`} class={HINT_CLASS}>
+            <Show when={source()}>
+              <span class="text-[#aebac1]">{source()}. </span>
+            </Show>
             Applied to local numbers that start with 0. Numbers with + or 00 are kept as they are.
           </p>
         }
       >
         <p id={`${id}-hint`} role="status" class={`${HINT_CLASS} text-[#ffbc38]!`}>
           {props.localCount} number{props.localCount === 1 ? '' : 's'} start
-          {props.localCount === 1 ? 's' : ''} with 0 and will be skipped unless you set a country
-          code.
+          {props.localCount === 1 ? 's' : ''} with 0 and will be skipped unless you pick a country.
         </p>
       </Show>
     </div>

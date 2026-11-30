@@ -4,7 +4,7 @@ import type { RecipientImportResult } from '../store';
 import { extraColumnKeys } from '../import/spreadsheet';
 import {
   ColumnSelect,
-  CountryCodeInput,
+  CountryCodeSelect,
   countLocalNumbers,
   FIELD_LABEL_CLASS,
   FilePickerField,
@@ -148,9 +148,9 @@ export default function ImportRecipientsModal(props: { campaignId: number; onClo
           </Show>
 
           <ImportSection step={source.table().headers.length > 0 ? 3 : 2} title="Options">
-            <CountryCodeInput
+            <CountryCodeSelect
               value={countryCode()}
-              onInput={setCountryCode}
+              onChange={setCountryCode}
               localCount={countLocalNumbers(pending().map((p) => p.phone_number))}
             />
           </ImportSection>

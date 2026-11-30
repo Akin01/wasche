@@ -68,11 +68,6 @@ export function looksLikePhone(value: string): boolean {
   return PHONE_VALUE_RE.test(v) && v.replace(/\D/g, '').length >= 7;
 }
 
-/** Digits only, at most 3 (country codes are 1–999), e.g. "+62" → "62". */
-export function sanitizeCountryCode(value: string): string {
-  return value.replace(/\D/g, '').slice(0, 3);
-}
-
 /** Reads every cell of the first worksheet as display text (never scientific notation). */
 export async function readSpreadsheetFile(file: File): Promise<string[][]> {
   // Dynamic import on purpose: code-splits SheetJS out of the main bundle until an import runs.

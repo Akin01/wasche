@@ -1,4 +1,4 @@
-import { Show } from 'solid-js';
+import { Show, Loading, lazy } from 'solid-js';
 import { Dialog } from '@kobalte/core/dialog';
 import { activeModal, setActiveModal } from './store';
 import { X } from '../icons';
@@ -13,8 +13,11 @@ import RenameModal from './modals/RenameModal';
 import ConfirmModal from './modals/ConfirmModal';
 import VideoTrimmerModal from './modals/VideoTrimmerModal';
 import PhotoStudioModal from './modals/PhotoStudioModal';
-import ImportContactsModal from './modals/ImportContactsModal';
-import ImportRecipientsModal from './modals/ImportRecipientsModal';
+
+// The importers pull in the country picker and its data; load them on first open.
+const ImportContactsModal = lazy(() => import('./modals/ImportContactsModal'));
+const ImportRecipientsModal = lazy(() => import('./modals/ImportRecipientsModal'));
+const importFallback = <p class="text-xs text-[#8696a0] py-6 text-center">Loading importer…</p>;
 
 export default function Modals() {
   const modal = () => activeModal();
@@ -175,17 +178,21 @@ export default function Modals() {
               </Show>
 
               <Show when={modal()?.type === 'import_recipients'}>
-                <ImportRecipientsModal
-                  campaignId={(() => {
-                    const m = modal();
-                    return m?.type === 'import_recipients' ? m.campaignId : 0;
-                  })()}
-                  onClose={handleClose}
-                />
+                <Loading fallback={importFallback}>
+                  <ImportRecipientsModal
+                    campaignId={(() => {
+                      const m = modal();
+                      return m?.type === 'import_recipients' ? m.campaignId : 0;
+                    })()}
+                    onClose={handleClose}
+                  />
+                </Loading>
               </Show>
 
               <Show when={modal()?.type === 'import_contacts'}>
-                <ImportContactsModal onClose={handleClose} />
+                <Loading fallback={importFallback}>
+                  <ImportContactsModal onClose={handleClose} />
+                </Loading>
               </Show>
 
               <Show when={modal()?.type === 'create_campaign'}>

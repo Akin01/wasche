@@ -1,4 +1,4 @@
-import { createSignal, createMemo, createUniqueId, onSettled, Show, For } from 'solid-js';
+import { createSignal, createMemo, createUniqueId, onSettled, Show } from 'solid-js';
 import {
   accounts,
   contactGroups,
@@ -10,21 +10,22 @@ import type { ContactImportResult } from '../store';
 import { parsePastedNumbers } from '../import/spreadsheet';
 import {
   ColumnSelect,
-  CountryCodeInput,
+  CountryCodeSelect,
   countLocalNumbers,
   FIELD_LABEL_CLASS,
-  FilePickerField,
   HINT_CLASS,
+  FilePickerField,
   HeaderRowToggle,
   ImportSection,
   ImportSuccess,
   InvalidRowsPanel,
+  OptionSelect,
   PreviewTable,
-  SELECT_CLASS,
   SegmentedControl,
   TEXT_INPUT_CLASS,
   createSpreadsheetSource
 } from '../import/ImportFields';
+import { groupColor } from '../groups';
 import { FileText, Users } from '../../icons';
 
 type SourceMode = 'file' | 'paste';
@@ -44,10 +45,13 @@ export default function ImportContactsModal(props: { onClose: () => void }) {
   const [accountId, setAccountId] = createSignal('');
   // Opening the importer while a group is selected in the tree targets that group.
   const initialGroupId = selectedGroupForContacts();
-  const [groupMode, setGroupMode] = createSignal<GroupMode>(
-    initialGroupId === null ? 'none' : 'existing'
+  /** "none", "new", or an existing group id. */
+  const [groupChoice, setGroupChoice] = createSignal(
+    initialGroupId === null ? 'none' : String(initialGroupId)
   );
-  const [existingGroupId, setExistingGroupId] = createSignal<number>(initialGroupId ?? -1);
+  const groupMode = (): GroupMode =>
+    groupChoice() === 'none' ? 'none' : groupChoice() === 'new' ? 'new' : 'existing';
+  const existingGroupId = () => (groupMode() === 'existing' ? Number(groupChoice()) : -1);
   const [newGroupName, setNewGroupName] = createSignal('');
   const [submitting, setSubmitting] = createSignal(false);
   const [result, setResult] = createSignal<ContactImportResult | null>(null);
@@ -106,7 +110,6 @@ export default function ImportContactsModal(props: { onClose: () => void }) {
   const ids = {
     paste: createUniqueId(),
     pasteHint: createUniqueId(),
-    account: createUniqueId(),
     newGroup: createUniqueId()
   };
 
@@ -132,7 +135,7 @@ export default function ImportContactsModal(props: { onClose: () => void }) {
     source.reset();
     setPasteText('');
     setNewGroupName('');
-    setGroupMode('none');
+    setGroupChoice('none');
     setResult(null);
     setSubmittedLabels([]);
   };
@@ -210,81 +213,58 @@ export default function ImportContactsModal(props: { onClose: () => void }) {
             title="Options"
           >
             <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <CountryCodeInput
+              <CountryCodeSelect
                 value={countryCode()}
-                onInput={setCountryCode}
+                onChange={setCountryCode}
                 localCount={countLocalNumbers(pending().map((p) => p.phone_number))}
               />
-              <div>
-                <label for={ids.account} class={FIELD_LABEL_CLASS}>
-                  Link to account
-                </label>
-                <select
-                  id={ids.account}
-                  class={SELECT_CLASS}
-                  onChange={(e) => setAccountId(e.currentTarget.value)}
-                >
-                  <option value="" selected={accountId() === ''}>
-                    None, contacts archive only
-                  </option>
-                  <For each={accounts()}>
-                    {(a) => (
-                      <option value={a.account_id} selected={accountId() === a.account_id}>
-                        {a.account_id}
-                      </option>
-                    )}
-                  </For>
-                </select>
-              </div>
-            </div>
-
-            <div class="space-y-2">
-              <span class={FIELD_LABEL_CLASS}>Group</span>
-              <SegmentedControl
-                label="Group"
-                value={groupMode()}
-                onChange={setGroupMode}
+              <OptionSelect
+                label="Link to account"
+                placeholder="Contacts archive only"
+                value={accountId()}
+                onChange={setAccountId}
                 options={[
-                  { value: 'none', label: 'None' },
-                  { value: 'existing', label: 'Existing group' },
-                  { value: 'new', label: 'New group' }
+                  { value: '', label: 'Contacts archive only' },
+                  ...accounts().map((a) => ({
+                    value: a.account_id,
+                    label: a.account_id,
+                    detail: a.phone_number ? `+${a.phone_number}` : undefined
+                  }))
                 ]}
               />
-              <Show when={groupMode() === 'existing'}>
-                <Show
-                  when={contactGroups().length > 0}
-                  fallback={<p class={HINT_CLASS}>No groups yet. Choose "New group" instead.</p>}
-                >
-                  <select
-                    aria-label="Existing group"
-                    class={SELECT_CLASS}
-                    onChange={(e) => setExistingGroupId(Number(e.currentTarget.value))}
-                  >
-                    <option value="-1" selected={existingGroupId() === -1}>
-                      Select a group
-                    </option>
-                    <For each={contactGroups()}>
-                      {(g) => (
-                        <option value={String(g.id)} selected={existingGroupId() === g.id}>
-                          {g.name} ({g.member_count})
-                        </option>
-                      )}
-                    </For>
-                  </select>
-                </Show>
-              </Show>
+            </div>
+
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 items-start">
+              <OptionSelect
+                label="Add to group"
+                placeholder="Don't add to a group"
+                value={groupChoice()}
+                onChange={setGroupChoice}
+                options={[
+                  { value: 'none', label: "Don't add to a group" },
+                  ...contactGroups().map((g) => ({
+                    value: String(g.id),
+                    label: g.name,
+                    detail: String(g.member_count),
+                    swatch: groupColor(g.id)
+                  })),
+                  { value: 'new', label: 'New group…' }
+                ]}
+              />
               <Show when={groupMode() === 'new'}>
-                <label for={ids.newGroup} class="sr-only">
-                  New group name
-                </label>
-                <input
-                  id={ids.newGroup}
-                  type="text"
-                  class={TEXT_INPUT_CLASS}
-                  placeholder="Webinar attendees 2026"
-                  value={newGroupName()}
-                  onInput={(e) => setNewGroupName(e.currentTarget.value)}
-                />
+                <div>
+                  <label for={ids.newGroup} class={FIELD_LABEL_CLASS}>
+                    New group name
+                  </label>
+                  <input
+                    id={ids.newGroup}
+                    type="text"
+                    class={TEXT_INPUT_CLASS}
+                    placeholder="Webinar attendees 2026"
+                    value={newGroupName()}
+                    onInput={(e) => setNewGroupName(e.currentTarget.value)}
+                  />
+                </div>
               </Show>
             </div>
           </ImportSection>
