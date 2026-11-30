@@ -208,8 +208,9 @@ export default function CampaignMacroCards(props: {
         </div>
       </div>
 
-      {/* Top 4 Global Macro Stat Cards */}
-      <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+      {/* Top 4 macro cards. Phones: sender and delay span the row, the two counts share one,
+          icon tiles are dropped and padding tightens, so the cards take half the height. */}
+      <div class="grid grid-cols-2 lg:grid-cols-4 gap-4 max-sm:gap-2.5">
         {/* 1. Sender Account / Multi-Sender Pool Stat Card */}
         {(() => {
           const poolList = () => {
@@ -224,7 +225,7 @@ export default function CampaignMacroCards(props: {
           const isMulti = () => poolList().length > 1;
 
           return (
-            <div class="metric-card p-4 flex flex-col justify-between relative">
+            <div class="metric-card p-4 max-sm:p-3! col-span-2 sm:col-span-1 flex flex-col justify-between relative">
               <div class="flex items-center justify-between w-full mb-1">
                 <span class="text-[11px] font-semibold uppercase tracking-wider text-[#8696a0]">
                   {isMulti() ? 'Sender Pool' : 'Sender Account'}
@@ -487,7 +488,7 @@ export default function CampaignMacroCards(props: {
                   </Show>
                 </div>
 
-                <div class="metric-icon-wrap text-[#53bdeb] shrink-0">
+                <div class="metric-icon-wrap max-sm:hidden! text-[#53bdeb] shrink-0">
                   <Show when={isMulti()} fallback={<Smartphone size={20} />}>
                     <Users size={20} />
                   </Show>
@@ -497,14 +498,14 @@ export default function CampaignMacroCards(props: {
           );
         })()}
 
-        <div class="metric-card">
+        <div class="metric-card max-sm:p-3!">
           <div class="metric-info">
             <div class="metric-label">
               {props.currentRun
                 ? `Run #${props.currentRun?.run_number} Delivered`
                 : 'Total Messages Delivered'}
             </div>
-            <div class="metric-val text-xl font-bold text-[#e9edef] flex items-baseline gap-1.5">
+            <div class="metric-val text-xl font-bold text-[#e9edef] flex items-baseline gap-1.5 max-sm:text-xl!">
               <span>{currentRunDelivered()}</span>
               <span class="text-xs font-normal text-[#8696a0]">Sent</span>
             </div>
@@ -517,23 +518,23 @@ export default function CampaignMacroCards(props: {
               </span>
             </Show>
           </div>
-          <div class="metric-icon-wrap text-[#00a884]">
+          <div class="metric-icon-wrap max-sm:hidden! text-[#00a884]">
             <CheckCheck size={20} />
           </div>
         </div>
 
-        <div class="metric-card">
+        <div class="metric-card max-sm:p-3!">
           <div class="metric-info">
             <div class="metric-label">
               {props.currentRun ? `Run #${props.currentRun?.run_number} Fails` : 'Total Fails'}
             </div>
-            <div class="metric-val text-xl font-bold text-[#e9edef] flex items-baseline gap-1.5">
+            <div class="metric-val text-xl font-bold text-[#e9edef] flex items-baseline gap-1.5 max-sm:text-xl!">
               <span>{currentRunFails()}</span>
               <span class="text-xs font-normal text-[#8696a0]">Failed</span>
             </div>
           </div>
           <div
-            class={`metric-icon-wrap ${
+            class={`metric-icon-wrap max-sm:hidden! ${
               currentRunFails() > 0 ? 'text-[#f15c6d]' : 'text-[#8696a0]'
             }`}
           >
@@ -542,7 +543,7 @@ export default function CampaignMacroCards(props: {
         </div>
 
         {/* 4. Anti-Ban Delay Jitter Range Card */}
-        <div class="metric-card p-4 flex flex-col justify-between">
+        <div class="metric-card p-4 max-sm:p-3! col-span-2 sm:col-span-1 flex flex-col justify-between">
           <div class="flex items-center justify-between w-full mb-1">
             <span class="text-[11px] font-semibold uppercase tracking-wider text-[#8696a0]">
               Anti-Ban Delay Jitter
@@ -592,7 +593,7 @@ export default function CampaignMacroCards(props: {
                 when={editingDelay()}
                 fallback={
                   <div>
-                    <div class="metric-val text-xl font-bold text-[#e9edef]">
+                    <div class="metric-val text-xl font-bold text-[#e9edef] max-sm:text-xl!">
                       {props.campaign.min_delay_secs}s &ndash; {props.campaign.max_delay_secs}s
                     </div>
                     <span class="text-[11px] text-[#8696a0] block mt-0.5">
@@ -656,7 +657,7 @@ export default function CampaignMacroCards(props: {
               </Show>
             </div>
 
-            <div class="metric-icon-wrap text-[#8696a0] shrink-0">
+            <div class="metric-icon-wrap max-sm:hidden! text-[#8696a0] shrink-0">
               <Clock size={20} />
             </div>
           </div>
@@ -675,10 +676,38 @@ export default function CampaignMacroCards(props: {
             {
               value: 'contacts' as const,
               icon: Users,
-              label: `Target Contacts (${props.recipients.length})`
+              // Short labels on phones, where three full labels truncate.
+              label: (
+                <>
+                  <span class="max-sm:hidden">Target Contacts ({props.recipients.length})</span>
+                  <span class="sm:hidden">
+                    Contacts <span class="tabular-nums opacity-70">{props.recipients.length}</span>
+                  </span>
+                </>
+              )
             },
-            { value: 'template' as const, icon: FileText, label: 'Message Template' },
-            { value: 'runs' as const, icon: History, label: `Run Logs (${props.runs.length})` }
+            {
+              value: 'template' as const,
+              icon: FileText,
+              label: (
+                <>
+                  <span class="max-sm:hidden">Message Template</span>
+                  <span class="sm:hidden">Template</span>
+                </>
+              )
+            },
+            {
+              value: 'runs' as const,
+              icon: History,
+              label: (
+                <>
+                  <span class="max-sm:hidden">Run Logs ({props.runs.length})</span>
+                  <span class="sm:hidden">
+                    Logs <span class="tabular-nums opacity-70">{props.runs.length}</span>
+                  </span>
+                </>
+              )
+            }
           ]}
           value={props.detailTab}
           onChange={props.setDetailTab}

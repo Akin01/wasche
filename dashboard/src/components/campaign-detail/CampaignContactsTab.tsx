@@ -226,14 +226,16 @@ export default function CampaignContactsTab(props: {
               <Segmented
                 label="Filter by delivery status"
                 size="sm"
+                class="max-sm:w-full max-sm:justify-between"
                 options={statusOptions()}
                 value={recipientStatusFilter()}
                 onChange={setRecipientStatusFilter}
               />
-              <div class="flex items-center gap-2 ml-auto">
+              {/* Phones: the actions come first, as a full-width pair. */}
+              <div class="flex items-center gap-2 ml-auto max-sm:order-first max-sm:w-full">
                 <button
                   type="button"
-                  class="btn-secondary h-8! px-3! text-xs! font-medium rounded-lg flex items-center gap-1.5 cursor-pointer"
+                  class="btn-secondary h-8! px-3! text-xs! font-medium rounded-lg flex items-center justify-center gap-1.5 cursor-pointer max-sm:flex-1 max-sm:h-10!"
                   onClick={() =>
                     setActiveModal({ type: 'import_recipients', campaignId: props.campaignId })
                   }
@@ -244,7 +246,7 @@ export default function CampaignContactsTab(props: {
                 </button>
                 <button
                   type="button"
-                  class="btn-accent h-8! px-3! text-xs! font-medium rounded-lg flex items-center gap-1.5 cursor-pointer"
+                  class="btn-accent h-8! px-3! text-xs! font-medium rounded-lg flex items-center justify-center gap-1.5 cursor-pointer max-sm:flex-1 max-sm:h-10!"
                   onClick={() =>
                     setActiveModal({ type: 'add_contacts', campaignId: props.campaignId })
                   }
@@ -304,7 +306,9 @@ export default function CampaignContactsTab(props: {
                   </Checkbox.Control>
                 </Checkbox>
               </th>
-              <th style={{ width: '44px' }}>#</th>
+              <th class="max-sm:hidden" style={{ width: '44px' }}>
+                #
+              </th>
               <th>Contact</th>
               <th class="hidden md:table-cell">Phone number</th>
               <th class="hidden 2xl:table-cell">WhatsApp JID</th>
@@ -377,7 +381,7 @@ export default function CampaignContactsTab(props: {
                           </Checkbox.Control>
                         </Checkbox>
                       </td>
-                      <td>
+                      <td class="max-sm:hidden">
                         <span class="text-xs text-[#8696a0] tabular-nums">{idx() + 1}</span>
                       </td>
                       <td>

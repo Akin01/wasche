@@ -531,7 +531,7 @@ export default function CampaignRunLogsTab(props: {
           return (
             <>
               {/* 2. Standalone Elevated Execution Run Summary Card */}
-              <div class="card p-4 px-5">
+              <div class="card p-4 px-5 max-sm:p-3.5">
                 <div class="flex items-center justify-between flex-wrap gap-4">
                   {/* Left: Run Hero Identity & Timestamps */}
                   <div class="flex items-center gap-3.5 min-w-0">
@@ -602,14 +602,15 @@ export default function CampaignRunLogsTab(props: {
                     </div>
                   </div>
 
-                  {/* Right: Key Metrics Strip (Delivered, Total Fails, Progress) */}
-                  <div class="flex items-center gap-8">
+                  {/* Right: Key Metrics Strip (Delivered, Total Fails, Progress).
+                      Phones: three equal columns across the card, each value on one line. */}
+                  <div class="flex items-center gap-8 max-sm:grid max-sm:grid-cols-3 max-sm:gap-3 max-sm:w-full max-sm:pt-3 max-sm:border-t max-sm:border-[#222d34]">
                     {/* Delivered Metric */}
-                    <div class="text-right">
+                    <div class="text-right max-sm:text-left">
                       <div class="text-[10px] font-bold uppercase tracking-wider text-[#8696a0]">
                         Delivered
                       </div>
-                      <div class="text-base font-bold text-[#00a884] font-mono mt-0.5">
+                      <div class="text-base font-bold text-[#00a884] font-mono mt-0.5 whitespace-nowrap">
                         {run().sent_count} / {run().total_count}
                         <span class="text-xs font-normal text-[#8696a0] font-sans ml-1">
                           ({pct()}%)
@@ -618,24 +619,24 @@ export default function CampaignRunLogsTab(props: {
                     </div>
 
                     {/* Total Fails Metric */}
-                    <div class="text-right">
+                    <div class="text-right max-sm:text-left">
                       <div class="text-[10px] font-bold uppercase tracking-wider text-[#8696a0]">
                         Total Fails
                       </div>
                       <div
-                        class={`text-base font-bold font-mono mt-0.5 ${
+                        class={`text-base font-bold font-mono mt-0.5 whitespace-nowrap ${
                           run().failed_count > 0 ? 'text-[#f15c6d]' : 'text-[#8696a0]'
                         }`}
                       >
                         {run().failed_count}
-                        <span class="text-xs font-normal text-[#8696a0] font-sans ml-1">
+                        <span class="text-xs font-normal text-[#8696a0] font-sans ml-1 max-sm:hidden">
                           {run().failed_count > 0 ? 'Failed' : 'Zero fails'}
                         </span>
                       </div>
                     </div>
 
                     {/* Progress Metric */}
-                    <div class="flex flex-col justify-center min-w-[130px]">
+                    <div class="flex flex-col justify-center min-w-[130px] max-sm:min-w-0">
                       <div class="flex items-center justify-between text-[10px] font-bold uppercase tracking-wider text-[#8696a0] mb-1">
                         <span>Progress</span>
                         <span class="text-[#e9edef] font-mono font-bold">{pct()}%</span>
@@ -656,8 +657,8 @@ export default function CampaignRunLogsTab(props: {
               {/* 3. Standalone Execution Delivery Logs Table Card */}
               <div class="card p-0 overflow-hidden">
                 {/* Search by Name/Number & Filter by Status Toolbar */}
-                <div class="p-3 px-5 border-b border-[#222d34] flex items-center justify-between flex-wrap gap-3 bg-[#111b21]/40">
-                  <div class="relative w-64 sm:w-72">
+                <div class="p-3 px-5 max-sm:px-3 border-b border-[#222d34] flex items-center justify-between flex-wrap gap-3 bg-[#111b21]/40">
+                  <div class="relative w-64 sm:w-72 max-sm:w-full">
                     <Search
                       size={13}
                       class="absolute left-2.5 top-1/2 -translate-y-1/2 text-[#8696a0]"
@@ -826,14 +827,18 @@ export default function CampaignRunLogsTab(props: {
                     <table class="data-table">
                       <thead>
                         <tr>
-                          <th style={{ width: '45px' }}>#</th>
-                          <th>Recipient Name</th>
-                          <th>Phone / JID</th>
-                          <th>Sender</th>
+                          <th class="max-sm:hidden" style={{ width: '45px' }}>
+                            #
+                          </th>
+                          <th>Recipient</th>
+                          <th class="hidden sm:table-cell">Phone / JID</th>
+                          <th class="hidden lg:table-cell">Sender</th>
                           <th>Status</th>
-                          <th>Message ID / Error</th>
-                          <th>Timestamp</th>
-                          <th style={{ 'text-align': 'right' }}>Actions</th>
+                          <th class="hidden md:table-cell">Message ID / Error</th>
+                          <th class="hidden sm:table-cell">Timestamp</th>
+                          <th style={{ 'text-align': 'right' }}>
+                            <span class="max-sm:sr-only">Actions</span>
+                          </th>
                         </tr>
                       </thead>
                       <tbody>
@@ -870,7 +875,7 @@ export default function CampaignRunLogsTab(props: {
                         <For each={filteredRunRows()}>
                           {(row) => (
                             <tr>
-                              <td>
+                              <td class="max-sm:hidden">
                                 <span class="text-xs text-[#8696a0] font-mono">{row.num}</span>
                               </td>
                               <td>
@@ -882,13 +887,17 @@ export default function CampaignRunLogsTab(props: {
                                     <MaskedPhone value={row.phone || row.jid} />
                                   )}
                                 </strong>
+                                {/* Phones: the number sits under the name (its column is hidden). */}
+                                <span class="sm:hidden block text-[11px] font-mono text-[#00a884]">
+                                  <MaskedPhone value={row.phone || row.jid} />
+                                </span>
                               </td>
-                              <td>
+                              <td class="hidden sm:table-cell">
                                 <span class="text-xs font-mono text-[#00a884]">
                                   <MaskedPhone value={row.phone || row.jid} />
                                 </span>
                               </td>
-                              <td>
+                              <td class="hidden lg:table-cell">
                                 <span class="badge text-[10px] font-mono">
                                   {row.sender ||
                                     (props.campaignAccountId.includes(',')
@@ -941,8 +950,17 @@ export default function CampaignRunLogsTab(props: {
                                     </span>
                                   </Match>
                                 </Switch>
+                                {/* Phones: time and any error under the status (their columns are hidden). */}
+                                <span class="sm:hidden block text-[10.5px] text-[#8696a0] mt-1 whitespace-nowrap">
+                                  {row.timestamp}
+                                </span>
+                                <Show when={row.status === 'failed' && row.detail}>
+                                  <span class="md:hidden block text-[10.5px] text-[#f15c6d] mt-0.5 max-w-44 truncate">
+                                    {row.detail}
+                                  </span>
+                                </Show>
                               </td>
-                              <td>
+                              <td class="hidden md:table-cell">
                                 <Show
                                   when={row.status === 'sent'}
                                   fallback={
@@ -956,7 +974,7 @@ export default function CampaignRunLogsTab(props: {
                                   <code class="text-xs text-[#8696a0]">{row.detail}</code>
                                 </Show>
                               </td>
-                              <td>
+                              <td class="hidden sm:table-cell">
                                 <span class="text-xs text-[#8696a0]">{row.timestamp}</span>
                               </td>
                               <td style={{ 'text-align': 'right' }}>
