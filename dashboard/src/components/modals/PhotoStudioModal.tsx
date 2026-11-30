@@ -1,25 +1,28 @@
 import { createSignal, onSettled, Show, For } from 'solid-js';
 import { showToast, setActiveModal, saveEditedPhoto, activeModal } from '../store';
-import { Paintbrush, Crop, Sparkles, Type, Undo2, RotateCw, RotateCcw, Check } from '../../icons';
 import {
-  GHOST_BTN,
-  ICON_BTN,
-  PRIMARY_BTN,
-  SEG_BTN as SEG,
-  SEG_GROUP as GROUP,
-  segState,
-  toggleState
-} from './shared';
+  Paintbrush,
+  Crop,
+  Sparkles,
+  Type,
+  Undo2,
+  RotateCw,
+  RotateCcw,
+  Check,
+  Trash2,
+  X
+} from '../../icons';
+import { GHOST_BTN, ICON_BTN, PRIMARY_BTN, toggleState } from './shared';
+import Segmented from '../Segmented';
 
-export interface TextSticker {
+/** A text layer over the photo, kept editable until the photo is saved. */
+interface TextSticker {
+  id: number;
   text: string;
+  /** Center, as fractions of the canvas. */
   x: number;
   y: number;
   color: string;
-  fontSize: number;
-  align: 'left' | 'center' | 'right';
-  hasBg: boolean;
-  isDragging?: boolean;
 }
 
 export default function PhotoStudioModal(props: {
@@ -43,10 +46,14 @@ export default function PhotoStudioModal(props: {
   const [photoFilter, setPhotoFilter] = createSignal<'normal' | 'vivid' | 'bw' | 'warm' | 'cool'>(
     'normal'
   );
-  const [textCaption, setTextCaption] = createSignal('');
-  /** Caption center as fractions of the canvas; dragged on the photo before stamping. */
-  const [textPos, setTextPos] = createSignal({ x: 0.5, y: 0.88 });
-  /** On-screen width of the canvas, to size the caption preview like the stamped text. */
+  /** Text layers: moved, re-typed and deleted freely; drawn into the image only on save. */
+  const [stickers, setStickers] = createSignal<TextSticker[]>([]);
+  const [selectedId, setSelectedId] = createSignal<number | null>(null);
+  /** Text typed while no layer is selected; "Add text" turns it into a layer. */
+  const [draft, setDraft] = createSignal('');
+  let stickerSeq = 0;
+  let textInputRef: HTMLInputElement | undefined;
+  /** On-screen width of the canvas, to size the layers like the saved text. */
   const [displayW, setDisplayW] = createSignal(0);
   let canvasObserver: ResizeObserver | undefined;
   const [isSavingPhoto, setIsSavingPhoto] = createSignal(false);
@@ -128,6 +135,8 @@ export default function PhotoStudioModal(props: {
     renderImageToCanvas(img, canvas);
     setPhotoFilter('normal');
     setCropRatio('free');
+    setStickers([]);
+    setSelectedId(null);
   };
 
   const initPhotoCanvas = (imageUrl: string, canvasEl?: HTMLCanvasElement | null) => {
@@ -173,6 +182,8 @@ export default function PhotoStudioModal(props: {
     ctx.drawImage(offscreen, -oldW / 2, -oldH / 2);
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     syncDims();
+    // Layers turn with the photo: a point (x, y) lands at (1 - y, x).
+    setStickers((list) => list.map((s) => ({ ...s, x: 1 - s.y, y: s.x })));
   };
 
   const snapCropRatio = (ratio: 'free' | '1:1' | '4:5' | '16:9') => {
@@ -234,6 +245,15 @@ export default function PhotoStudioModal(props: {
 
     setCropBox({ x: 5, y: 5, w: 90, h: 90 });
     syncDims();
+    // Keep layers over the same spot of the photo; ones cut off are pulled back to the edge.
+    const clamp = (v: number) => Math.max(0, Math.min(1, v));
+    setStickers((list) =>
+      list.map((s) => ({
+        ...s,
+        x: clamp((s.x * 100 - box.x) / box.w),
+        y: clamp((s.y * 100 - box.y) / box.h)
+      }))
+    );
     showToast('Crop applied', 'success');
   };
 
@@ -333,69 +353,105 @@ export default function PhotoStudioModal(props: {
     ctx.putImageData(imgData, 0, 0);
   };
 
-  /** Caption font size in canvas pixels, shared by the preview and the stamp. */
+  /** Text font size in canvas pixels, shared by the on-screen layer and the saved image. */
   const captionFontSize = (canvasWidth: number) => Math.max(18, Math.round(canvasWidth / 24));
+  const FONT_STACK = '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
 
-  const stampText = () => {
-    const text = textCaption().trim();
+  const drawSticker = (ctx: CanvasRenderingContext2D, w: number, h: number, s: TextSticker) => {
+    const text = s.text.trim();
     if (!text) return;
-    const canvas = photoCanvasRef();
-    if (!canvas) return;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return;
-
-    pushPhotoHistory();
-    const fontSize = captionFontSize(canvas.width);
-    ctx.font = `bold ${fontSize}px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif`;
+    const fontSize = captionFontSize(w);
+    ctx.font = `bold ${fontSize}px ${FONT_STACK}`;
     const textWidth = ctx.measureText(text).width;
     const pad = 14;
     const boxH = fontSize + 16;
-    const { x: fx, y: fy } = textPos();
-    const cx = Math.round(fx * canvas.width);
-    const cy = Math.round(fy * canvas.height);
+    const cx = Math.round(s.x * w);
+    const cy = Math.round(s.y * h);
     const x = Math.round(cx - textWidth / 2);
-
-    // Semi-transparent pill backdrop
     ctx.fillStyle = 'rgba(0, 0, 0, 0.7)';
     ctx.beginPath();
     ctx.roundRect(x - pad, cy - boxH / 2, textWidth + pad * 2, boxH, 8);
     ctx.fill();
-
-    // Text with chosen color
-    ctx.fillStyle = brushColor();
+    ctx.fillStyle = s.color;
     ctx.textBaseline = 'middle';
     ctx.fillText(text, x, cy);
-    setTextCaption('');
-    showToast('Caption stamped onto photo', 'info');
   };
 
-  /** Moves the caption preview so its center sits under the pointer. */
-  const placeCaptionAt = (clientX: number, clientY: number) => {
-    const canvas = photoCanvasRef();
-    if (!canvas) return;
-    const r = canvas.getBoundingClientRect();
-    setTextPos({
-      x: Math.max(0, Math.min(1, (clientX - r.left) / r.width)),
-      y: Math.max(0, Math.min(1, (clientY - r.top) / r.height))
-    });
+  /** The image to save: the canvas plus every text layer, without touching the canvas. */
+  const flattened = (canvas: HTMLCanvasElement): HTMLCanvasElement => {
+    const layers = stickers().filter((s) => s.text.trim());
+    if (layers.length === 0) return canvas;
+    const out = document.createElement('canvas');
+    out.width = canvas.width;
+    out.height = canvas.height;
+    const ctx = out.getContext('2d');
+    if (!ctx) return canvas;
+    ctx.drawImage(canvas, 0, 0);
+    for (const s of layers) drawSticker(ctx, out.width, out.height, s);
+    return out;
   };
 
-  const startCaptionDrag = (e: PointerEvent) => {
+  const selectedSticker = () => stickers().find((s) => s.id === selectedId()) ?? null;
+  const updateSticker = (id: number, patch: Partial<TextSticker>) =>
+    setStickers((list) => list.map((s) => (s.id === id ? { ...s, ...patch } : s)));
+  const deleteSticker = (id: number) => {
+    setStickers((list) => list.filter((s) => s.id !== id));
+    if (selectedId() === id) setSelectedId(null);
+  };
+  /** Leaves the selected layer, dropping it if its text was cleared. */
+  const deselectSticker = () => {
+    const s = selectedSticker();
+    if (s && !s.text.trim()) deleteSticker(s.id);
+    setSelectedId(null);
+  };
+  const selectSticker = (id: number) => {
+    if (selectedId() !== id) deselectSticker();
+    setSelectedId(id);
+  };
+  const addSticker = () => {
+    const text = draft().trim();
+    if (!text) return;
+    const id = ++stickerSeq;
+    // New layers stack upward from the bottom so they don't land on each other.
+    const y = Math.max(0.1, 0.85 - (stickers().length % 8) * 0.1);
+    setStickers((list) => [...list, { id, text, x: 0.5, y, color: brushColor() }]);
+    setSelectedId(id);
+    setDraft('');
+  };
+  /** The input edits the selected layer's text, or the draft for a new one. */
+  const inputText = () => selectedSticker()?.text ?? draft();
+  const onTextInput = (value: string) => {
+    const s = selectedSticker();
+    if (s) updateSticker(s.id, { text: value });
+    else setDraft(value);
+  };
+  /** Colors apply to the selected layer (and become the color for new layers). */
+  const pickColor = (color: string) => {
+    setBrushColor(color);
+    const s = selectedSticker();
+    if (photoTool() === 'text' && s) updateSticker(s.id, { color });
+  };
+  const activeColor = () =>
+    photoTool() === 'text' ? (selectedSticker()?.color ?? brushColor()) : brushColor();
+
+  const startStickerDrag = (e: PointerEvent, id: number) => {
     e.preventDefault();
     e.stopPropagation();
+    selectSticker(id);
     const target = e.currentTarget as HTMLElement;
     try {
       target.setPointerCapture(e.pointerId);
     } catch {}
     const canvas = photoCanvasRef();
-    if (!canvas) return;
+    // Read by id: the selection set just above may not be visible yet in this tick.
+    const s = stickers().find((st) => st.id === id);
+    if (!canvas || !s) return;
     const r = canvas.getBoundingClientRect();
-    // Keep the grab offset so the caption doesn't jump to the pointer.
-    const start = textPos();
-    const offX = (e.clientX - r.left) / r.width - start.x;
-    const offY = (e.clientY - r.top) / r.height - start.y;
+    // Keep the grab offset so the layer doesn't jump to the pointer.
+    const offX = (e.clientX - r.left) / r.width - s.x;
+    const offY = (e.clientY - r.top) / r.height - s.y;
     const onMove = (ev: PointerEvent) =>
-      setTextPos({
+      updateSticker(id, {
         x: Math.max(0, Math.min(1, (ev.clientX - r.left) / r.width - offX)),
         y: Math.max(0, Math.min(1, (ev.clientY - r.top) / r.height - offY))
       });
@@ -409,7 +465,8 @@ export default function PhotoStudioModal(props: {
     target.addEventListener('pointercancel', onUp);
   };
 
-  const nudgeCaption = (e: KeyboardEvent) => {
+  /** Arrows move (Shift: farther), Delete removes, Enter or F2 edits the text. */
+  const onStickerKey = (e: KeyboardEvent, id: number) => {
     const step = e.shiftKey ? 0.05 : 0.01;
     const delta: Record<string, [number, number]> = {
       ArrowLeft: [-step, 0],
@@ -418,16 +475,26 @@ export default function PhotoStudioModal(props: {
       ArrowDown: [0, step]
     };
     const d = delta[e.key];
-    if (!d) {
-      if (e.key === 'Enter') stampText();
-      return;
+    if (d) {
+      e.preventDefault();
+      selectSticker(id);
+      const s = stickers().find((st) => st.id === id);
+      if (s)
+        updateSticker(id, {
+          x: Math.max(0, Math.min(1, s.x + d[0])),
+          y: Math.max(0, Math.min(1, s.y + d[1]))
+        });
+    } else if (e.key === 'Delete' || e.key === 'Backspace') {
+      e.preventDefault();
+      deleteSticker(id);
+    } else if (e.key === 'Enter' || e.key === 'F2') {
+      e.preventDefault();
+      selectSticker(id);
+      textInputRef?.focus();
+    } else if (e.key === 'Escape' && selectedId() === id) {
+      e.stopPropagation();
+      deselectSticker();
     }
-    e.preventDefault();
-    const p = textPos();
-    setTextPos({
-      x: Math.max(0, Math.min(1, p.x + d[0])),
-      y: Math.max(0, Math.min(1, p.y + d[1]))
-    });
   };
 
   onSettled(() => {
@@ -494,15 +561,15 @@ export default function PhotoStudioModal(props: {
           <button
             type="button"
             aria-label={c.name}
-            aria-pressed={brushColor() === c.value ? 'true' : 'false'}
+            aria-pressed={activeColor() === c.value ? 'true' : 'false'}
             title={c.name}
             class={`w-6 h-6 p-0! rounded-full! border! border-black/30! cursor-pointer transition-transform outline-none focus-visible:ring-2 focus-visible:ring-accent/70 ${
-              brushColor() === c.value
+              activeColor() === c.value
                 ? 'ring-2 ring-white ring-offset-2 ring-offset-[#111b21]'
                 : 'hover:scale-110'
             }`}
             style={{ background: c.value }}
-            onClick={() => setBrushColor(c.value)}
+            onClick={() => pickColor(c.value)}
           />
         )}
       </For>
@@ -513,22 +580,15 @@ export default function PhotoStudioModal(props: {
     <div class="space-y-3.5">
       {/* Toolbar: tools on the left, history and resolution on the right */}
       <div class="flex items-center justify-between flex-wrap gap-2">
-        <div role="group" aria-label="Editing tool" class={GROUP}>
-          <For each={TOOLS}>
-            {(tool) => (
-              <button
-                type="button"
-                aria-pressed={photoTool() === tool.id ? 'true' : 'false'}
-                title={tool.hint}
-                class={`${SEG} ${segState(photoTool() === tool.id)}`}
-                onClick={() => setPhotoTool(tool.id)}
-              >
-                <tool.icon size={13} />
-                <span>{tool.label}</span>
-              </button>
-            )}
-          </For>
-        </div>
+        <Segmented
+          label="Editing tool"
+          options={TOOLS.map((t) => ({ value: t.id, label: t.label, icon: t.icon, title: t.hint }))}
+          value={photoTool()}
+          onChange={(id) => {
+            if (id !== 'text') deselectSticker();
+            setPhotoTool(id);
+          }}
+        />
 
         <div class="flex items-center gap-1.5">
           <button
@@ -582,15 +642,12 @@ export default function PhotoStudioModal(props: {
             {colorSwatches('Brush color')}
             <div class="flex items-center gap-2">
               <span class={LABEL}>Size</span>
-              <div role="group" aria-label="Brush size" class={GROUP}>
-                <For each={SIZES}>
-                  {(s) => (
-                    <button
-                      type="button"
-                      aria-pressed={brushSize() === s.value ? 'true' : 'false'}
-                      class={`${SEG} ${segState(brushSize() === s.value)}`}
-                      onClick={() => setBrushSize(s.value)}
-                    >
+              <Segmented
+                label="Brush size"
+                options={SIZES.map((s) => ({
+                  value: s.value,
+                  label: (
+                    <span class="flex items-center gap-1.5">
                       <span
                         aria-hidden="true"
                         class="rounded-full shrink-0"
@@ -600,11 +657,13 @@ export default function PhotoStudioModal(props: {
                           background: brushColor()
                         }}
                       />
-                      <span>{s.label}</span>
-                    </button>
-                  )}
-                </For>
-              </div>
+                      {s.label}
+                    </span>
+                  )
+                }))}
+                value={brushSize()}
+                onChange={setBrushSize}
+              />
             </div>
           </div>
         </Show>
@@ -613,20 +672,12 @@ export default function PhotoStudioModal(props: {
           <div class="w-full flex items-center justify-between flex-wrap gap-x-4 gap-y-2">
             <div class="flex items-center gap-2">
               <span class={LABEL}>Aspect</span>
-              <div role="group" aria-label="Crop aspect ratio" class={GROUP}>
-                <For each={RATIOS}>
-                  {(r) => (
-                    <button
-                      type="button"
-                      aria-pressed={cropRatio() === r.value ? 'true' : 'false'}
-                      class={`${SEG} ${segState(cropRatio() === r.value)}`}
-                      onClick={() => snapCropRatio(r.value)}
-                    >
-                      {r.label}
-                    </button>
-                  )}
-                </For>
-              </div>
+              <Segmented
+                label="Crop aspect ratio"
+                options={RATIOS}
+                value={cropRatio()}
+                onChange={snapCropRatio}
+              />
             </div>
             <div class="flex items-center gap-1.5">
               <button type="button" class={GHOST_BTN} onClick={rotatePhoto90}>
@@ -645,24 +696,48 @@ export default function PhotoStudioModal(props: {
           <div class="w-full flex items-center gap-x-4 gap-y-2 flex-wrap">
             <div class="flex-1 min-w-56 flex items-center gap-2">
               <input
+                ref={textInputRef}
                 type="text"
-                aria-label="Caption text"
-                placeholder="Type a caption, then drag it on the photo"
+                aria-label={selectedSticker() ? 'Edit the selected text' : 'New text'}
+                placeholder={selectedSticker() ? 'Text' : 'Type text, then Add'}
                 class="flex-1 min-w-0 h-7 bg-[#182229] border border-[#2a3942] focus:border-[#00a884] rounded-md px-2.5 text-xs text-[#e9edef] outline-none"
-                value={textCaption()}
-                onInput={(e) => setTextCaption(e.currentTarget.value)}
+                value={inputText()}
+                onInput={(e) => onTextInput(e.currentTarget.value)}
                 onKeyDown={(e) => {
-                  if (e.key === 'Enter') stampText();
+                  if (e.key !== 'Enter') return;
+                  if (selectedSticker()) deselectSticker();
+                  else addSticker();
                 }}
               />
-              <button
-                type="button"
-                class={PRIMARY_BTN}
-                disabled={!textCaption().trim()}
-                onClick={stampText}
+              <Show
+                when={selectedSticker()}
+                fallback={
+                  <button
+                    type="button"
+                    class={PRIMARY_BTN}
+                    disabled={!draft().trim()}
+                    onClick={addSticker}
+                  >
+                    Add text
+                  </button>
+                }
               >
-                Stamp
-              </button>
+                {(s) => (
+                  <>
+                    <button
+                      type="button"
+                      class={`${GHOST_BTN} hover:text-[#f15c6d]! hover:border-[#f15c6d]/40!`}
+                      onClick={() => deleteSticker(s().id)}
+                    >
+                      <Trash2 size={13} />
+                      <span>Delete</span>
+                    </button>
+                    <button type="button" class={PRIMARY_BTN} onClick={deselectSticker}>
+                      Done
+                    </button>
+                  </>
+                )}
+              </Show>
             </div>
             {colorSwatches('Text color')}
           </div>
@@ -671,20 +746,12 @@ export default function PhotoStudioModal(props: {
         <Show when={photoTool() === 'filter'}>
           <div class="flex items-center gap-2 flex-wrap">
             <span class={LABEL}>Preset</span>
-            <div role="group" aria-label="Color preset" class={GROUP}>
-              <For each={FILTERS}>
-                {(f) => (
-                  <button
-                    type="button"
-                    aria-pressed={photoFilter() === f.value ? 'true' : 'false'}
-                    class={`${SEG} ${segState(photoFilter() === f.value)}`}
-                    onClick={() => applyPhotoFilter(f.value)}
-                  >
-                    {f.label}
-                  </button>
-                )}
-              </For>
-            </div>
+            <Segmented
+              label="Color preset"
+              options={FILTERS}
+              value={photoFilter()}
+              onChange={applyPhotoFilter}
+            />
             <span class="text-[11px] text-[#8696a0]">Presets start from the original photo.</span>
           </div>
         </Show>
@@ -716,13 +783,12 @@ export default function PhotoStudioModal(props: {
               }
             }}
             class={`max-h-[420px] max-w-full object-contain rounded shadow-2xl transition-all ${
-              photoTool() === 'brush' || (photoTool() === 'text' && textCaption().trim())
-                ? 'cursor-crosshair'
-                : 'cursor-default'
+              photoTool() === 'brush' ? 'cursor-crosshair' : 'cursor-default'
             }`}
             onPointerDown={(e) => {
               if (photoTool() === 'text') {
-                if (textCaption().trim()) placeCaptionAt(e.clientX, e.clientY);
+                // Clicking the photo outside a layer leaves the selected one.
+                deselectSticker();
                 return;
               }
               if (photoTool() !== 'brush') return;
@@ -782,34 +848,69 @@ export default function PhotoStudioModal(props: {
             onPointerCancel={() => setIsDrawing(false)}
           />
 
-          {/* Caption preview: drag (or click the photo, or use arrow keys) to place it, then Stamp */}
-          <Show when={photoTool() === 'text' && textCaption().trim() !== '' ? dims() : null}>
+          {/* Text layers: select, drag, re-type or delete them until the photo is saved */}
+          <Show when={dims()}>
             {(d) => {
               const scale = () => (displayW() || d().w) / d().w;
               const font = () => captionFontSize(d().w) * scale();
+              const editable = () => photoTool() === 'text';
               return (
-                <div
-                  role="button"
-                  tabindex="0"
-                  aria-label="Caption position. Drag, or use the arrow keys; Enter stamps it."
-                  class="absolute whitespace-nowrap font-bold leading-none cursor-move touch-none select-none outline-none ring-1 ring-dashed ring-white/60 focus-visible:ring-2 focus-visible:ring-accent"
-                  style={{
-                    left: `${textPos().x * 100}%`,
-                    top: `${textPos().y * 100}%`,
-                    transform: 'translate(-50%, -50%)',
-                    color: brushColor(),
-                    background: 'rgba(0, 0, 0, 0.7)',
-                    'font-size': `${font()}px`,
-                    padding: `${8 * scale()}px ${14 * scale()}px`,
-                    'border-radius': `${8 * scale()}px`,
-                    'font-family':
-                      '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif'
+                // Keyed by id: moving or re-typing a layer updates its element instead of
+                // replacing it, so a drag keeps its pointer capture.
+                <For each={stickers()} keyed={(st) => st.id}>
+                  {(s) => {
+                    const id = s().id;
+                    const selected = () => editable() && selectedId() === id;
+                    return (
+                      <div
+                        role="button"
+                        tabindex={editable() ? 0 : -1}
+                        aria-label={`Text "${s().text}". Drag or use the arrow keys to move; Enter edits, Delete removes.`}
+                        aria-pressed={selected() ? 'true' : 'false'}
+                        class={`absolute whitespace-nowrap font-bold leading-none touch-none select-none outline-none ${
+                          editable()
+                            ? 'cursor-move focus-visible:ring-2 focus-visible:ring-accent'
+                            : 'pointer-events-none'
+                        } ${selected() ? 'ring-2 ring-dashed ring-white/80' : ''}`}
+                        style={{
+                          left: `${s().x * 100}%`,
+                          top: `${s().y * 100}%`,
+                          transform: 'translate(-50%, -50%)',
+                          color: s().color,
+                          background: 'rgba(0, 0, 0, 0.7)',
+                          'font-size': `${font()}px`,
+                          padding: `${8 * scale()}px ${14 * scale()}px`,
+                          'border-radius': `${8 * scale()}px`,
+                          'font-family': FONT_STACK
+                        }}
+                        onPointerDown={(e) => editable() && startStickerDrag(e, id)}
+                        onDblClick={() => {
+                          if (!editable()) return;
+                          selectSticker(id);
+                          textInputRef?.focus();
+                        }}
+                        onKeyDown={(e) => onStickerKey(e, id)}
+                      >
+                        {s().text.trim() || ' '}
+                        <Show when={selected()}>
+                          <button
+                            type="button"
+                            aria-label="Delete this text"
+                            title="Delete"
+                            class="absolute -top-2.5 -right-2.5 w-5 h-5 p-0! rounded-full! flex items-center justify-center border-none! bg-[#f15c6d]! text-white! cursor-pointer shadow"
+                            onPointerDown={(e) => e.stopPropagation()}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              deleteSticker(id);
+                            }}
+                          >
+                            <X size={11} stroke-width={3} />
+                          </button>
+                        </Show>
+                      </div>
+                    );
                   }}
-                  onPointerDown={startCaptionDrag}
-                  onKeyDown={nudgeCaption}
-                >
-                  {textCaption().trim()}
-                </div>
+                </For>
               );
             }}
           </Show>
@@ -945,10 +1046,10 @@ export default function PhotoStudioModal(props: {
               if (!canvas) return;
               setIsSavingPhoto(true);
               try {
-                // A caption still being placed is part of the photo the user sees.
-                if (textCaption().trim()) stampText();
+                // Text layers are drawn into the saved copy only.
+                const out = flattened(canvas);
                 const quality = photoPreserveHd() ? 0.96 : 0.88;
-                const dataUrl = canvas.toDataURL('image/jpeg', quality);
+                const dataUrl = out.toDataURL('image/jpeg', quality);
                 const modalInfo = props.data;
                 if (modalInfo?.campaignId) {
                   const ok = await saveEditedPhoto(
@@ -964,7 +1065,7 @@ export default function PhotoStudioModal(props: {
                     thumbCanvas.width = 120;
                     thumbCanvas.height = 120;
                     const thumbCtx = thumbCanvas.getContext('2d');
-                    thumbCtx?.drawImage(canvas, 0, 0, 120, 120);
+                    thumbCtx?.drawImage(out, 0, 0, 120, 120);
                     thumbB64 = thumbCanvas.toDataURL('image/jpeg', 0.8).split(',')[1];
                   } catch {}
                   await modalInfo.onSave(dataUrl, thumbB64 || '');
