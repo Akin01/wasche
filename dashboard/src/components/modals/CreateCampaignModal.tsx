@@ -47,6 +47,9 @@ import {
 } from '../../icons';
 import { MaskedPhone } from '../MaskedPhone';
 import Segmented from '../Segmented';
+import DelayRangeFields, { delayRangeError, messagesPerHour } from '../DelayRangeFields';
+
+const LABEL_CLASS = 'block text-xs font-semibold uppercase tracking-wider text-[#8696a0]';
 
 export default function CreateCampaignModal(props: {
   preserveState?: boolean;
@@ -61,6 +64,21 @@ export default function CreateCampaignModal(props: {
   let campFileInputMediaRef: HTMLInputElement | undefined;
   let campFileInputDocRef: HTMLInputElement | undefined;
 
+  const minDelay = () => parseInt(campMinDelay(), 10);
+  const maxDelay = () => parseInt(campMaxDelay(), 10);
+  /** Why Create is disabled, or '' when the campaign can be created. */
+  const blocker = () => {
+    if (!campName().trim()) return 'Name the campaign to create it';
+    if (campAccounts().length === 0) return 'Pick at least one sender';
+    if (!campTemplate().trim() && campAttachmentsList().length === 0)
+      return 'Write a message or attach a file';
+    return delayRangeError(minDelay(), maxDelay());
+  };
+  /** Senders work in parallel, each pacing itself with the delay range. */
+  const hourlyRate = () =>
+    delayRangeError(minDelay(), maxDelay())
+      ? null
+      : messagesPerHour(minDelay(), maxDelay()) * Math.max(1, campAccounts().length);
   const campMediaCount = () =>
     campAttachmentsList().filter(
       (a) =>
@@ -101,10 +119,11 @@ export default function CreateCampaignModal(props: {
     <div class="space-y-4">
       {/* 1. Campaign Name */}
       <div>
-        <label class="block text-xs font-semibold uppercase tracking-wider text-[#8696a0] mb-1.5">
-          Campaign Name
+        <label for="camp-name" class={`${LABEL_CLASS} mb-1.5`}>
+          Campaign name
         </label>
         <input
+          id="camp-name"
           type="text"
           class="w-full bg-[#111b21] border border-[#2a3942] rounded-xl px-3.5 py-2.5 text-sm text-[#e9edef] focus:outline-none focus:border-[#00a884] transition-colors"
           placeholder="e.g. October Product Launch"
@@ -116,13 +135,11 @@ export default function CreateCampaignModal(props: {
       {/* 2. Multi-Sender WhatsApp Account Selection Dropdown */}
       <div class="relative" ref={campAccountDropdownRef}>
         <div class="flex items-center justify-between mb-1.5">
-          <label class="block text-xs font-semibold uppercase tracking-wider text-[#8696a0]">
-            Sender WhatsApp Account(s) &bull; Multi-Sender Pool
-          </label>
-          <span class="text-[11px] font-mono text-[#00a884] font-semibold">
+          <span class={LABEL_CLASS}>Senders</span>
+          <span class="text-[11px] text-[#8696a0]">
             {campAccounts().length === accounts().length
-              ? 'All Accounts'
-              : `${campAccounts().length} of ${accounts().length} Selected`}
+              ? 'All accounts'
+              : `${campAccounts().length} of ${accounts().length} accounts`}
           </span>
         </div>
 
@@ -168,9 +185,6 @@ export default function CreateCampaignModal(props: {
           </div>
 
           <div class="flex items-center gap-2 shrink-0 ml-2">
-            <span class="text-[10.5px] font-mono px-2 py-0.5 rounded-full bg-[#202c33] text-[#00a884] border border-[#2a3942] font-bold">
-              {campAccounts().length}
-            </span>
             <ChevronDown
               size={14}
               class={`text-[#8696a0] transition-transform duration-200 ${
@@ -293,35 +307,27 @@ export default function CreateCampaignModal(props: {
           </div>
         </Show>
 
-        {/* Parallel Speed Callout below Dropdown */}
-        <div class="p-2.5 mt-2 rounded-xl bg-[#111b21] border border-[#2a3942] flex items-start gap-2.5 text-xs">
-          <div class="w-5 h-5 rounded-md bg-[#00a884]/15 border border-[#00a884]/30 text-[#00a884] flex items-center justify-center shrink-0 mt-0.5">
-            <Zap size={11} />
-          </div>
-          <div class="min-w-0 flex-1">
-            <div class="flex items-center justify-between text-xs">
-              <strong class="text-[#e9edef] font-semibold text-[11.5px]">
-                {campAccounts().length} Account{campAccounts().length > 1 ? 's' : ''} in
-                Multi-Sender Pool
-              </strong>
-              <span class="text-[10px] font-mono font-bold text-[#00a884] bg-[#00a884]/15 px-2 py-0.5 rounded-full border border-[#00a884]/25">
-                ~{campAccounts().length * 90} msgs/hr ({campAccounts().length}x Parallel Speed)
-              </span>
-            </div>
-            <p class="text-[10.5px] text-[#8696a0] mt-0.5 leading-relaxed">
-              Parallel multi-worker pipeline dispatches messages simultaneously across the selected
-              accounts in the dropdown.
-            </p>
-          </div>
-        </div>
+        {/* One line on what the pool means for speed, instead of a callout card. */}
+        <p class="mt-1.5 text-[11px] text-[#8696a0] flex items-center gap-1.5 m-0">
+          <Zap size={11} class="text-[#00a884] shrink-0" />
+          <span>
+            {campAccounts().length > 1
+              ? `${campAccounts().length} senders work in parallel`
+              : 'One sender'}
+            <Show when={hourlyRate()}>
+              {(rate) => <>, about {rate().toLocaleString()} messages an hour</>}
+            </Show>
+            <Show when={campAccounts().length <= 1 && accounts().length > 1}>
+              . Add senders to go faster.
+            </Show>
+          </span>
+        </p>
       </div>
 
       {/* 3. Template Body with Quick Tags, Emoticons & Formatting */}
       <div>
         <div class="flex items-center justify-between mb-2">
-          <label class="block text-xs font-semibold uppercase tracking-wider text-[#8696a0]">
-            Message Template Body
-          </label>
+          <span class={LABEL_CLASS}>Message</span>
           <Segmented
             mode="tabs"
             fill
@@ -1047,103 +1053,99 @@ export default function CreateCampaignModal(props: {
         </Show>
       </div>
 
-      {/* 4. Anti-Ban Jitter Window */}
-      <div class="bg-[#111b21] border border-[#2a3942] p-3 rounded-xl space-y-2">
-        <div class="flex items-center justify-between text-xs">
-          <span class="text-xs font-semibold uppercase tracking-wider text-[#8696a0] flex items-center gap-1.5">
-            <Clock size={13} class="text-[#00a884]" /> Anti-Ban Pacing Jitter Window
-          </span>
-          <span class="text-[10.5px] font-mono text-[#8696a0]">
-            Avg: ~{((parseInt(campMinDelay()) || 20) + (parseInt(campMaxDelay()) || 45)) / 2}s /
-            message
-          </span>
-        </div>
-        <div class="grid grid-cols-2 gap-3">
+      {/* 4. Delay between messages */}
+      <div class="bg-[#111b21] border border-[#2a3942] p-3.5 rounded-xl space-y-3">
+        <div class="flex items-start justify-between gap-3">
           <div>
-            <label class="block text-[11px] text-[#8696a0] mb-1">Min Delay (Seconds)</label>
-            <input
-              type="number"
-              min="5"
-              max="300"
-              class="w-full bg-[#182229] border border-[#2a3942] focus:border-[#00a884] rounded-lg px-3 py-1.5 text-xs text-[#00a884] font-mono font-bold"
-              value={campMinDelay()}
-              onInput={(e) => setCampMinDelay(e.currentTarget.value)}
-            />
+            <span class={`${LABEL_CLASS} flex items-center gap-1.5`}>
+              <Clock size={13} class="text-[#00a884]" /> Delay between messages
+            </span>
+            <p class="text-[11px] text-[#8696a0] m-0 mt-1 leading-snug">
+              Each message waits a random time in this range. Longer looks more human.
+            </p>
           </div>
-          <div>
-            <label class="block text-[11px] text-[#8696a0] mb-1">Max Delay (Seconds)</label>
-            <input
-              type="number"
-              min="10"
-              max="600"
-              class="w-full bg-[#182229] border border-[#2a3942] focus:border-[#00a884] rounded-lg px-3 py-1.5 text-xs text-[#00a884] font-mono font-bold"
-              value={campMaxDelay()}
-              onInput={(e) => setCampMaxDelay(e.currentTarget.value)}
-            />
-          </div>
+          <Show when={!delayRangeError(minDelay(), maxDelay())}>
+            <span class="text-[11px] text-[#8696a0] tabular-nums whitespace-nowrap">
+              about {(minDelay() + maxDelay()) / 2}s each
+            </span>
+          </Show>
         </div>
-      </div>
-      <div class="flex items-center justify-end gap-2.5 pt-4 border-t border-[#222d34]">
-        <button
-          class="btn-cancel h-8 px-3.5 text-xs font-medium rounded-lg cursor-pointer"
-          onClick={props.onClose}
-        >
-          Cancel
-        </button>
-        <button
-          class="btn-accent h-8 px-3.5 text-xs font-medium rounded-lg flex items-center gap-1.5 cursor-pointer"
-          onClick={async () => {
-            const name = campName().trim();
-            if (!name) {
-              showToast('Campaign name cannot be empty', 'error');
-              return;
-            }
-            try {
-              const selectedAccs = campAccounts();
-              const accPayload =
-                selectedAccs.length === 0
-                  ? accounts()[0]?.account_id || 'default'
-                  : selectedAccs.length === accounts().length
-                    ? 'all'
-                    : selectedAccs.join(', ');
-
-              const res = await fetch('/api/campaigns/create', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({
-                  name,
-                  template_body: campTemplate(),
-                  account_id: accPayload,
-                  accounts: selectedAccs,
-                  files: campAttachmentsList().map((a) => ({
-                    file_name: a.fileName,
-                    file_data: a.fileDataB64,
-                    mime_type: a.mimeType,
-                    send_as: a.sendAs,
-                    thumbnail_data: a.thumbnailB64
-                  })),
-                  min_delay_secs: parseInt(campMinDelay()) || 20,
-                  max_delay_secs: parseInt(campMaxDelay()) || 45
-                })
-              });
-              const data = await res.json();
-              if (data.id) {
-                showToast(`Campaign '${name}' created!`, 'success');
-                await fetchCampaigns();
-                switchView('campaign-detail', data.id);
-                setActiveModal(null);
-              } else {
-                showToast(data.error || 'Failed to create campaign', 'error');
-              }
-            } catch (e: unknown) {
-              const msg = e instanceof Error ? e.message : String(e);
-              showToast(`Error creating campaign: ${msg}`, 'error');
-            }
+        <DelayRangeFields
+          min={minDelay()}
+          max={maxDelay()}
+          onChange={(min, max) => {
+            setCampMinDelay(Number.isNaN(min) ? '' : String(min));
+            setCampMaxDelay(Number.isNaN(max) ? '' : String(max));
           }}
+        />
+      </div>
+      <div class="flex items-center gap-2.5 pt-4 border-t border-[#222d34]">
+        <span
+          aria-live="polite"
+          class={`text-xs ${blocker() ? 'text-[#8696a0]' : 'text-[#e9edef]'}`}
         >
-          <Plus size={14} />
-          <span>Create</span>
-        </button>
+          {blocker() || 'Ready to create as a draft'}
+        </span>
+        <div class="ml-auto flex items-center gap-2.5">
+          <button
+            class="btn-cancel h-8 px-3.5 text-xs font-medium rounded-lg cursor-pointer"
+            onClick={props.onClose}
+          >
+            Cancel
+          </button>
+          <button
+            class="btn-accent h-8 px-3.5 text-xs font-medium rounded-lg flex items-center gap-1.5 cursor-pointer"
+            disabled={!!blocker()}
+            onClick={async () => {
+              const name = campName().trim();
+              if (blocker()) return;
+              try {
+                const selectedAccs = campAccounts();
+                const accPayload =
+                  selectedAccs.length === 0
+                    ? accounts()[0]?.account_id || 'default'
+                    : selectedAccs.length === accounts().length
+                      ? 'all'
+                      : selectedAccs.join(', ');
+
+                const res = await fetch('/api/campaigns/create', {
+                  method: 'POST',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify({
+                    name,
+                    template_body: campTemplate(),
+                    account_id: accPayload,
+                    accounts: selectedAccs,
+                    files: campAttachmentsList().map((a) => ({
+                      file_name: a.fileName,
+                      file_data: a.fileDataB64,
+                      mime_type: a.mimeType,
+                      send_as: a.sendAs,
+                      thumbnail_data: a.thumbnailB64
+                    })),
+                    min_delay_secs: minDelay(),
+                    max_delay_secs: maxDelay()
+                  })
+                });
+                const data = await res.json();
+                if (data.id) {
+                  showToast(`Campaign '${name}' created!`, 'success');
+                  await fetchCampaigns();
+                  switchView('campaign-detail', data.id);
+                  setActiveModal(null);
+                } else {
+                  showToast(data.error || 'Failed to create campaign', 'error');
+                }
+              } catch (e: unknown) {
+                const msg = e instanceof Error ? e.message : String(e);
+                showToast(`Error creating campaign: ${msg}`, 'error');
+              }
+            }}
+          >
+            <Plus size={14} />
+            <span>Create campaign</span>
+          </button>
+        </div>
       </div>
     </div>
   );

@@ -1,4 +1,5 @@
 import { createSignal, onSettled, Show, For } from 'solid-js';
+import { Popover } from '@kobalte/core/popover';
 import {
   accounts,
   campaigns,
@@ -36,6 +37,7 @@ import {
 } from '../../icons';
 import { MaskedPhone } from '../MaskedPhone';
 import Segmented from '../Segmented';
+import DelayRangeFields, { delayRangeError } from '../DelayRangeFields';
 
 export default function CampaignMacroCards(props: {
   campaign: Campaign;
@@ -50,6 +52,27 @@ export default function CampaignMacroCards(props: {
   const [minDelayInput, setMinDelayInput] = createSignal(props.campaign.min_delay_secs || 20);
   const [maxDelayInput, setMaxDelayInput] = createSignal(props.campaign.max_delay_secs || 45);
   let senderDropdownRef: HTMLDivElement | undefined;
+  let delayEditBtn: HTMLButtonElement | undefined;
+  let delayMinInput: HTMLInputElement | undefined;
+  const [savingDelay, setSavingDelay] = createSignal(false);
+  const delayError = () => delayRangeError(minDelayInput(), maxDelayInput());
+  const openDelay = () => {
+    setMinDelayInput(props.campaign.min_delay_secs);
+    setMaxDelayInput(props.campaign.max_delay_secs);
+    setEditingDelay(true);
+    requestAnimationFrame(() => delayMinInput?.select());
+  };
+  const closeDelay = () => {
+    setEditingDelay(false);
+    delayEditBtn?.focus();
+  };
+  const saveDelay = async () => {
+    if (delayError() || savingDelay()) return;
+    setSavingDelay(true);
+    await updateCampaignDelayRange(props.campaign.id, minDelayInput(), maxDelayInput());
+    setSavingDelay(false);
+    closeDelay();
+  };
 
   const currentRunDelivered = () =>
     props.currentRun ? props.currentRun.sent_count : props.campaign.sent_count;
@@ -86,7 +109,7 @@ export default function CampaignMacroCards(props: {
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         setSenderDropdownOpen(false);
-        setEditingDelay(false);
+        if (editingDelay()) closeDelay();
       }
     };
     document.addEventListener('mousedown', handleOutsideClick);
@@ -548,113 +571,92 @@ export default function CampaignMacroCards(props: {
             <span class="text-[11px] font-semibold uppercase tracking-wider text-[#8696a0]">
               Anti-Ban Delay Jitter
             </span>
-            <Show
-              when={!editingDelay()}
-              fallback={
-                <button
-                  type="button"
-                  style={{
-                    background: '#202c33',
-                    border: '1px solid #2a3942',
-                    color: '#8696a0'
-                  }}
-                  class="h-6 px-2.5 text-[11px] font-medium rounded-lg flex items-center gap-1.5 cursor-pointer transition-all hover:text-[#e9edef] hover:border-[#8696a0] shadow-none"
-                  onClick={() => setEditingDelay(false)}
-                >
-                  <X size={11} />
-                  <span>Cancel</span>
-                </button>
-              }
+            <button
+              ref={delayEditBtn}
+              type="button"
+              aria-haspopup="dialog"
+              aria-expanded={editingDelay() ? 'true' : 'false'}
+              style={{
+                background: 'rgba(0,168,132,0.12)',
+                border: '1px solid rgba(0,168,132,0.3)',
+                color: '#00a884'
+              }}
+              class="h-6 px-2.5 text-[11px] font-semibold rounded-lg flex items-center gap-1.5 cursor-pointer transition-all hover:bg-[#00a884]/20 hover:border-[#00a884]/50 shadow-none outline-none focus-visible:ring-2 focus-visible:ring-accent/70"
+              onClick={() => (editingDelay() ? closeDelay() : openDelay())}
+              title="Edit the delay between messages"
             >
-              <button
-                type="button"
-                style={{
-                  background: 'rgba(0,168,132,0.12)',
-                  border: '1px solid rgba(0,168,132,0.3)',
-                  color: '#00a884'
-                }}
-                class="h-6 px-2.5 text-[11px] font-semibold rounded-lg flex items-center gap-1.5 cursor-pointer transition-all hover:bg-[#00a884]/20 hover:border-[#00a884]/50 shadow-none"
-                onClick={() => {
-                  setMinDelayInput(props.campaign.min_delay_secs);
-                  setMaxDelayInput(props.campaign.max_delay_secs);
-                  setEditingDelay(true);
-                }}
-                title="Edit anti-ban delay jitter range"
-              >
-                <Pencil size={11} />
-                <span>Edit</span>
-              </button>
-            </Show>
+              <Pencil size={11} />
+              <span>Edit</span>
+            </button>
+            {/* Editing happens in a popover so the card keeps showing the saved range. */}
+            <Popover
+              open={editingDelay()}
+              onOpenChange={(open) => {
+                if (!open) closeDelay();
+              }}
+              anchorRef={() => delayEditBtn}
+              placement="bottom-end"
+              gutter={8}
+            >
+              <Popover.Portal>
+                <Popover.Content
+                  role="dialog"
+                  aria-label="Delay between messages"
+                  class="z-50 w-80 max-w-[calc(100vw-2rem)] rounded-xl border border-[#2a3942] bg-[#182229] shadow-dropdown outline-none animate-popover"
+                  onOpenAutoFocus={(e) => e.preventDefault()}
+                  onCloseAutoFocus={(e) => e.preventDefault()}
+                >
+                  <form
+                    class="p-3.5 space-y-3"
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      void saveDelay();
+                    }}
+                  >
+                    <div>
+                      <p class="text-xs font-semibold text-[#e9edef] m-0">Delay between messages</p>
+                      <p class="text-[11px] text-[#8696a0] m-0 mt-0.5 leading-snug">
+                        Each message waits a random time in this range. Longer looks more human.
+                      </p>
+                    </div>
+                    <DelayRangeFields
+                      min={minDelayInput()}
+                      max={maxDelayInput()}
+                      onChange={(min, max) => {
+                        setMinDelayInput(min);
+                        setMaxDelayInput(max);
+                      }}
+                      minRef={(el) => (delayMinInput = el)}
+                    />
+                    <div class="flex justify-end gap-1.5 pt-2.5 -mx-3.5 px-3.5 border-t border-[#2a3942]">
+                      <button
+                        type="button"
+                        class="h-7! px-2.5! rounded-md! text-xs! font-medium! border! border-[#2a3942]! bg-[#202c33]! text-[#d1d7db]! hover:text-[#e9edef]! hover:bg-[#2a3942]! cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-accent/70"
+                        onClick={closeDelay}
+                      >
+                        Cancel
+                      </button>
+                      <button
+                        type="submit"
+                        disabled={!!delayError() || savingDelay()}
+                        class="h-7! px-2.5! rounded-md! text-xs! font-semibold! flex items-center gap-1.5 border! border-[#00a884]! bg-[#00a884]! text-[#0b141a]! hover:bg-[#00c49f]! cursor-pointer disabled:opacity-50 disabled:cursor-default outline-none focus-visible:ring-2 focus-visible:ring-white/70"
+                      >
+                        <Check size={12} stroke-width={2.5} />
+                        {savingDelay() ? 'Saving…' : 'Save'}
+                      </button>
+                    </div>
+                  </form>
+                </Popover.Content>
+              </Popover.Portal>
+            </Popover>
           </div>
 
           <div class="flex items-center justify-between w-full gap-3">
             <div class="min-w-0 flex-1">
-              <Show
-                when={editingDelay()}
-                fallback={
-                  <div>
-                    <div class="metric-val text-xl font-bold text-[#e9edef] max-sm:text-xl!">
-                      {props.campaign.min_delay_secs}s &ndash; {props.campaign.max_delay_secs}s
-                    </div>
-                    <span class="text-[11px] text-[#8696a0] block mt-0.5">
-                      Human-randomized interval
-                    </span>
-                  </div>
-                }
-              >
-                <div class="flex items-center gap-1.5 py-0.5 flex-wrap">
-                  <div class="flex items-center gap-1">
-                    <input
-                      type="number"
-                      min="1"
-                      max="300"
-                      class="w-14 bg-[#111b21] border border-[#2a3942] rounded-md px-1.5 py-1 text-xs text-[#e9edef] font-mono focus:outline-none focus:border-[#00a884]"
-                      value={minDelayInput()}
-                      onInput={(e) => setMinDelayInput(parseInt(e.currentTarget.value) || 1)}
-                    />
-                    <span class="text-xs text-[#8696a0]">s</span>
-                  </div>
-                  <span class="text-xs text-[#8696a0]">&ndash;</span>
-                  <div class="flex items-center gap-1">
-                    <input
-                      type="number"
-                      min="1"
-                      max="600"
-                      class="w-14 bg-[#111b21] border border-[#2a3942] rounded-md px-1.5 py-1 text-xs text-[#e9edef] font-mono focus:outline-none focus:border-[#00a884]"
-                      value={maxDelayInput()}
-                      onInput={(e) => setMaxDelayInput(parseInt(e.currentTarget.value) || 1)}
-                    />
-                    <span class="text-xs text-[#8696a0]">s</span>
-                  </div>
-                  <button
-                    type="button"
-                    style={{
-                      background: '#00a884',
-                      border: '1px solid #00a884',
-                      color: '#111b21'
-                    }}
-                    class="h-7 px-3 text-xs font-bold rounded-lg flex items-center justify-center gap-1.5 cursor-pointer transition-all hover:bg-[#00c49f] shadow-none"
-                    title="Save delay range"
-                    onClick={async () => {
-                      const min = minDelayInput();
-                      const max = maxDelayInput();
-                      if (min <= 0 || max <= 0) {
-                        showToast('Delay must be at least 1 second', 'error');
-                        return;
-                      }
-                      if (min > max) {
-                        showToast('Minimum delay cannot exceed maximum delay', 'error');
-                        return;
-                      }
-                      await updateCampaignDelayRange(props.campaign.id, min, max);
-                      setEditingDelay(false);
-                    }}
-                  >
-                    <Check size={12} stroke-width={2.5} />
-                    <span>Save</span>
-                  </button>
-                </div>
-              </Show>
+              <div class="metric-val text-xl font-bold text-[#e9edef] max-sm:text-xl!">
+                {props.campaign.min_delay_secs}s &ndash; {props.campaign.max_delay_secs}s
+              </div>
+              <span class="text-[11px] text-[#8696a0] block mt-0.5">Human-randomized interval</span>
             </div>
 
             <div class="metric-icon-wrap max-sm:hidden! text-[#8696a0] shrink-0">
