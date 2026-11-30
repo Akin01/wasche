@@ -52,6 +52,8 @@ import { MaskedPhone, phoneText } from './MaskedPhone';
 const contactKey = (c: Contact) => c.jid || c.id || '';
 const contactName = (c: Contact) =>
   c.full_name || c.first_name || c.push_name || c.business_name || 'Unknown contact';
+/** Synced contacts often carry their number as the name; those are masked like any number. */
+const looksLikePhone = (s: string) => /^\+?[\d\s().-]{7,}$/.test(s.trim());
 /** "+<digits>" for real phone numbers; JID-shaped or missing values read as missing. */
 const displayPhone = (c: Contact) => {
   const phone = c.phone_number;
@@ -75,6 +77,20 @@ export default function ContactsView() {
       fetchContacts(q, selectedAccountForContacts(), false, selectedGroupForContacts());
     }, 250);
   };
+  /** One search field for both toolbar modes: it stays while rows are selected. */
+  const searchField = () => (
+    <div class="search-input-wrap basis-full sm:basis-auto min-w-0">
+      <Search size={14} class="search-icon" />
+      <input
+        type="search"
+        placeholder="Search name or number"
+        aria-label="Search contacts"
+        class="search-input w-full! sm:w-60!"
+        value={contactsSearchQuery()}
+        onInput={(e) => handleSearch(e.currentTarget.value)}
+      />
+    </div>
+  );
   const [editingJid, setEditingJid] = createSignal<string | null>(null);
   const [editingName, setEditingName] = createSignal('');
 
@@ -745,15 +761,19 @@ export default function ContactsView() {
                   )}
                 </Show>
 
-                <button
-                  type="button"
-                  disabled={bulkBusy()}
-                  class="btn-danger h-8! px-3! text-xs! font-medium rounded-lg flex items-center gap-1.5 cursor-pointer ml-auto"
-                  onClick={confirmDeleteSelected}
-                >
-                  <Trash2 size={13} />
-                  <span>Delete</span>
-                </button>
+                {/* Selecting keeps the search, so more contacts can be found and added to the selection. */}
+                <div class="ml-auto flex items-center gap-2 max-sm:w-full">
+                  <div class="flex-1 min-w-0">{searchField()}</div>
+                  <button
+                    type="button"
+                    disabled={bulkBusy()}
+                    class="btn-danger h-8! px-3! text-xs! font-medium rounded-lg flex items-center gap-1.5 cursor-pointer shrink-0"
+                    onClick={confirmDeleteSelected}
+                  >
+                    <Trash2 size={13} />
+                    <span>Delete</span>
+                  </button>
+                </div>
               </div>
             </Show>
             {/* Hidden while it would be empty, so its gap does not push Delete off the row's right edge. */}
@@ -768,19 +788,10 @@ export default function ContactsView() {
                   {bulkBusy() ? 'Updating groups…' : 'Loading…'}
                 </span>
               </Show>
-              {/* Selection mode owns the toolbar; filters return once the selection is cleared. */}
+              {/* While rows are selected the search lives beside Delete and the account filter
+                  steps aside (changing account clears the selection). */}
               <Show when={selectedIds().length === 0}>
-                <div class="search-input-wrap basis-full sm:basis-auto min-w-0">
-                  <Search size={14} class="search-icon" />
-                  <input
-                    type="search"
-                    placeholder="Search name or number"
-                    aria-label="Search contacts"
-                    class="search-input w-full! sm:w-60!"
-                    value={contactsSearchQuery()}
-                    onInput={(e) => handleSearch(e.currentTarget.value)}
-                  />
-                </div>
+                {searchField()}
 
                 {/* Account filter: the device tree does this while the side panel is open. */}
                 <Show when={panelCollapsed()}>
@@ -1041,7 +1052,11 @@ export default function ContactsView() {
                                   when={editingJid() === key}
                                   fallback={
                                     <strong class="text-xs text-text-main block truncate">
-                                      {contactName(c)}
+                                      {looksLikePhone(contactName(c)) ? (
+                                        <MaskedPhone value={contactName(c)} />
+                                      ) : (
+                                        contactName(c)
+                                      )}
                                     </strong>
                                   }
                                 >
