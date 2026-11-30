@@ -99,8 +99,9 @@ pub fn normalize_field_key(raw: &str) -> String {
     key
 }
 
-/// Interpolates template tokens such as `{{name}}`, `{{first_name}}`, `{{phone}}`, `{{jid}}`,
-/// and any custom properties present in `custom_fields_json`.
+/// Interpolates template tokens such as `{name}`, `{first_name}`, `{phone}`, `{jid}`,
+/// and any custom properties present in `custom_fields_json`. `{{name}}` (older templates and
+/// clients) is accepted too, so stored campaigns keep rendering.
 pub fn interpolate_template(
     template: &str,
     display_name: Option<&str>,

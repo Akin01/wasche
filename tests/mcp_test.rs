@@ -1095,7 +1095,7 @@ async fn test_mcp_import_campaign_recipients_from_csv_file() {
         .unwrap();
     assert!(res.contains("Added 2 recipient(s)"), "{res}");
     assert!(res.contains("2 new contact(s)"), "{res}");
-    assert!(res.contains("{{invoice_no}}, {{company}}"), "{res}");
+    assert!(res.contains("{invoice_no}, {company}"), "{res}");
     assert!(res.contains("line 4"), "{res}");
 
     let recipients = archive

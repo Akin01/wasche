@@ -376,7 +376,7 @@ pub struct ScheduleBroadcastParams {
     #[schemars(description = "Descriptive campaign name")]
     pub name: String,
     #[schemars(
-        description = "Message template supporting {{name}}, {{phone}}, and custom variables"
+        description = "Message template supporting {name}, {first_name}, {phone}, and custom variables such as {invoice_no}"
     )]
     pub template: String,
     #[schemars(description = "List of recipient targets")]
@@ -434,7 +434,7 @@ pub struct UpdateCampaignTemplateParams {
     #[schemars(description = "ID of the broadcast campaign")]
     pub campaign_id: i64,
     #[schemars(
-        description = "New message template content supporting {{name}}, {{phone}}, and custom variables"
+        description = "New message template content supporting {name}, {first_name}, {phone}, and custom variables such as {invoice_no}"
     )]
     pub template: String,
 }
@@ -748,7 +748,7 @@ pub struct ImportCampaignRecipientsParams {
     #[schemars(description = "ID of the broadcast campaign")]
     pub campaign_id: i64,
     #[schemars(
-        description = "Local path to a .csv, .xlsx, or .xls file whose first row holds column headers. Columns other than phone and name become template variables (e.g. 'Invoice No' -> {{invoice_no}})."
+        description = "Local path to a .csv, .xlsx, or .xls file whose first row holds column headers. Columns other than phone and name become template variables (e.g. 'Invoice No' -> {invoice_no})."
     )]
     pub file_path: String,
     #[schemars(description = "Optional header of the phone column; auto-detected when omitted")]
@@ -2619,7 +2619,7 @@ impl WascheMcpServer {
     }
 
     #[tool(
-        description = "Import campaign recipients from a local .csv / .xlsx / .xls file. Phone and name columns are auto-detected (or given); every other column is stored as a per-recipient template variable using its snake_case header (e.g. 'Invoice No' -> {{invoice_no}}). Recipients are also saved to the contacts archive."
+        description = "Import campaign recipients from a local .csv / .xlsx / .xls file. Phone and name columns are auto-detected (or given); every other column is stored as a per-recipient template variable using its snake_case header (e.g. 'Invoice No' -> {invoice_no}). Recipients are also saved to the contacts archive."
     )]
     pub async fn whatsapp_import_campaign_recipients(
         &self,
@@ -2689,7 +2689,7 @@ impl WascheMcpServer {
             .headers
             .iter()
             .filter(|h| **h != sheet.phone_column && Some(*h) != sheet.name_column.as_ref())
-            .map(|h| format!("{{{{{}}}}}", h))
+            .map(|h| format!("{{{h}}}"))
             .collect();
         summary.push_str(&format!(
             "\nColumns: phone '{}', name '{}'.",
