@@ -25,7 +25,7 @@
 ### Key Capabilities
 
 - **45 Native MCP Tools Across 8 Domains**: Full programmatic control over multi-account lifecycles, 1:1 direct messaging, uncompressed document/media attachments, address book contact sync, contact groups and CSV/Excel import, anti-ban campaign automation, recipient queue manipulation, multi-sender account pooling, and historical run auditing.
-- **Contact Groups & Spreadsheet Import**: Segment contacts into named groups (`"VIP Clients"`, `"October Leads"`), queue a whole group into a campaign in one call, and import `.csv` / `.xlsx` / `.xls` files with international phone normalization (`+1` to `+999`, optional default country code for local `0…` numbers). Extra spreadsheet columns become per-recipient template variables (`{{invoice_no}}`), and imported campaign recipients are saved to the contacts archive.
+- **Contact Groups & Spreadsheet Import**: Segment contacts into named groups (`"VIP Clients"`, `"October Leads"`), queue a whole group into a campaign in one call, and import `.csv` / `.xlsx` / `.xls` files with international phone normalization (`+1` to `+999`, optional default country code for local `0…` numbers). Extra spreadsheet columns become per-recipient template variables (`{invoice_no}`), and imported campaign recipients are saved to the contacts archive.
 - **Primary Daemon & Lightweight MCP Bridge Architecture**: Zero port or database lock collisions across multiple agent sessions or subagents. The first process initializes the primary daemon; concurrent sessions automatically detect the daemon and bridge commands via HTTP REST.
 - **Multi-Sender Account Pooling & Load Balancing**: Pool multiple WhatsApp numbers into a single campaign (`account_id: "Grlossy, sales"` or `"all"`) with parallel workers and strict per-account typing mutual exclusion.
 - **Anti-Ban Heuristics**: Proportional typing presence (`Chatstate::Composing`), configurable randomized inter-recipient jitter (e.g. 5–15s or 20–45s), single-flight transaction locks, pre-persisted idempotency stanza IDs, and 3-strike circuit breakers with operator-action auto-quarantine reset.
@@ -130,7 +130,7 @@ The web dashboard will be available at **`http://127.0.0.1:3030`**.
 | :--- | :--- |
 | `contacts.csv` | 18 contacts in US, UK and Australian formats (`+`, `00`, bare international, local `07700 …`), a `Group` column, a quoted name with a comma, a duplicate, and three bad rows (blank, letters, too short). |
 | `contacts.xlsx` | The same rows as a workbook, with digit-only phone numbers stored as Excel numbers. Regenerate with `node scripts/generate-fixtures.js`. |
-| `campaign-recipients.csv` | Campaign targets with `Invoice No`, `Amount Due`, `Discount` and `Due Date` columns (template variables `{{invoice_no}}` and so on) and two bad rows. |
+| `campaign-recipients.csv` | Campaign targets with `Invoice No`, `Amount Due`, `Discount` and `Due Date` columns (template variables `{invoice_no}` and so on) and two bad rows. |
 
 Every number is from a range reserved for fiction (US 202-555-01xx, UK 07700 900xxx, AU 0491 570 xxx). To load the dataset into a throwaway daemon (contacts grouped by their `Group` column, plus one draft campaign that is never started):
 
@@ -184,7 +184,7 @@ Wasche provides an official [Model Context Protocol (MCP)](https://modelcontextp
 | `whatsapp_control_broadcast` | `campaign_id`, `action` | Controls an active campaign (`pause`, `resume`, `abort`, `delete`, `rerun`, `retry_failed`). |
 | `whatsapp_delete_broadcast` | `campaign_id` | Permanently deletes a broadcast campaign and its associated recipient queue from SQLite. |
 | `whatsapp_rename_campaign` | `campaign_id`, `name` | Renames an existing broadcast campaign. |
-| `whatsapp_update_campaign_template` | `campaign_id`, `template` | Updates the message template body of an existing campaign (supports `{{name}}`, `{{phone}}`, `{{key}}`). |
+| `whatsapp_update_campaign_template` | `campaign_id`, `template` | Updates the message template body of an existing campaign (supports `{name}`, `{phone}`, `{key}`). |
 | `whatsapp_update_campaign_delay_range` | `campaign_id`, `min_delay_secs`, `max_delay_secs` | Updates the anti-ban delay jitter range (minimum and maximum random delay between messages in seconds). |
 
 ### 5. Campaign Queue, Attachments & Multi-Sender Pooling (7 Tools)
@@ -223,7 +223,7 @@ Wasche provides an official [Model Context Protocol (MCP)](https://modelcontextp
 | `whatsapp_remove_contacts_from_group` | `group_id?` \| `group_name?`, `contacts` | Removes contacts from a group. |
 | `whatsapp_delete_contacts` | `contacts` | Deletes contacts (JIDs, contact IDs, or phone numbers) from the contacts archive with their account links and group memberships. Queued campaign recipients are kept. |
 | `whatsapp_import_contacts` | `file_path?` \| `contacts?`, `phone_column?`, `name_column?`, `default_country_code?`, `account_id?`, `group_id?` \| `group_name?` \| `new_group_name?` | Imports contacts from a `.csv` / `.xlsx` / `.xls` file or an inline list, optionally linking them to an account and adding them to an existing or new group. |
-| `whatsapp_import_campaign_recipients` | `campaign_id`, `file_path`, `phone_column?`, `name_column?`, `default_country_code?` | Imports campaign recipients from a spreadsheet. Extra columns become template variables using their snake_case header (`Invoice No` → `{{invoice_no}}`). |
+| `whatsapp_import_campaign_recipients` | `campaign_id`, `file_path`, `phone_column?`, `name_column?`, `default_country_code?` | Imports campaign recipients from a spreadsheet. Extra columns become template variables using their snake_case header (`Invoice No` → `{invoice_no}`). |
 ---
 
 ## Anti-Abuse Threat Model & Pacing Mechanics
@@ -236,7 +236,7 @@ Wasche incorporates multi-layer safeguards against automated rate-limiting:
 | **Chatstate Emulation** | Zero-presence outbound | `Chatstate::Composing` Stanzas | Sends explicit typing stanzas followed by paused state. |
 | **Inter-Message Pacing**| Rigid periodic intervals | Bounded Jitter Delay Window | Uniform random cooldown: `t_wait ~ U(min_delay, max_delay)` (25s–90s default). |
 | **Queue Concurrency** | Socket collision | Strict Single-Flight Queue | Mutex-guarded atomic SQLite checkout per sending SIM card. |
-| **Content Variance** | Static content hashes | Template Token Interpolation | Dynamic substitution of `{{name}}`, `{{phone}}`, and custom variables. |
+| **Content Variance** | Static content hashes | Template Token Interpolation | Dynamic substitution of `{name}`, `{phone}`, and custom variables. |
 | **Circuit Breakers** | Consecutive dispatches | 3-Strike Exponential Backoff | Quarantines accounts after consecutive protocol errors to protect reputation. |
 
 ---

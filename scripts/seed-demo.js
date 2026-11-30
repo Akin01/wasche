@@ -28,8 +28,8 @@ const fixtures = path.resolve(__dirname, '..', 'tests', 'fixtures');
 const DEFAULT_COUNTRY_CODE = '44';
 const CAMPAIGN_NAME = 'Demo: November invoices';
 const CAMPAIGN_TEMPLATE =
-  'Hi {{name}}, invoice {{invoice_no}} for {{amount_due}} is due on {{due_date}}. ' +
-  'Pay before then for {{discount}} off.';
+  'Hi {name}, invoice {invoice_no} for {amount_due} is due on {due_date}. ' +
+  'Pay before then for {discount} off.';
 
 /** Same header-key rule as the server and dashboard: "Invoice No" -> "invoice_no". */
 const fieldKey = (header) =>

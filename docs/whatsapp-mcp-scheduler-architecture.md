@@ -107,7 +107,7 @@ Adopted directly from [[Safe WhatsApp Broadcast]]:
 | **Chatstate Emulation** | Zero-Presence Outbound | Sending messages while appearing offline trips behavioral analysis flags. | `Chatstate::Composing` Stanzas | Sends explicit typing stanzas to WhatsApp before transmission, followed by `Chatstate::Paused`. |
 | **Inter-Message Pacing** | Rigid Periodic Intervals | Fixed timing intervals (e.g. exactly 5.00s) indicate automated cron scripts. | Bounded Jitter Delay Window | Random uniform cooldown: `t_wait ~ U(min_delay, max_delay)` (default 25s–90s). |
 | **Queue Concurrency** | Concurrent Dispatches | Multiple simultaneous dispatches from a single session cause immediate rate-limit bans. | Strict Single-Flight Queue | Atomic SQLite checkout (`status = 'typing'`) ensures sequential delivery per linked account. |
-| **Content Variance** | Static Content Hashes | Identical hash across hundreds of outbound messages triggers WhatsApp spam filters. | Template Token Interpolation | Dynamic substitution of `{{name}}`, `{{phone}}`, and custom JSON payload variables per recipient. |
+| **Content Variance** | Static Content Hashes | Identical hash across hundreds of outbound messages triggers WhatsApp spam filters. | Template Token Interpolation | Dynamic substitution of `{name}`, `{phone}`, and custom JSON payload variables per recipient. |
 | **Recipient Trust** | Recipient Spam Reports | Outbound cold messages to unknown numbers result in block/report actions. | Mutual Contact Address Book Sync | Background Peer AppState Sync (`CriticalUnblockLow`) maps and verifies existing address book contacts. |
 
 - **Dynamic Typing Presence**:
@@ -658,7 +658,7 @@ Deleting a group removes only its memberships. Deleting a contact removes it fro
 
 - **Server (`src/import.rs`)**: `.csv` (comma, semicolon, or tab), `.xlsx`, `.xls`, and `.ods` via `csv` and `calamine`. Phone and name columns are auto-detected (`phone`, `mobile`, `whatsapp`, `msisdn`, … / `name`, `full_name`, `display_name`, …) or given explicitly. Excel numeric cells render as plain digits, never scientific notation.
 - **Dashboard**: SheetJS is lazy-loaded on first file open and parses the file in the browser. Rows are sent as JSON, and the server normalizes and validates every number.
-- **Header keys**: trimmed, lowercased, and every run of characters outside `[a-z0-9]` collapsed to `_` (`Invoice No` → `invoice_no`). Every non-phone, non-name column is stored in `custom_fields_json` and resolved by `interpolate_template` as `{{invoice_no}}` or `{invoice_no}`.
+- **Header keys**: trimmed, lowercased, and every run of characters outside `[a-z0-9]` collapsed to `_` (`Invoice No` → `invoice_no`). Every non-phone, non-name column is stored in `custom_fields_json` and resolved by `interpolate_template` as `{invoice_no}` or `{invoice_no}`.
 - **Auto-seeding**: Adding campaign recipients (manually, by group, or by import) upserts each valid number into `contacts` without overwriting an existing name, and links it in `account_contacts` to each managed sender account of the campaign.
 
 ---

@@ -30,7 +30,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **CSV / Excel Import** ([#2](https://github.com/Akin01/wasche/issues/2)):
   - International phone normalizer `normalize_phone_number_with_default` (country codes `+1`–`+999`, optional default country code for local `0…` numbers).
   - `POST /api/contacts/import` and MCP Tool `whatsapp_import_contacts` (`.csv`, `.xlsx`, `.xls`, or inline list) with optional account link and assignment to an existing or new group.
-  - Campaign recipient import from spreadsheets (dashboard **Import CSV / Excel** and MCP Tool `whatsapp_import_campaign_recipients`). Extra columns are stored as template variables under their snake_case header (`Invoice No` → `{{invoice_no}}`). `GET /api/campaigns/:id/custom-fields` feeds clickable variable pills in the Template tab.
+  - Campaign recipient import from spreadsheets (dashboard **Import CSV / Excel** and MCP Tool `whatsapp_import_campaign_recipients`). Extra columns are stored as template variables under their snake_case header (`Invoice No` → `{invoice_no}`). `GET /api/campaigns/:id/custom-fields` feeds clickable variable pills in the Template tab.
   - Campaign recipients (added manually, by group, or by import) are saved to `contacts` and `account_contacts` for the campaign's sender accounts, without overwriting existing names.
   - Dummy dataset in `tests/fixtures/` (`contacts.csv`, `contacts.xlsx`, `campaign-recipients.csv`, all with numbers from ranges reserved for fiction), covered by `tests/fixtures_test.rs`. `node scripts/seed-demo.js <base_url>` loads it into a running daemon as grouped contacts plus one draft campaign.
 
@@ -38,6 +38,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `whatsapp_add_campaign_recipients` and `POST /api/campaigns/:id/recipients` skip and report invalid phone numbers instead of rejecting the whole batch. The response reports `added`, `seeded`, and `invalid`.
 - Phone numbers now need 8–15 digits (was 7–15) and are rejected if they contain letters.
 - Dashboard: phone numbers and JIDs are masked with an animated ASCII dot field (`+··•●•··•●••`, in the style of ascii.rest) in contact tables, campaign recipients, account cards, the header and account pickers. Click a masked number (or press Enter on it) to reveal it, with a short left-to-right decode, and click again to hide it; revealing a number shows it everywhere until the page reloads. The animation stops with `prefers-reduced-motion`. Import previews still show the file as it is.
+- Template variables are written with single braces everywhere: `{name}`, `{first_name}`, `{phone}` and imported columns such as `{invoice_no}`. The dashboard's tag buttons, imported-column pills, recipient table headers, MCP tool descriptions and the import summary all use this form. Templates with `{{name}}` still render the same, so existing campaigns keep working.
+- Dashboard campaign recipients table: each imported column (template variable) gets its own column, labeled with its `{key}`; search also matches those values.
 
 ### Fixed
 - MCP bridge mode lost per-recipient `custom_fields` when adding campaign recipients, because the REST endpoint only read `custom_fields_json`.

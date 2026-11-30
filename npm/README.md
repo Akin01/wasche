@@ -64,7 +64,7 @@ Add to your workspace `.mcp.json`:
 ## Key Features
 
 - **45 Native MCP Tools**: Full programmatic control across Account Lifecycle (9), Direct Messaging (3), Contacts (4), Contact Groups & Import (8), Broadcast Campaigns (8), Queue & Media Attachments (9), Execution Runs & Logs (3), and Dashboard Monitoring (1).
-- **Contact Groups & CSV/Excel Import**: Segment contacts into named groups, queue a whole group into a campaign, and import `.csv` / `.xlsx` / `.xls` files with international phone normalization; extra columns become `{{template}}` variables.
+- **Contact Groups & CSV/Excel Import**: Segment contacts into named groups, queue a whole group into a campaign, and import `.csv` / `.xlsx` / `.xls` files with international phone normalization; extra columns become `{template}` variables.
 - **Primary Daemon & Lightweight MCP Bridge**: Multiple AI agent subagents or parallel sessions connect smoothly without TCP socket or SQLite lock collisions; secondary instances auto-proxy via lightweight REST bridge.
 - **Multi-Sender Account Pooling & Load Balancing**: Pool multiple WhatsApp numbers into a single campaign (`account_id: "Grlossy, sales"` or `"all"`) with SIM-level typing mutual exclusion.
 - **Anti-Ban Pacing Heuristics**: Dynamic typing presence (`Chatstate::Composing`), configurable randomized inter-recipient jitter (e.g. 5–15s or 20–45s), single-flight transaction locks, pre-persisted stanza IDs, and 3-strike circuit breakers.
@@ -123,7 +123,7 @@ Add to your workspace `.mcp.json`:
 | | `whatsapp_remove_contacts_from_group` | Removes contacts from a group. |
 | | `whatsapp_delete_contacts` | Deletes contacts from the contacts archive (queued campaign recipients are kept). |
 | | `whatsapp_import_contacts` | Imports contacts from a `.csv` / `.xlsx` / `.xls` file or inline list, optionally into an existing or new group. |
-| | `whatsapp_import_campaign_recipients` | Imports campaign recipients from a spreadsheet; extra columns become `{{template}}` variables. |
+| | `whatsapp_import_campaign_recipients` | Imports campaign recipients from a spreadsheet; extra columns become `{template}` variables. |
 ---
 
 ## Configuration & Environment Variables
