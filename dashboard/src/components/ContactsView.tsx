@@ -77,15 +77,18 @@ export default function ContactsView() {
       fetchContacts(q, selectedAccountForContacts(), false, selectedGroupForContacts());
     }, 250);
   };
-  /** One search field for both toolbar modes: it stays while rows are selected. */
-  const searchField = () => (
-    <div class="search-input-wrap basis-full sm:basis-auto min-w-0">
+  /**
+   * One search field for both toolbar modes: it stays while rows are selected. `fluid` lets it
+   * shrink with the space left beside the selection actions instead of forcing a second row.
+   */
+  const searchField = (fluid = false) => (
+    <div class={`search-input-wrap min-w-0 ${fluid ? 'w-full' : 'basis-full sm:basis-auto'}`}>
       <Search size={14} class="search-icon" />
       <input
         type="search"
         placeholder="Search name or number"
         aria-label="Search contacts"
-        class="search-input w-full! sm:w-60!"
+        class={`search-input w-full! ${fluid ? '' : 'sm:w-60!'}`}
         value={contactsSearchQuery()}
         onInput={(e) => handleSearch(e.currentTarget.value)}
       />
@@ -616,7 +619,7 @@ export default function ContactsView() {
               }
             >
               <div
-                class="relative flex items-center gap-2 flex-wrap flex-1 min-w-0"
+                class="@container relative flex items-center gap-2 flex-wrap flex-1 min-w-0"
                 ref={bulkMenuRef}
               >
                 {/* Selection: clear button and count, then the actions, delete apart on the right. */}
@@ -755,15 +758,22 @@ export default function ContactsView() {
                       onClick={() => runBulk(() => removeContactsFromGroup(g().id, selectedIds()))}
                     >
                       <UserMinus size={13} />
-                      <span class="sm:hidden">Remove</span>
-                      <span class="hidden sm:inline truncate max-w-40">Remove from {g().name}</span>
+                      {/* Sized by the toolbar's own width (container query), not the window. */}
+                      <span class="@3xl:hidden">Remove</span>
+                      <span class="hidden @3xl:inline truncate max-w-40">
+                        Remove from {g().name}
+                      </span>
                     </button>
                   )}
                 </Show>
 
-                {/* Selecting keeps the search, so more contacts can be found and added to the selection. */}
-                <div class="ml-auto flex items-center gap-2 max-sm:w-full">
-                  <div class="flex-1 min-w-0">{searchField()}</div>
+                {/* Selecting keeps the search, so more contacts can be found and added to the
+                    selection. The search takes the room left (240 px at most, about 100 px at
+                    least) so the bar stays one row; it wraps below the actions only when even
+                    that does not fit. */}
+                <div class="ml-auto flex flex-1 basis-44 items-center justify-end gap-2 min-w-0">
+                  {/* In a narrow bar this group sits on its own row, so the search fills it. */}
+                  <div class="flex-1 min-w-24 max-w-60 @max-xl:max-w-none">{searchField(true)}</div>
                   <button
                     type="button"
                     disabled={bulkBusy()}
