@@ -1,28 +1,6 @@
 # Development
 
-## Build from source
-
-Requirements: **Rust 1.88+ (2024 edition)**, **Node.js 20+**, and **pnpm 9+**.
-
-```bash
-# 1. Clone repository
-git clone https://github.com/Akin01/wasche.git
-cd wasche
-
-# 2. Build web dashboard frontend
-cd dashboard
-pnpm install
-pnpm build
-cd ..
-
-# 3. Compile release binary
-cargo build --release
-
-# 4. Run Wasche daemon
-./target/release/wasche
-```
-
-The web dashboard will be available at **`http://127.0.0.1:3030`**.
+Build steps are in the [README](../README.md#build-from-source).
 
 ## Demo data (fixtures)
 
