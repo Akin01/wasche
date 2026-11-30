@@ -46,11 +46,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Dashboard campaign attachments: compact rows with the file type and size, a Media / Document choice per photo or video, short Edit and Trim buttons, and Remove all behind a confirmation.
 - Dashboard segmented controls and tab bars (campaign sections, Editor / Preview in the campaign and message modals, Photo Studio tools and options, trimmer presets, attachment Media / Document) share one component: the selection slides between options, arrow keys move between tabs, and the track and pill use matching corner radii.
 - The campaign chat preview marks photos and videos that go out in HD (above WhatsApp's standard 1600 px photos or 480p video) with an HD badge showing the resolution on hover.
+- HD follows the file: standard quality now means WhatsApp's own limits (photos up to 1600 px instead of 800 px; trimmed videos scaled to 480p, where before only the bitrate dropped). The Photo Studio and Video Trimmer read the HD state from the file when opened, so media saved without HD reopens without it, and the HD toggle is disabled for media that is already standard size. The Photo Studio footer says whether the photo is HD.
+- Group custom colors use a color picker drawn by the dashboard instead of the browser's: a saturation and brightness field, a hue strip (both work with the arrow keys), the value as HEX, RGB or HSL, and Apply / Cancel.
 
 ### Fixed
 - MCP bridge mode lost per-recipient `custom_fields` when adding campaign recipients, because the REST endpoint only read `custom_fields_json`.
 - Address-book syncs linked every contact to a phantom `default` account as well as the real one: each WhatsApp engine synced on connect and on Sync without knowing its account. Engines now sync under their own account id (kept across renames), and on startup links to accounts that are not managed are removed, so the device tree lists only real accounts. Contacts, groups and campaigns are untouched.
 - Photo Studio Undo restored the snapshot before the previous change, so one Undo removed the last two strokes, and the brush started at a size none of the size buttons showed as selected.
+- Turning HD off in the Photo Studio and saving kept the full-size photo: the reset after the toggle read the previous HD value. The chat preview's HD badge also missed images that loaded from cache before the badge started listening.
 
 ---
 
