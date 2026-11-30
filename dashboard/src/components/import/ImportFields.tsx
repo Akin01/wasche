@@ -262,9 +262,18 @@ export function FilePickerField(props: { source: SpreadsheetSource }) {
                 ? 'Reading file...'
                 : dragOver()
                   ? 'Drop to load this file'
-                  : 'Choose or drop a .csv, .xlsx or .xls file'}
+                  : 'Drop a .csv, .xlsx or .xls file here'}
             </span>
             <span class="text-[11px] text-[#8696a0]">Only the first worksheet is read</span>
+            {/* Looks like a button so the drop area reads as clickable; the whole area is the control. */}
+            <Show when={!props.source.loading() && !dragOver()}>
+              <span
+                aria-hidden="true"
+                class="mt-1.5 h-7 px-3 rounded-lg border border-[#2a3942] bg-[#202c33] text-xs font-medium text-[#e9edef] flex items-center"
+              >
+                Browse files
+              </span>
+            </Show>
           </div>
         }
       >
@@ -803,7 +812,8 @@ export function CountryCodeSelect(props: {
         when={props.value === '' && props.localCount > 0}
         fallback={
           <p id={`${id}-hint`} class={HINT_CLASS}>
-            <Show when={source()}>
+            {/* Where the preselected country came from; nothing to explain for "No default code". */}
+            <Show when={source() && selected().iso}>
               <span class="text-[#aebac1]">{source()}. </span>
             </Show>
             Applied to local numbers that start with 0. Numbers with + or 00 are kept as they are.

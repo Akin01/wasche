@@ -16,6 +16,88 @@ import {
   PreviewTable,
   createSpreadsheetSource
 } from '../import/ImportFields';
+import { Download } from '../../icons';
+
+/** What a recipients sheet looks like: shown until a file is chosen, and offered as a CSV. */
+const SAMPLE_HEADERS = ['phone', 'name', 'invoice_no', 'amount_due'];
+const SAMPLE_ROWS = [
+  ['+44 7700 900123', 'Alice Morgan', 'INV-001', '1250.00'],
+  ['07700 900456', 'Emily Clarke', 'INV-002', '980.50']
+];
+
+function downloadSample() {
+  const csv = [SAMPLE_HEADERS, ...SAMPLE_ROWS].map((r) => r.join(',')).join('\r\n');
+  const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv' }));
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = 'recipients-sample.csv';
+  a.click();
+  URL.revokeObjectURL(url);
+}
+
+function FormatExample() {
+  const role = (i: number) =>
+    i === 0 ? 'Required' : i === 1 ? 'Optional' : `{${SAMPLE_HEADERS[i]}}`;
+  return (
+    <div class="rounded-xl border border-[#2a3942] overflow-hidden">
+      <div class="flex items-center justify-between gap-3 px-3 py-2 border-b border-[#2a3942] bg-[#111b21]">
+        <p class="text-[11px] font-semibold uppercase tracking-wider text-[#8696a0] m-0">
+          Expected columns
+        </p>
+        <button
+          type="button"
+          class="h-6! px-2! rounded-md! text-[11px]! font-medium! flex items-center gap-1.5 bg-transparent! border! border-[#2a3942]! text-[#d1d7db]! hover:text-[#e9edef]! hover:border-[#8696a0]! cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-accent/70"
+          onClick={downloadSample}
+        >
+          <Download size={11} />
+          Sample CSV
+        </button>
+      </div>
+      <div class="overflow-x-auto">
+        <table class="w-full text-[11px] border-collapse">
+          <thead>
+            <tr>
+              <For each={SAMPLE_HEADERS}>
+                {(h, i) => (
+                  <th class="text-left font-normal px-3 pt-2 pb-1.5 border-b border-[#2a3942]/60 whitespace-nowrap">
+                    <span class="block font-mono text-[#e9edef]">{h}</span>
+                    <span
+                      class={`block text-[10px] mt-0.5 ${
+                        i() === 0
+                          ? 'text-[#00a884]'
+                          : i() === 1
+                            ? 'text-[#8696a0]'
+                            : 'font-mono text-[#53bdeb]'
+                      }`}
+                    >
+                      {role(i())}
+                    </span>
+                  </th>
+                )}
+              </For>
+            </tr>
+          </thead>
+          <tbody>
+            <For each={SAMPLE_ROWS}>
+              {(row) => (
+                <tr>
+                  <For each={row}>
+                    {(cell) => <td class="px-3 py-1.5 text-[#aebac1] whitespace-nowrap">{cell}</td>}
+                  </For>
+                </tr>
+              )}
+            </For>
+          </tbody>
+        </table>
+      </div>
+      <p class="text-[11px] text-[#8696a0] m-0 px-3 py-2 border-t border-[#2a3942]/60 leading-relaxed">
+        Column names can differ; you match them after choosing the file. Every column besides phone
+        and name becomes a template variable, like{' '}
+        <code class="font-mono text-[#53bdeb]">{'{invoice_no}'}</code>.
+      </p>
+    </div>
+  );
+}
 
 interface PendingRecipient {
   phone_number: string;
@@ -95,6 +177,9 @@ export default function ImportRecipientsModal(props: { campaignId: number; onClo
         <div class="space-y-6">
           <ImportSection step={1} title="Source">
             <FilePickerField source={source} />
+            <Show when={!source.fileName()}>
+              <FormatExample />
+            </Show>
           </ImportSection>
 
           <Show when={source.table().headers.length > 0}>
@@ -160,7 +245,8 @@ export default function ImportRecipientsModal(props: { campaignId: number; onClo
               aria-live="polite"
               class={`text-xs ${blocker() ? 'text-[#8696a0]' : 'text-[#e9edef]'}`}
             >
-              {blocker() || `${pending().length} recipient(s) ready`}
+              {blocker() ||
+                `${pending().length} recipient${pending().length === 1 ? '' : 's'} ready`}
             </span>
             <div class="ml-auto flex items-center gap-2.5">
               <button
@@ -176,7 +262,11 @@ export default function ImportRecipientsModal(props: { campaignId: number; onClo
                 disabled={!canSubmit()}
                 onClick={handleSubmit}
               >
-                {submitting() ? 'Importing...' : `Import ${pending().length} recipients`}
+                {submitting()
+                  ? 'Importing...'
+                  : pending().length > 0
+                    ? `Import ${pending().length} recipient${pending().length === 1 ? '' : 's'}`
+                    : 'Import recipients'}
               </button>
             </div>
           </div>
