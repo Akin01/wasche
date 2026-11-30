@@ -230,9 +230,37 @@ export default function ContactsView() {
     readStored(PANEL_COLLAPSED_KEY) === '1'
   );
   const [resizing, setResizing] = createSignal(false);
+  // Collapse and expand slide the panel's width between the rail and the full panel (lg and up).
+  // Both layers stay mounted while it moves so one can fade out as the other fades in.
+  const PANEL_ANIM_MS = 280;
+  /** Rail width (`lg:w-11`) plus the 16 px gap the resize handle leaves when expanded. */
+  const RAIL_SLOT = 44 + 16;
+  const [panelAnimating, setPanelAnimating] = createSignal(false);
+  let panelAnimTimer: number | undefined;
+  onCleanup(() => clearTimeout(panelAnimTimer));
+  let railToggleRef: HTMLButtonElement | undefined;
+  let panelRef: HTMLElement | undefined;
   const setPanelCollapsed = (collapsed: boolean) => {
+    if (collapsed === panelCollapsed()) return;
+    // Focus follows the toggle into the layer being shown, since the other one turns inert.
+    const hadFocus = (collapsed ? panelRef : railToggleRef)?.contains(document.activeElement);
+    if (
+      window.matchMedia('(min-width: 1024px) and (prefers-reduced-motion: no-preference)').matches
+    ) {
+      setPanelAnimating(true);
+      clearTimeout(panelAnimTimer);
+      panelAnimTimer = window.setTimeout(() => setPanelAnimating(false), PANEL_ANIM_MS);
+    }
     setPanelCollapsedRaw(collapsed);
     store(PANEL_COLLAPSED_KEY, collapsed ? '1' : '0');
+    if (hadFocus) {
+      requestAnimationFrame(() =>
+        (collapsed
+          ? railToggleRef
+          : panelRef?.querySelector<HTMLElement>('[aria-label="Collapse groups panel"]')
+        )?.focus()
+      );
+    }
   };
   const commitPanelWidth = (w: number) => {
     const next = clampPanel(w);
@@ -410,12 +438,27 @@ export default function ContactsView() {
       </div>
 
       <div ref={splitRef} class="flex flex-col gap-4 lg:flex-row lg:gap-0 lg:items-start">
-        <Show
-          when={!panelCollapsed()}
-          fallback={
-            // Collapsed: a slim rail beside the table (a bar above it on smaller screens).
-            <div class="card p-1.5 flex items-center gap-2 lg:flex-col lg:w-11 lg:shrink-0 lg:mr-4 lg:sticky lg:top-4">
+        {/* Panel slot: its width slides between the rail and the panel; the layers share one grid cell. */}
+        <div
+          class={`lg:grid lg:grid-cols-1 lg:shrink-0 lg:self-start lg:sticky lg:top-4 lg:overflow-x-clip lg:w-(--slot-w) ${
+            resizing()
+              ? ''
+              : 'lg:transition-[width] lg:duration-280 lg:ease-[cubic-bezier(0.2,0,0,1)] motion-reduce:transition-none'
+          }`}
+          style={{
+            '--slot-w': `${panelCollapsed() ? RAIL_SLOT : clampPanel(panelWidth()) + 16}px`
+          }}
+        >
+          <Show when={panelCollapsed() || panelAnimating()}>
+            {/* Collapsed: a slim rail beside the table (a bar above it on smaller screens). */}
+            <div
+              inert={!panelCollapsed()}
+              class={`card p-1.5 flex items-center gap-2 lg:flex-col lg:w-11 lg:[grid-area:1/1] lg:self-start transition-opacity duration-200 starting:opacity-0 ${
+                panelCollapsed() ? 'opacity-100 delay-80' : 'opacity-0'
+              }`}
+            >
               <button
+                ref={railToggleRef}
                 type="button"
                 class="w-8 h-8 p-0! shrink-0 rounded-md! flex items-center justify-center text-text-muted hover:text-text-main bg-transparent! hover:bg-[#2a3942]! border-none! cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-accent/70"
                 aria-label="Expand groups panel"
@@ -443,57 +486,68 @@ export default function ContactsView() {
                 </span>
               </span>
             </div>
-          }
-        >
-          {/* Group and device trees */}
-          <aside
-            id="contacts-group-panel"
-            aria-label="Contact groups and devices"
-            class="card p-2.5 flex flex-col max-h-96 overflow-y-auto lg:max-h-[calc(100vh-210px)] lg:sticky lg:top-4 lg:shrink-0 lg:w-(--panel-w)"
-            style={{ '--panel-w': `${clampPanel(panelWidth())}px` }}
-          >
-            <GroupTree
-              groups={contactGroups()}
-              selectedId={selectedGroupForContacts()}
-              onSelect={handleGroupFilter}
-              totalCount={contactsArchiveTotal()}
-              manageable
-              onCollapse={() => setPanelCollapsed(true)}
-            />
-            <div class="border-t border-[#2a3942] mt-2.5 pt-2.5 -mx-2.5 px-2.5">
-              <DeviceTree
-                devices={devices()}
-                selected={selectedAccountForContacts()}
-                onSelect={handleAccountChange}
-                totalCount={contactsArchiveTotal()}
-              />
-            </div>
-          </aside>
+          </Show>
 
-          {/* Resize handle: drag, or focus it and use arrow keys (Shift for bigger steps). */}
-          <div
-            role="separator"
-            tabindex="0"
-            aria-orientation="vertical"
-            aria-label="Resize groups panel"
-            aria-controls="contacts-group-panel"
-            aria-valuemin={PANEL_MIN}
-            aria-valuemax={panelMax()}
-            aria-valuenow={clampPanel(panelWidth())}
-            title="Drag to resize, double-click to reset"
-            class="group/handle hidden lg:flex w-4 shrink-0 self-stretch justify-center cursor-col-resize outline-none touch-none"
-            onPointerDown={startResize}
-            onKeyDown={onResizeKey}
-          >
-            <span
-              class={`w-0.5 h-full rounded-full transition-colors ${
-                resizing()
-                  ? 'bg-accent'
-                  : 'bg-transparent group-hover/handle:bg-border-light group-focus-visible/handle:bg-accent'
+          <Show when={!panelCollapsed() || panelAnimating()}>
+            {/* Fixed width while the slot narrows, so the trees clip instead of rewrapping. */}
+            <div
+              inert={panelCollapsed()}
+              class={`flex lg:[grid-area:1/1] lg:self-start transition-opacity duration-200 starting:opacity-0 ${
+                panelCollapsed() ? 'opacity-0' : 'opacity-100 delay-60'
               }`}
-            />
-          </div>
-        </Show>
+            >
+              {/* Group and device trees */}
+              <aside
+                ref={panelRef}
+                id="contacts-group-panel"
+                aria-label="Contact groups and devices"
+                class="card p-2.5 flex flex-col flex-1 lg:flex-none max-h-96 overflow-y-auto lg:max-h-[calc(100vh-210px)] lg:shrink-0 lg:w-(--panel-w)"
+                style={{ '--panel-w': `${clampPanel(panelWidth())}px` }}
+              >
+                <GroupTree
+                  groups={contactGroups()}
+                  selectedId={selectedGroupForContacts()}
+                  onSelect={handleGroupFilter}
+                  totalCount={contactsArchiveTotal()}
+                  manageable
+                  onCollapse={() => setPanelCollapsed(true)}
+                />
+                <div class="border-t border-[#2a3942] mt-2.5 pt-2.5 -mx-2.5 px-2.5">
+                  <DeviceTree
+                    devices={devices()}
+                    selected={selectedAccountForContacts()}
+                    onSelect={handleAccountChange}
+                    totalCount={contactsArchiveTotal()}
+                  />
+                </div>
+              </aside>
+
+              {/* Resize handle: drag, or focus it and use arrow keys (Shift for bigger steps). */}
+              <div
+                role="separator"
+                tabindex="0"
+                aria-orientation="vertical"
+                aria-label="Resize groups panel"
+                aria-controls="contacts-group-panel"
+                aria-valuemin={PANEL_MIN}
+                aria-valuemax={panelMax()}
+                aria-valuenow={clampPanel(panelWidth())}
+                title="Drag to resize, double-click to reset"
+                class="group/handle hidden lg:flex w-4 shrink-0 self-stretch justify-center cursor-col-resize outline-none touch-none"
+                onPointerDown={startResize}
+                onKeyDown={onResizeKey}
+              >
+                <span
+                  class={`w-0.5 h-full rounded-full transition-colors ${
+                    resizing()
+                      ? 'bg-accent'
+                      : 'bg-transparent group-hover/handle:bg-border-light group-focus-visible/handle:bg-accent'
+                  }`}
+                />
+              </div>
+            </div>
+          </Show>
+        </div>
 
         {/* Contacts Table */}
         <section class="card p-0 min-w-0 flex-1 flex flex-col" aria-label="Contacts">
