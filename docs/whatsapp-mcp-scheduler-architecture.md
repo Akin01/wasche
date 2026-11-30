@@ -190,8 +190,8 @@ Wasche exposes **45 declarative tools** across 8 functional categories:
 | Tool Name | Key Parameters | Operational Description |
 | :--- | :--- | :--- |
 | `whatsapp_list_contact_groups` | _none_ | Lists all contact groups with member counts. |
-| `whatsapp_create_contact_group` | `name: string`, `description?: string` | Creates a named group (unique, case-insensitive). |
-| `whatsapp_update_contact_group` | `group_id?: i64` \| `group_name?: string`, `new_name?: string`, `description?: string` | Renames a group and/or changes its description. |
+| `whatsapp_create_contact_group` | `name: string`, `description?: string`, `color?: string` | Creates a named group (unique, case-insensitive); `color` is `#rrggbb`. |
+| `whatsapp_update_contact_group` | `group_id?: i64` \| `group_name?: string`, `new_name?: string`, `description?: string`, `color?: string` | Renames a group, changes its description, and/or sets its color (`""` clears it to the automatic color). |
 | `whatsapp_delete_contact_group` | `group_id?: i64` \| `group_name?: string` | Deletes a group; `ON DELETE CASCADE` drops memberships, contacts are kept. |
 | `whatsapp_add_contacts_to_group` | `group_id?` \| `group_name?`, `contacts: Vec<string>` | Assigns contacts by JID, contact ID, or phone number. |
 | `whatsapp_remove_contacts_from_group` | `group_id?` \| `group_name?`, `contacts: Vec<string>` | Removes contacts from a group. |
@@ -615,6 +615,7 @@ CREATE TABLE IF NOT EXISTS contact_groups (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     name TEXT NOT NULL UNIQUE,
     description TEXT,
+    color TEXT,  -- '#rrggbb'; NULL lets the dashboard derive one from the id
     created_at INTEGER NOT NULL DEFAULT (strftime('%s', 'now')),
     updated_at INTEGER NOT NULL DEFAULT (strftime('%s', 'now'))
 );
@@ -635,8 +636,8 @@ Deleting a group removes only its memberships. Deleting a contact removes it fro
 
 | Method | Path | Purpose |
 | :--- | :--- | :--- |
-| `GET` / `POST` | `/api/contact-groups` | List groups with `member_count` / create a group (`409` on duplicate name). |
-| `GET` / `PUT` / `DELETE` | `/api/contact-groups/:id` | Read, rename/re-describe, or delete a group. |
+| `GET` / `POST` | `/api/contact-groups` | List groups with `member_count` / create a group with optional `color` (`409` on duplicate name, `400` on a color that is not `#rrggbb`). |
+| `GET` / `PUT` / `DELETE` | `/api/contact-groups/:id` | Read, rename/re-describe/recolor (`"color": null` or `""` goes back to automatic), or delete a group. |
 | `POST` / `DELETE` | `/api/contact-groups/:id/members` | Assign or remove `contact_ids` (JIDs or phone numbers). `POST …/members/delete` is the body-carrying removal alias. |
 | `GET` | `/api/contacts?group_id=:id` | Filter contacts by group membership. |
 | `POST` | `/api/contacts/import` | Import `[{phone_number, name?}]` with optional `default_country_code`, `account_id`, and `group_id` or `new_group_name`. Returns `imported`, `invalid[]`, and `group`. |

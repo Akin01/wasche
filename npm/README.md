@@ -116,8 +116,8 @@ Add to your workspace `.mcp.json`:
 | | `whatsapp_get_run_logs` | Retrieves detailed delivery logs for a specific run with search and status filter. |
 | **Dashboard & UI** | `whatsapp_open_dashboard` | Opens the live web dashboard in the default browser (`http://127.0.0.1:3030`). |
 | **Contact Groups & Import** | `whatsapp_list_contact_groups` | Lists all contact groups with member counts. |
-| | `whatsapp_create_contact_group` | Creates a named contact group (unique, case-insensitive). |
-| | `whatsapp_update_contact_group` | Renames a contact group and/or changes its description. |
+| | `whatsapp_create_contact_group` | Creates a named contact group (unique, case-insensitive), optionally with a badge color. |
+| | `whatsapp_update_contact_group` | Renames a contact group, changes its description, and/or sets its badge color. |
 | | `whatsapp_delete_contact_group` | Deletes a group and its memberships; contacts are kept. |
 | | `whatsapp_add_contacts_to_group` | Assigns contacts (JIDs, contact IDs, or phone numbers) to a group. |
 | | `whatsapp_remove_contacts_from_group` | Removes contacts from a group. |

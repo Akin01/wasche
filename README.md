@@ -216,8 +216,8 @@ Wasche provides an official [Model Context Protocol (MCP)](https://modelcontextp
 | Tool Name | Parameters | Description |
 | :--- | :--- | :--- |
 | `whatsapp_list_contact_groups` | _none_ | Lists all contact groups with their member counts. |
-| `whatsapp_create_contact_group` | `name`, `description?` | Creates a named contact group (names are unique, case-insensitive). |
-| `whatsapp_update_contact_group` | `group_id?` \| `group_name?`, `new_name?`, `description?` | Renames a contact group and/or changes its description. |
+| `whatsapp_create_contact_group` | `name`, `description?`, `color?` | Creates a named contact group (names are unique, case-insensitive), optionally with a badge color such as `#53bdeb`. |
+| `whatsapp_update_contact_group` | `group_id?` \| `group_name?`, `new_name?`, `description?`, `color?` | Renames a contact group, changes its description, and/or sets its badge color (`""` goes back to the automatic color). |
 | `whatsapp_delete_contact_group` | `group_id?` \| `group_name?` | Deletes a group and its memberships; the contacts are kept. |
 | `whatsapp_add_contacts_to_group` | `group_id?` \| `group_name?`, `contacts` | Assigns contacts (JIDs, contact IDs, or phone numbers) to a group. |
 | `whatsapp_remove_contacts_from_group` | `group_id?` \| `group_name?`, `contacts` | Removes contacts from a group. |
