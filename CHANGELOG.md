@@ -31,6 +31,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 - `whatsapp_add_campaign_recipients` and `POST /api/campaigns/:id/recipients` skip and report invalid phone numbers instead of rejecting the whole batch. The response reports `added`, `seeded`, and `invalid`.
 - Phone numbers now need 8–15 digits (was 7–15) and are rejected if they contain letters.
+- Dashboard: phone numbers and JIDs are masked with an animated ASCII dot field (`+··•●•··•●••`, in the style of ascii.rest) in contact tables, campaign recipients, account cards, the header and account pickers. Click a masked number (or press Enter on it) to reveal it, with a short left-to-right decode, and click again to hide it; revealing a number shows it everywhere until the page reloads. The animation stops with `prefers-reduced-motion`. Import previews still show the file as it is.
 
 ### Fixed
 - MCP bridge mode lost per-recipient `custom_fields` when adding campaign recipients, because the REST endpoint only read `custom_fields_json`.
