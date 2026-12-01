@@ -15,8 +15,9 @@ Build steps are in the [README](../README.md#build-from-source).
 Every number is from a range reserved for fiction (US 202-555-01xx, UK 07700 900xxx, AU 0491 570 xxx). To load the dataset into a throwaway daemon (contacts grouped by their `Group` column, plus one draft campaign that is never started):
 
 ```bash
-WASCHE_DATA_DIR=/tmp/wasche-demo WASCHE_WEB_PORT=3047 ./target/release/wasche &
+WASCHE_DATA_DIR=/tmp/wasche-demo WASCHE_WEB_PORT=3047 ./target/release/wasche daemon &
 node scripts/seed-demo.js http://127.0.0.1:3047
+WASCHE_WEB_PORT=3047 ./target/release/wasche stop   # when done
 ```
 
 Pick United Kingdom (`+44`) as the default country code when importing these files through the dashboard so the local `07700 …` numbers resolve.

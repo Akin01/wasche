@@ -88,7 +88,7 @@ The web dashboard will be available at **`http://127.0.0.1:3030`**. To try it wi
 | `wasche daemon` | Runs the WhatsApp connections, campaign scheduler and dashboard until stopped. Only one daemon runs per port; a second one exits. |
 | `wasche stop` | Asks the daemon to shut down cleanly. |
 
-The daemon keeps running after the MCP client that started it exits, so the dashboard and scheduled campaigns keep working between agent sessions. A daemon started by an MCP client appends its log to `wasche.log` in the data directory (moved to `wasche.log.1` once it passes 10 MB). Give every MCP client the same `WASCHE_DATA_DIR` and `WASCHE_WEB_PORT`: the first one to start the daemon decides where it keeps its data.
+The daemon keeps running after the MCP client that started it exits, so the dashboard and scheduled campaigns keep working between agent sessions. A daemon started by an MCP client appends its log to `wasche.log` in the data directory (moved to `wasche.log.1` once it passes 10 MB). Give every MCP client the same binary, `WASCHE_DATA_DIR` and `WASCHE_WEB_PORT`: the first one to start the daemon decides where it keeps its data. See [Daemon & MCP Clients](docs/daemon-and-mcp-clients.md) for start-up, mixing binaries and versions, upgrading and troubleshooting.
 
 ### Data location
 
@@ -97,6 +97,7 @@ Data lives in the platform's app data directory (`%APPDATA%\wasche\wasche\data` 
 ## Documentation
 
 - [MCP Tools Reference](docs/mcp-tools.md): every tool and its parameters
+- [Daemon & MCP Clients](docs/daemon-and-mcp-clients.md): process model, sharing one daemon across agents, mixed versions, upgrades and troubleshooting
 - [Architecture Specification](docs/whatsapp-mcp-scheduler-architecture.md): system diagram, multi-account model, pacing and scheduler internals
 - [Development](docs/development.md): demo data fixtures
 - [Broadcast Durability & Anti-Abuse Realities](docs/broadcast-durability-and-anti-abuse.md)
