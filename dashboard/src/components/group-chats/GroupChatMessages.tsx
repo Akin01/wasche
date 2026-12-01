@@ -287,7 +287,15 @@ export default function GroupChatMessages(props: { chat: GroupChatRef }) {
       case 'offline':
         return `${props.chat.accountId} is offline. Connect it to sync history from the phone.`;
       case 'timeout':
-        return "The phone hasn't sent older messages yet. Keep it online and try again.";
+        return "The phone hasn't answered. Keep WhatsApp open on the phone and try again.";
+      case 'delivered':
+        return `The phone sent ${s.received} older message${s.received === 1 ? '' : 's'}.`;
+      case 'empty':
+        return s.reason === 'complete'
+          ? 'The phone has no older messages for this group.'
+          : s.reason === 'more_available'
+            ? 'The phone sent no older messages this time. Try again later.'
+            : "The phone didn't share older messages of this group. WhatsApp only sends linked devices history they haven't received before; older messages stay readable on the phone.";
       case 'error':
         return `Could not request history: ${s.message}`;
       default:

@@ -229,6 +229,24 @@ export interface ChatMessage {
   origin: 'live' | 'history' | 'sent';
 }
 
+/** The last on-demand history request of a group and the phone's answer to it. */
+export interface GroupHistorySync {
+  requested_at_ms: number;
+  /** Null while the phone has not answered. */
+  answered_at_ms: number | null;
+  /** New messages the answer stored. */
+  received: number;
+  /** What the phone says is left; `phone_only`: older messages stay on the phone. */
+  status: 'more_available' | 'complete' | 'phone_only' | 'no_access' | null;
+}
+
+export interface ChatMessagePage {
+  /** Newest first. */
+  messages: ChatMessage[];
+  has_more: boolean;
+  history_sync: GroupHistorySync | null;
+}
+
 export interface ToastItem {
   id: string;
   message: string;

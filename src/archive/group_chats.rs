@@ -208,6 +208,21 @@ pub struct ChatMessagePage {
     pub messages: Vec<ChatMessage>,
     /// More rows older than the last returned one are stored locally.
     pub has_more: bool,
+    /// The last on-demand history request of this chat; `None` when none was sent.
+    pub history_sync: Option<GroupHistorySync>,
+}
+
+/// The last on-demand history request of a chat and the phone's answer to it.
+#[derive(Clone, Debug, Serialize, PartialEq, Eq)]
+pub struct GroupHistorySync {
+    pub requested_at_ms: i64,
+    /// When the phone answered the request; `None` while it has not.
+    pub answered_at_ms: Option<i64>,
+    /// New messages the answer stored.
+    pub received: i64,
+    /// What the phone said is left: `more_available`, `complete`, `phone_only` (more messages
+    /// remain on the phone but it does not share them on demand) or `no_access`.
+    pub status: Option<String>,
 }
 
 /// The oldest stored message of a chat: the anchor of an on-demand history request.
@@ -296,6 +311,29 @@ fn replace_participants(
         ])?;
     }
     Ok(())
+}
+
+fn history_sync_state(
+    conn: &rusqlite::Connection,
+    account_id: &str,
+    jid: &str,
+) -> Result<Option<GroupHistorySync>> {
+    let state = conn
+        .prepare_cached(
+            "SELECT history_requested_at, history_answered_at, history_received, history_status
+             FROM wa_group_chats
+             WHERE account_id = ?1 AND jid = ?2 AND history_requested_at IS NOT NULL",
+        )?
+        .query_row(params![account_id, jid], |r| {
+            Ok(GroupHistorySync {
+                requested_at_ms: r.get(0)?,
+                answered_at_ms: r.get(1)?,
+                received: r.get(2)?,
+                status: r.get(3)?,
+            })
+        })
+        .optional()?;
+    Ok(state)
 }
 
 fn insert_messages(tx: &Transaction, account_id: &str, rows: &[ChatMessageRow]) -> Result<usize> {
@@ -783,6 +821,7 @@ impl Archive {
             return Ok(ChatMessagePage {
                 messages,
                 has_more: false,
+                history_sync: history_sync_state(&conn, account_id, chat_jid)?,
             });
         };
         let (last_ts, last_id) = (last.timestamp_ms, last.id);
@@ -810,7 +849,11 @@ impl Archive {
                  WHERE account_id = ?1 AND chat_jid = ?2 AND timestamp_ms < ?3)",
             )?
             .query_row(params![account_id, chat_jid, last_ts], |r| r.get(0))?;
-        Ok(ChatMessagePage { messages, has_more })
+        Ok(ChatMessagePage {
+            messages,
+            has_more,
+            history_sync: history_sync_state(&conn, account_id, chat_jid)?,
+        })
     }
 
     /// The oldest stored message of a chat, the anchor for on-demand history requests.
@@ -834,6 +877,44 @@ impl Archive {
         })
         .optional()
         .map_err(Into::into)
+    }
+
+    /// Notes an on-demand history request sent at `at_ms`, clearing the previous answer.
+    pub fn mark_group_history_requested(
+        &self,
+        account_id: &str,
+        jid: &str,
+        at_ms: i64,
+    ) -> Result<()> {
+        let conn = self.conn.lock().unwrap();
+        conn.execute(
+            "UPDATE wa_group_chats SET history_requested_at = ?3, history_answered_at = NULL,
+                history_received = 0, history_status = NULL
+             WHERE account_id = ?1 AND jid = ?2",
+            params![account_id, jid, at_ms],
+        )?;
+        Ok(())
+    }
+
+    /// Records one on-demand answer chunk: `received` new messages and the phone's
+    /// end-of-history state. Chunks of one answer add up.
+    pub fn record_group_history_answer(
+        &self,
+        account_id: &str,
+        jid: &str,
+        at_ms: i64,
+        received: usize,
+        status: Option<&str>,
+    ) -> Result<()> {
+        let conn = self.conn.lock().unwrap();
+        conn.execute(
+            "UPDATE wa_group_chats SET history_answered_at = ?3,
+                history_received = history_received + ?4,
+                history_status = coalesce(?5, history_status)
+             WHERE account_id = ?1 AND jid = ?2",
+            params![account_id, jid, at_ms, received as i64, status],
+        )?;
+        Ok(())
     }
 
     /// Cached avatar URL of a group chat.
@@ -1141,6 +1222,54 @@ mod tests {
         assert_eq!(count(&archive, "wa_group_chats"), 1);
         assert_eq!(count(&archive, "wa_group_participants"), 2);
         assert_eq!(count(&archive, "chat_messages"), 1);
+    }
+
+    #[test]
+    fn test_history_sync_answer_follows_the_latest_request() {
+        let archive = Archive::in_memory().unwrap();
+        archive
+            .sync_group_chat_overviews("work", &[overview(GROUP, "Family")], 1)
+            .unwrap();
+        let state = || {
+            archive
+                .list_chat_messages("work", GROUP, None, None, 50)
+                .unwrap()
+                .history_sync
+        };
+        assert_eq!(state(), None);
+
+        archive
+            .mark_group_history_requested("work", GROUP, 1_000)
+            .unwrap();
+        archive
+            .record_group_history_answer("work", GROUP, 2_000, 3, Some("more_available"))
+            .unwrap();
+        archive
+            .record_group_history_answer("work", GROUP, 2_500, 2, None)
+            .unwrap();
+        assert_eq!(
+            state(),
+            Some(GroupHistorySync {
+                requested_at_ms: 1_000,
+                answered_at_ms: Some(2_500),
+                received: 5,
+                status: Some("more_available".to_string()),
+            })
+        );
+
+        // A new request forgets the previous answer until the phone answers it.
+        archive
+            .mark_group_history_requested("work", GROUP, 3_000)
+            .unwrap();
+        assert_eq!(
+            state(),
+            Some(GroupHistorySync {
+                requested_at_ms: 3_000,
+                answered_at_ms: None,
+                received: 0,
+                status: None,
+            })
+        );
     }
 
     #[test]

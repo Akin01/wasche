@@ -6,10 +6,12 @@ import type {
   Campaign,
   CampaignDetails,
   ChatMessage,
+  ChatMessagePage,
   Contact,
   ContactGroup,
   GroupChat,
   GroupChatDetail,
+  GroupHistorySync,
   GroupSendBlockReason,
   ImportInvalidRow,
   ToastItem,
@@ -1370,6 +1372,10 @@ export type HistorySyncState =
   | { status: 'idle' }
   | { status: 'requesting' }
   | { status: 'waiting'; anchorMs: number; since: number }
+  /** The phone answered with `received` older messages. */
+  | { status: 'delivered'; received: number }
+  /** The phone answered with nothing; `reason` is what it says is left. */
+  | { status: 'empty'; reason: GroupHistorySync['status'] }
   | { status: 'no_anchor' }
   | { status: 'offline' }
   | { status: 'timeout' }
@@ -1499,14 +1505,18 @@ export async function fetchGroupChatDetail(ref: GroupChatRef, refresh = false) {
 async function fetchMessagePage(
   ref: GroupChatRef,
   query: { before?: number; after?: number; limit?: number }
-): Promise<{ messages: ChatMessage[]; has_more: boolean } | null> {
+): Promise<ChatMessagePage | null> {
   const params = new URLSearchParams({ limit: String(query.limit ?? MESSAGE_PAGE) });
   if (query.before !== undefined) params.set('before', String(query.before));
   if (query.after !== undefined) params.set('after', String(query.after));
   const res = await fetch(`${groupChatApi(ref)}/messages?${params}`);
   if (!res.ok) return null;
-  const data = await readJsonBody<{ messages: ChatMessage[]; has_more: boolean }>(res);
-  return { messages: data.messages || [], has_more: !!data.has_more };
+  const data = await readJsonBody<Partial<ChatMessagePage>>(res);
+  return {
+    messages: data.messages || [],
+    has_more: !!data.has_more,
+    history_sync: data.history_sync ?? null
+  };
 }
 
 /** Replaces the loaded messages with the newest page. */
@@ -1568,20 +1578,25 @@ export async function pollGroupChatMessages() {
   }
 }
 
-/** While a history sync is pending: checks whether the phone delivered rows older than the anchor. */
+/** While a history sync is pending: checks whether the phone answered and shows what it sent. */
 async function pollHistorySync() {
   const ref = selectedGroupChat();
   const sync = historySync();
   if (!ref || sync.status !== 'waiting') return;
-  if (Date.now() - sync.since > HISTORY_SYNC_TIMEOUT_MS) {
-    setHistorySync({ status: 'timeout' });
-    return;
-  }
   try {
     const page = await fetchMessagePage(ref, { before: sync.anchorMs, limit: 1 });
-    if (!page || page.messages.length === 0 || !sameGroupChat(ref, selectedGroupChat())) return;
-    setHistorySync({ status: 'idle' });
-    setGroupChatHasMore(true);
+    if (!page || !sameGroupChat(ref, selectedGroupChat()) || historySync() !== sync) return;
+    const answer = page.history_sync;
+    if (answer?.answered_at_ms == null) {
+      if (Date.now() - sync.since > HISTORY_SYNC_TIMEOUT_MS) setHistorySync({ status: 'timeout' });
+      return;
+    }
+    if (answer.received === 0) {
+      setHistorySync({ status: 'empty', reason: answer.status });
+      return;
+    }
+    setHistorySync({ status: 'delivered', received: answer.received });
+    setGroupChatHasMore(page.messages.length > 0);
     // The loaded list reaches the anchor: show the delivered page straight away.
     const oldest = groupChatMessages()[0];
     if (!oldest || oldest.timestamp_ms <= sync.anchorMs) await loadOlderGroupChatMessages();

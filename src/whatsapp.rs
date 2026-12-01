@@ -921,10 +921,14 @@ impl WhatsAppEngine {
     ) -> Result<MessageAnchor> {
         let client = self.connected_client().await?;
         let jid = parse_group_jid(group_jid)?;
+        let account_id = self.account_id();
+        let chat_jid = jid.to_string();
         let anchor = self
             .archive
-            .oldest_chat_message(&self.account_id(), &jid.to_string())?
+            .oldest_chat_message(&account_id, &chat_jid)?
             .ok_or(GroupChatError::NoAnchor)?;
+        self.archive
+            .mark_group_history_requested(&account_id, &chat_jid, now_millis())?;
         client
             .fetch_message_history(
                 &jid,
@@ -1013,7 +1017,8 @@ impl WhatsAppEngine {
         let mut resolver = JidResolver::new(self);
         let rows: Vec<ChatMessageRow> = messages
             .iter()
-            .filter(|m| m.info.source.is_group)
+            // Status updates arrive flagged as group messages too; only `@g.us` chats are kept.
+            .filter(|m| m.info.source.is_group && m.info.source.chat.is_group())
             .filter_map(|m| {
                 let source = &m.info.source;
                 let envelope = MessageEnvelope {
@@ -1073,7 +1078,11 @@ impl WhatsAppEngine {
             .map_err(|e| anyhow!("History sync decode failed: {e}"))?
         {
             // Skip 1:1 chats without decoding their messages.
-            if conversation_id(bytes).is_some_and(|id| !id.ends_with("@g.us")) {
+            if let Some(id) = conversation_id(bytes).filter(|id| !id.ends_with("@g.us")) {
+                debug!(
+                    "History sync (type {}): skipping chat {id}",
+                    sync.sync_type()
+                );
                 continue;
             }
             let conversation = codec::conversation_decode(bytes)
@@ -1082,11 +1091,43 @@ impl WhatsAppEngine {
                 continue;
             }
             let (info, rows) = history_conversation_rows(&conversation, self_jids, &mut resolver);
-            stored += self
-                .archive
-                .ingest_group_chat_history(&account_id, &info, &rows, now)?;
+            let inserted =
+                self.archive
+                    .ingest_group_chat_history(&account_id, &info, &rows, now)?;
+            let status = conversation
+                .end_of_history_transfer_type
+                .map(history_status_name);
+            debug!(
+                "History sync (type {}) for {}: {} messages, {} new, end of transfer: {:?}",
+                sync.sync_type(),
+                conversation.id,
+                conversation.messages.len(),
+                inserted,
+                status
+            );
+            if sync.sync_type() == wa::history_sync::HistorySyncType::ON_DEMAND as i32 {
+                self.archive.record_group_history_answer(
+                    &account_id,
+                    &conversation.id,
+                    now_millis(),
+                    inserted,
+                    status,
+                )?;
+            }
+            stored += inserted;
         }
         Ok(stored)
+    }
+}
+
+/// What a history conversation's end-of-transfer state says is left on the phone.
+fn history_status_name(kind: wa::conversation::EndOfHistoryTransferType) -> &'static str {
+    use wa::conversation::EndOfHistoryTransferType as T;
+    match kind {
+        T::COMPLETE_AND_NO_MORE_MESSAGE_REMAIN_ON_PRIMARY => "complete",
+        T::COMPLETE_ON_DEMAND_SYNC_BUT_MORE_MSG_REMAIN_ON_PRIMARY => "phone_only",
+        T::COMPLETE_ON_DEMAND_SYNC_WITH_MORE_MSG_ON_PRIMARY_BUT_NO_ACCESS => "no_access",
+        _ => "more_available",
     }
 }
 

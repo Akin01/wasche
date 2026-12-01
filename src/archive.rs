@@ -159,6 +159,10 @@ CREATE TABLE IF NOT EXISTS wa_group_chats (
     avatar_url          TEXT,
     metadata_fetched_at INTEGER,
     left_at             INTEGER,
+    history_requested_at INTEGER,                   -- ms; last on-demand history request
+    history_answered_at INTEGER,                    -- ms; the phone's answer to it, if any
+    history_received    INTEGER NOT NULL DEFAULT 0, -- new messages in that answer
+    history_status      TEXT,                       -- end-of-history state of that answer
     updated_at          INTEGER NOT NULL,
     PRIMARY KEY (account_id, jid)
 );
