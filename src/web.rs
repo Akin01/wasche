@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
+use tokio_util::sync::CancellationToken;
 use tracing::{error, info};
 
 use crate::account::AccountManager;
@@ -25,6 +26,8 @@ pub struct WebDashboard {
     sidecar: Arc<SidecarHandle>,
     port: u16,
     dist_dir: PathBuf,
+    /// Cancelled by `POST /api/daemon/shutdown` (`wasche stop`).
+    shutdown: CancellationToken,
 }
 
 impl WebDashboard {
@@ -39,6 +42,7 @@ impl WebDashboard {
             sidecar,
             port,
             dist_dir,
+            shutdown: CancellationToken::new(),
         }
     }
 
@@ -46,47 +50,45 @@ impl WebDashboard {
         self.port
     }
 
-    pub async fn start(self: Arc<Self>) -> Result<u16> {
-        let mut target_port = self.port;
-        let mut listener_opt = None;
-        let mut last_err = None;
+    /// Cancelled when a client asks the daemon to stop.
+    pub fn shutdown_token(&self) -> CancellationToken {
+        self.shutdown.clone()
+    }
 
+    /// Binds the dashboard port. The port is the daemon's single-instance lock, so there is no
+    /// fallback port: a second daemon on another port would run a second WhatsApp engine on the
+    /// same session. Retries ride out a socket a restarted daemon left in TIME_WAIT.
+    pub async fn bind(port: u16) -> Result<TcpListener> {
+        let addr = format!("127.0.0.1:{}", port);
+        let mut last_err = None;
         for _attempt in 1..=10 {
-            let addr = format!("127.0.0.1:{}", target_port);
             match TcpListener::bind(&addr).await {
-                Ok(l) => {
-                    listener_opt = Some(l);
-                    break;
-                }
+                Ok(l) => return Ok(l),
                 Err(e) => {
                     last_err = Some(e);
                     tokio::time::sleep(std::time::Duration::from_millis(300)).await;
                 }
             }
         }
+        Err(anyhow!(
+            "Failed to bind dashboard listener to {}: {}",
+            addr,
+            last_err.map(|e| e.to_string()).unwrap_or_default()
+        ))
+    }
 
-        if listener_opt.is_none() {
-            for fallback_port in (target_port + 1)..=(target_port + 5) {
-                let addr = format!("127.0.0.1:{}", fallback_port);
-                if let Ok(l) = TcpListener::bind(&addr).await {
-                    target_port = fallback_port;
-                    listener_opt = Some(l);
-                    break;
-                }
-            }
-        }
+    pub async fn start(self: Arc<Self>) -> Result<u16> {
+        let listener = Self::bind(self.port).await?;
+        self.serve(listener)
+    }
 
-        let listener = listener_opt.ok_or_else(|| {
-            anyhow!(
-                "Failed to bind dashboard listener to 127.0.0.1:{} or fallback ports: {}",
-                self.port,
-                last_err.map(|e| e.to_string()).unwrap_or_default()
-            )
-        })?;
-
-        let actual_port = target_port;
-        let addr = format!("127.0.0.1:{}", actual_port);
-        info!("Wasche Web Dashboard is live at http://{}", addr);
+    /// Serves the dashboard and REST API on an already bound listener; returns its port.
+    pub fn serve(self: Arc<Self>, listener: TcpListener) -> Result<u16> {
+        let actual_port = listener.local_addr()?.port();
+        info!(
+            "Wasche Web Dashboard is live at http://127.0.0.1:{}",
+            actual_port
+        );
         let this = Arc::clone(&self);
         tokio::spawn(async move {
             loop {
@@ -306,6 +308,14 @@ impl WebDashboard {
             let accounts = self.account_manager.list_accounts().await;
             let json = serde_json::to_vec(&accounts).unwrap_or_else(|_| b"[]".to_vec());
             ("200 OK", "application/json", json)
+        } else if method == "POST" && path == "/api/daemon/shutdown" {
+            info!("Shutdown requested over the API");
+            self.shutdown.cancel();
+            (
+                "200 OK",
+                "application/json",
+                b"{\"stopping\":true}".to_vec(),
+            )
         } else if method == "POST" && (path == "/api/accounts/add" || path == "/api/accounts") {
             let mut account_id = None;
             let mut phone = None;

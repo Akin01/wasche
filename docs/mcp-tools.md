@@ -1,9 +1,6 @@
 # MCP Tools Reference
 
-Wasche exposes **48 [Model Context Protocol](https://modelcontextprotocol.io) tools** across 8 categories. Every tool works the same way in both process modes:
-
-- **Primary daemon**: the tool runs against the local SQLite archive and WhatsApp engines.
-- **Bridge mode**: a second MCP session finds the running daemon and forwards the call to its REST API, so several agents can share one daemon without lock or port conflicts.
+Wasche exposes **48 [Model Context Protocol](https://modelcontextprotocol.io) tools** across 8 categories. The `wasche` MCP process is a bridge: it forwards every call to the background daemon's REST API (starting the daemon when none runs), so all agents and sessions share one daemon, its SQLite archive and its WhatsApp engines.
 
 The tools are defined in [`src/mcp.rs`](../src/mcp.rs), and their parameter descriptions come from the schemas there.
 
