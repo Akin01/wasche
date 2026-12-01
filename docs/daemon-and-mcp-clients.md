@@ -97,15 +97,17 @@ RUST_LOG = "info"
 
 Bridges and daemons never compare versions or data directories; a bridge talks to whatever answers on the port.
 
+Releases up to 0.3.0 have no `wasche daemon` command. There, the first `wasche` process an MCP client starts acts as the daemon inside that same process (the "primary"): it runs WhatsApp, the scheduler and the dashboard, and later `wasche` processes bridge to it. The primary lives only as long as its client keeps it running, and it opens the WhatsApp sessions before it binds the port.
+
 | Situation | Behaviour |
 | --- | --- |
 | Different binary paths, same version | Works. The daemon's own binary is locked while it runs (on Windows it cannot be replaced), so `wasche stop` before rebuilding or updating that file. |
 | Newer bridge, older daemon | Tools the older daemon has no REST route for fail with the daemon's not-found error rather than a version hint. |
 | Older bridge (with this daemon behaviour), newer daemon | Works for the tools the older bridge knows; it does not list tools added since. |
-| Release that predates the daemon (0.3.0 and earlier), a daemon running | It finds the daemon and runs as a bridge to it, with its older tool set. |
-| Release that predates the daemon, no daemon running | It runs WhatsApp, the scheduler and the dashboard inside its own MCP process, on the data directory it resolves for itself (its client's `WASCHE_DATA_DIR`, else `./data` in its working directory, else the platform app-data folder). It stops whenever its client stops the server, and newer bridges started meanwhile use it as their daemon. |
-| Release that predates the daemon, port already taken | It falls back to ports 3031–3035 and runs a second WhatsApp engine there. |
-| `wasche stop` against a daemon without the shutdown route | Prints "No Wasche daemon is running" even though one is; stop that process yourself (see [Troubleshooting](#troubleshooting)). |
+| 0.3.0 or earlier, a daemon running | It finds the daemon and runs as a bridge to it, with its older tool set. |
+| 0.3.0 or earlier, no daemon running | It becomes a primary, on the data directory it resolves for itself (its client's `WASCHE_DATA_DIR`, else `./data` in its working directory, else the platform app-data folder). It stops whenever its client stops the server, and newer bridges started meanwhile use it as their daemon. |
+| 0.3.0 or earlier, port already taken | It falls back to ports 3031–3035 and runs a second WhatsApp engine there. |
+| `wasche stop` against a 0.3.0-or-earlier primary | Prints "No Wasche daemon is running" even though one is (that release has no shutdown route); stop that process yourself (see [Troubleshooting](#troubleshooting)). |
 | Different versions on the same data directory, one at a time | Works. Archive migrations only add tables and columns and skip the ones that already exist, so an older build ignores what a newer one added. |
 
 Until every client runs a release with the daemon behaviour, point all of them at the same binary.
@@ -138,7 +140,7 @@ lsof -nP -iTCP:3030 -sTCP:LISTEN
 
 - Nothing listens: no daemon runs. Start one with `wasche daemon`, or make any MCP client call a wasche tool. The previous daemon's log is `wasche.log` in the data directory.
 - A `wasche … daemon` process listens: the daemon is up; check `wasche.log` for WhatsApp connection errors.
-- A `wasche` process **without** `daemon` listens: a release that predates the daemon is serving from inside an MCP client (see the table above). Its data directory may not be yours. Point that client at the current binary, restart the client, and stop the process.
+- A `wasche` process **without** `daemon` listens: a 0.3.0-or-earlier primary is serving from inside an MCP client (see the table above). Its data directory may not be yours. Point that client at the current binary, restart the client, and stop the process.
 
 **Bridge fails to start with "daemon exited during start-up".** Read the named `wasche.log`. A daemon that loses a start-up race also logs `Failed to bind dashboard listener`, but then the winner answers and the bridge starts normally; this error means no daemon answered at all, for example because another program holds the port.
 
