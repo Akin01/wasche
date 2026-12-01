@@ -1,5 +1,5 @@
 import { Dialog } from '@kobalte/core/dialog';
-import { createSignal, Match, Show, Switch } from 'solid-js';
+import { createMemo, createSignal, Match, Show, Switch } from 'solid-js';
 import { AlertTriangle, Download, RefreshCw, X } from '../../icons';
 import { groupChatMediaUrl, type GroupChatRef } from '../store';
 import type { ChatMessage } from '../types';
@@ -17,23 +17,33 @@ export default function GroupChatMediaViewer(props: {
 }) {
   const [loaded, setLoaded] = createSignal<string | null>(null);
   const [failed, setFailed] = createSignal<string | null>(null);
-  const src = () =>
-    props.message ? groupChatMediaUrl(props.chat, props.message.message_id, 'media') : '';
-  const isVideo = () => props.message?.kind === 'video';
+  /** The open message and its sender, kept while the dialog closes so it does not redraw empty. */
+  const shown = createMemo<{ message: ChatMessage; sender: string } | undefined>((prev) =>
+    props.message ? { message: props.message, sender: props.sender } : prev
+  );
+  const src = () => {
+    const m = shown()?.message;
+    return m ? groupChatMediaUrl(props.chat, m.message_id, 'media') : '';
+  };
+  const isVideo = () => shown()?.message.kind === 'video';
 
   return (
     <Dialog open={!!props.message} onOpenChange={(open) => !open && props.onClose()}>
       <Dialog.Portal>
-        <Dialog.Overlay class="fixed inset-0 z-50 bg-black/90 animate-fade" />
-        <div class="fixed inset-0 z-50 flex flex-col pointer-events-none">
+        {/* A dialog part with a CSS animation stays mounted for that animation's length after
+            closing, so an animated overlay and a still content left ~100 ms apart and the dialog
+            flickered. Neither animates now, so both unmount together; the wrapper, which leaves
+            with them, draws the backdrop and the fade-in. */}
+        <Dialog.Overlay class="fixed inset-0 z-50" />
+        <div class="fixed inset-0 z-50 flex flex-col pointer-events-none bg-black/90 animate-fade">
           <Dialog.Content class="pointer-events-auto flex-1 min-h-0 flex flex-col outline-none">
             <header class="shrink-0 flex items-center gap-3 px-4 py-3 max-sm:px-3">
               <div class="flex-1 min-w-0">
                 <Dialog.Title class="m-0 text-sm font-semibold text-text-main truncate">
-                  {props.sender}
+                  {shown()?.sender}
                 </Dialog.Title>
                 <Dialog.Description class="m-0 text-xs text-text-muted tabular-nums">
-                  <Show when={props.message}>{(m) => formatTime(m().timestamp_ms)}</Show>
+                  <Show when={shown()}>{(s) => formatTime(s().message.timestamp_ms)}</Show>
                 </Dialog.Description>
               </div>
               <Show when={failed() !== src()}>
@@ -75,8 +85,8 @@ export default function GroupChatMediaViewer(props: {
                   <video
                     src={src()}
                     poster={
-                      props.message
-                        ? groupChatMediaUrl(props.chat, props.message.message_id, 'preview')
+                      shown()
+                        ? groupChatMediaUrl(props.chat, shown()!.message.message_id, 'preview')
                         : undefined
                     }
                     controls
@@ -95,7 +105,7 @@ export default function GroupChatMediaViewer(props: {
                     </Show>
                     <img
                       src={src()}
-                      alt={props.message?.body || 'Photo'}
+                      alt={shown()?.message.body || 'Photo'}
                       class={`relative max-w-full max-h-[calc(100vh-7rem)] object-contain rounded-lg transition-opacity duration-150 ${
                         loaded() === src() ? 'opacity-100' : 'opacity-0 min-w-48 min-h-48'
                       }`}
@@ -107,7 +117,7 @@ export default function GroupChatMediaViewer(props: {
               </Switch>
             </div>
 
-            <Show when={props.message?.body}>
+            <Show when={shown()?.message.body}>
               {(caption) => (
                 <p class="shrink-0 max-h-28 overflow-y-auto px-6 pb-5 text-center text-[13px] leading-[18px] text-text-main whitespace-pre-wrap break-words">
                   {caption()}
