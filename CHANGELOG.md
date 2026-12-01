@@ -8,6 +8,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ---
 ## [Unreleased]
 
+### Added
+- **Standalone daemon**: `wasche daemon` runs the WhatsApp connections, campaign scheduler and dashboard on their own, and `wasche stop` shuts it down cleanly (`POST /api/daemon/shutdown`). A daemon started by an MCP client logs to `wasche.log` in the data directory.
+
+### Changed
+- **MCP processes are always bridges**: `wasche` (the MCP server) forwards every tool call to the daemon and starts it in the background when none answers. The daemon outlives the MCP client that started it, so MCP clients stopping idle servers or ending a session no longer takes down the dashboard, the WhatsApp connection or scheduled campaigns, and every agent on the machine shares one daemon.
+
+### Removed
+- **Fallback dashboard ports 3031–3035**: a busy port 3030 now means a daemon is already running; starting a second one on another port ran a second WhatsApp engine on the same session.
+
 ## [0.3.0] - 2026-12-01
 
 ### Summary

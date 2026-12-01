@@ -34,8 +34,9 @@ flowchart TB
         Transport["Transport Layer\n(stdio / JSON-RPC)"]
         Router["Tool Router\n(#[tool_router])"]
         Tools["48 MCP Tools Catalog\n• Lifecycle (9) • Messaging (3)\n• Contacts (5) • Groups & Import (9)\n• Campaigns (8) • Queues & Media (10)\n• Runs & Logs (3) • Dashboard (1)"]
-        BridgeDetection{"Primary Daemon\nAlready Running?"}
-        BridgeMode["Lightweight MCP Bridge\n(Auto-proxies requests over HTTP REST to port 3030)"]
+        BridgeDetection{"Daemon answering\non port 3030?"}
+        SpawnDaemon["Start `wasche daemon`\n(detached; outlives the MCP client)"]
+        BridgeMode["MCP Bridge\n(Forwards every tool call over HTTP REST to port 3030)"]
     end
 
     subgraph MultiAccount["3. Multi-Account Manager (AccountManager)"]
@@ -45,7 +46,7 @@ flowchart TB
     end
 
     subgraph SidecarLayer["4. Background Sidecar Engine (Tokio)"]
-        HTTP["Embedded Web Server (port 3030, fallback 3031-3035)\n(REST API + live dashboard SPA)"]
+        HTTP["Embedded Web Server (port 3030, the single-instance lock)\n(REST API + live dashboard SPA)"]
         Scheduler["Campaign Dispatch Loop"]
         ParallelWorkers["Multi-Worker Account Tasks\n(Strict per-SIM typing mutual exclusion)"]
         HumanSim["Human Emulation\n• Dynamic typing presence\n• Randomized cooldown jitter\n• Token interpolation"]
@@ -61,7 +62,8 @@ flowchart TB
     Router --- Tools
     Tools --> BridgeDetection
     BridgeDetection -->|Yes| BridgeMode
-    BridgeDetection -->|No| MultiAccount
+    BridgeDetection -->|No| SpawnDaemon
+    SpawnDaemon --> BridgeMode
     BridgeMode -->|HTTP REST| HTTP
     HTTP --> Scheduler
     HTTP <--> DBCampaigns
@@ -90,9 +92,9 @@ Wasche supports running multiple WhatsApp phone numbers concurrently within a si
    - Each account maintains an isolated Signal/Noise session store:
      `data/accounts/<account_id>/session.db`
    - Preserves independent identity keys, prekeys, and multi-device pairings.
-2. **Dual-Mode Process Architecture (Primary Daemon vs. Lightweight MCP Bridge)**:
-   - **Primary Daemon Mode**: When launched as the first process (or via background daemon), Wasche binds TCP port `3030` (with automatic discovery fallback to `3031`..`3035`), starts the HTTP REST API, runs the scheduler sidecar, and maintains persistent WebSocket connections.
-   - **Lightweight MCP Bridge Mode**: When subsequent MCP client sessions (e.g. subagents, parallel CLI turns) start up, Wasche probes the local port. Finding a live primary daemon, it enters lightweight bridge mode—forwarding all 48 tool calls via HTTP to the primary daemon with zero database lock contention or port conflicts.
+2. **Daemon and MCP Bridge Processes**:
+   - **Daemon (`wasche daemon`)**: Binds TCP port `3030` before opening any session (the port is the single-instance lock; there is no fallback port, and a second daemon exits), then starts the HTTP REST API, runs the scheduler sidecar, and maintains persistent WebSocket connections. It runs until `wasche stop` (`POST /api/daemon/shutdown`) or Ctrl+C.
+   - **MCP Bridge (`wasche`)**: Every MCP client process probes the port. With no daemon answering, it starts `wasche daemon` detached from itself (its own process group, and on Windows outside the client's job object) with the same data directory, waits for it, and then forwards all tool calls via HTTP. MCP clients stop their server processes when idle or when a session ends; that only ends a bridge, never the daemon.
 3. **Multi-Sender Account Pooling**:
    - Campaigns can bind to a single sender (`account_id: "Grlossy"`), multiple senders (`account_id: "Grlossy, sales"`), or all connected senders (`account_id: "all"`).
    - The sidecar spawns parallel account workers for each pooled account. Atomic database claims ensure sequential message dispatch per WhatsApp line while load-balancing the shared queue.
@@ -184,10 +186,10 @@ CREATE INDEX IF NOT EXISTS idx_delivery_logs_run ON broadcast_delivery_logs (run
 
 ## 6. Scheduler Resilience & Double-Send Prevention
 
-### 6.1 Single Daemon Leader Election
+### 6.1 Single Daemon
 When multiple AI agent sessions or MCP clients spawn `wasche.exe` over `stdio`:
-- **Primary Instance**: Successfully binds the HTTP Web Dashboard port (default `3030`), starts the Web Dashboard, and spawns the background `SidecarWorker::run()` scheduler loop.
-- **Secondary Bridge Instances**: Detect that port `3030` is already in use by the active Wasche daemon and operate strictly as MCP tool bridges over `stdio`, avoiding redundant background queue workers.
+- **Daemon**: The first bridge that finds no daemon starts `wasche daemon`. It binds the HTTP Web Dashboard port (default `3030`) before touching any session, starts the Web Dashboard, and spawns the background `SidecarWorker::run()` scheduler loop. A daemon started at the same moment by another client fails to bind and exits.
+- **Bridges**: Every MCP process is a bridge over `stdio` to that daemon, so no MCP process runs queue workers or WhatsApp engines.
 
 ### 6.2 Elimination of In-Loop Re-queueing
 - In earlier revisions, `next_runnable_recipient()` inadvertently executed a batch recovery of `status = 'typing'` back to `'queued'` on every iteration.
@@ -504,9 +506,9 @@ Wasche enforces a 4-layer defense model ensuring that neither concurrent worker 
    - Recipients progress strictly: $\text{queued} \to \text{typing} \to \text{sent (Terminal)}$.
    - Once marked `'sent'`, a recipient is immutable during campaign execution and is never returned by `claim_next_recipient()`.
 
-3. **Single-Daemon Leader Election (No Multi-Process Duplication)**:
-   - When multiple AI agent sessions or MCP clients spawn `wasche.exe` over `stdio`, the first process binds port `3030` and becomes the **Primary Daemon** (the only process that runs queue workers).
-   - Secondary instances detect port `3030` is already in use and operate strictly as **MCP Tool Bridges**, delegating storage and never running redundant queue loops.
+3. **Single Daemon (No Multi-Process Duplication)**:
+   - The daemon binds port `3030` before opening any WhatsApp session and is the only process that runs queue workers; a second daemon fails to bind and exits without touching the session.
+   - MCP processes (`wasche` over `stdio`) are always **MCP Tool Bridges**, delegating storage and never running queue loops.
 
 4. **Cryptographic Message ID Deduplication at WhatsApp Servers**:
    - Every outgoing stanza generated by Wasche creates a unique 12-byte random hex WhatsApp Message ID:

@@ -45,6 +45,10 @@ ureq = "3.5"
 csv = "1.4"
 calamine = "0.38"
 
+# Detaching the daemon from an MCP client's stdio handles
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Console"] }
+
 [dev-dependencies]
 tempfile = "3"
 rust_xlsxwriter = { version = "0.104", default-features = false }

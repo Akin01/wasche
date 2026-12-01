@@ -31,7 +31,7 @@ This document establishes the **production durability engineering specifications
 | **Transient Reconnect State Race** | Socket keepalive blip wipes in-memory status | UI falsely reports no devices connected (red dot); phone number drops | **Storage Identity Fallback & Dynamic Self-Healing** (Read `session.db` device identity; `client.pn()` sync) |
 | **Multi-Sender Parallel Typing Race** | Multiple workers concurrently claim queue items on same SIM | WhatsApp flags line for superhuman concurrent typing | **Account-Level Typing Mutual Exclusion** (`claimed_by` column; atomic lock per sending SIM) |
 | **Circuit Breaker Stall on Operator Action** | Account quarantined after 3 fails; operator fixes connection but worker sleeps | Campaign remains stuck in backoff delay | **Operator Action Auto-Reset & Wake Notification** (`notify_wake` wakes workers, resets breaker counters) |
-| **Transient `TIME_WAIT` Socket Conflict** | Fast restart hits OS TCP socket teardown on port 3030 | Daemon fails to bind web dashboard | **Automatic Exponential Retry & Fallback Port Range** (10 retries + fallback to 3031..3035) |
+| **Transient `TIME_WAIT` Socket Conflict** | Fast restart hits OS TCP socket teardown on port 3030 | Daemon fails to bind web dashboard | **Bind Retry** (10 attempts, 300 ms apart). There is no fallback port: the port is the daemon's single-instance lock, and a second daemon on another port would run a second WhatsApp engine on the same session |
 ---
 
 ## 2. In-Flight Lease Expiration & Zombie Task Recovery
