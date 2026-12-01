@@ -295,7 +295,7 @@ export default function GroupChatMessages(props: { chat: GroupChatRef }) {
           ? 'The phone has no older messages for this group.'
           : s.reason === 'more_available'
             ? 'The phone sent no older messages this time. Try again later.'
-            : "The phone didn't share older messages of this group. WhatsApp only sends linked devices history they haven't received before; older messages stay readable on the phone.";
+            : 'No older messages available. Your phone only shares history once, when a device is first linked. Older messages of this group are still on your phone.';
       case 'error':
         return `Could not request history: ${s.message}`;
       default:
