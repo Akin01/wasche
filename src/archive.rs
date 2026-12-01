@@ -17,7 +17,8 @@ mod group_chats;
 pub use group_chats::{
     ChatMessage, ChatMessagePage, ChatMessageRow, GroupChat, GroupChatDetail, GroupChatHistoryInfo,
     GroupChatMetadata, GroupChatOverview, GroupChatParticipant, GroupChatParticipantRow,
-    GroupSendBlock, MessageAnchor, MessageOrigin, StoredMedia,
+    GroupSendBlock, MessageAnchor, MessageOrigin, ShownContent, StoredMedia, shown_content,
+    shown_message,
 };
 
 pub const SCHEMA: &str = "
@@ -496,6 +497,7 @@ impl Archive {
         )?;
 
         connection.execute_batch(SCHEMA)?;
+        group_chats::reclassify_other_chat_messages(&connection)?;
 
         let _ = connection.execute(
             "ALTER TABLE broadcast_campaigns ADD COLUMN account_id TEXT NOT NULL DEFAULT 'default'",

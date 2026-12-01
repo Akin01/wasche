@@ -8,6 +8,7 @@ use rusqlite::{OptionalExtension, Transaction, params};
 use serde::Serialize;
 use std::collections::HashSet;
 use whatsapp_rust::prelude::MessageExt;
+use whatsapp_rust::prelude::wa;
 use whatsapp_rust::waproto::codec;
 
 use super::Archive;
@@ -240,10 +241,7 @@ fn jpeg_data_url(bytes: &[u8]) -> String {
 /// The link preview of an encoded text message, when it carries one with something to show.
 fn link_preview(raw: &[u8]) -> Option<LinkPreview> {
     let message = codec::message_decode(raw).ok()?;
-    let ext = message
-        .get_base_message()
-        .extended_text_message
-        .as_option()?;
+    let ext = shown_message(&message).extended_text_message.as_option()?;
     let non_empty = |s: &Option<String>| s.clone().filter(|s| !s.trim().is_empty());
     let url = non_empty(&ext.matched_text)?;
     let preview = LinkPreview {
@@ -265,6 +263,208 @@ fn link_preview(raw: &[u8]) -> Option<LinkPreview> {
         || preview.thumbnail.is_some()
         || preview.remote_thumbnail;
     has_card.then_some(preview)
+}
+
+/// The message a chat row shows: inside the wrappers `get_base_message` peels (device-sent,
+/// ephemeral, view-once…) and the ones it leaves on: album items, animated stickers,
+/// bot-forwarded text and wrapped polls.
+pub fn shown_message(message: &wa::Message) -> &wa::Message {
+    let mut current = message.get_base_message();
+    while let Some(inner) = [
+        &current.associated_child_message,
+        &current.lottie_sticker_message,
+        &current.bot_invoke_message,
+        &current.poll_creation_message_v4,
+    ]
+    .into_iter()
+    .find_map(|wrapper| wrapper.as_option().and_then(|w| w.message.as_option()))
+    {
+        current = inner.get_base_message();
+    }
+    current
+}
+
+/// What a chat row shows for a message: its kind, its text (or, for kinds the dashboard does not
+/// render, a line naming what it is), file name, MIME type and embedded JPEG thumbnail.
+#[derive(Debug, PartialEq, Eq)]
+pub struct ShownContent {
+    pub kind: &'static str,
+    pub body: Option<String>,
+    pub file_name: Option<String>,
+    pub mime_type: Option<String>,
+    pub thumbnail: Option<Vec<u8>>,
+}
+
+/// Classifies a message unwrapped by [`shown_message`]. `None` for messages a chat does not
+/// show: protocol messages, bare sender-key envelopes, album headers (each album item arrives as
+/// a message of its own), poll votes (encrypted for the poll's creator) and history notices.
+pub fn shown_content(base: &wa::Message) -> Option<ShownContent> {
+    if base.protocol_message.is_set()
+        || base.album_message.is_set()
+        || base.poll_update_message.is_set()
+        || base.message_history_notice.is_set()
+    {
+        return None;
+    }
+    let clean = |s: Option<&str>| {
+        s.map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+    };
+    let content = |kind, body: Option<String>| ShownContent {
+        kind,
+        body,
+        file_name: None,
+        mime_type: None,
+        thumbnail: None,
+    };
+    let text = clean(base.text_content().or_else(|| base.get_caption()));
+    let media = |kind, mime: &Option<String>, thumbnail: &Option<Vec<u8>>| ShownContent {
+        mime_type: clean(mime.as_deref()),
+        thumbnail: thumbnail.clone().filter(|t| !t.is_empty()),
+        ..content(kind, text.clone())
+    };
+    if let Some(m) = base.image_message.as_option() {
+        return Some(media("image", &m.mimetype, &m.jpeg_thumbnail));
+    }
+    if let Some(m) = base.video_message.as_option() {
+        return Some(media("video", &m.mimetype, &m.jpeg_thumbnail));
+    }
+    if let Some(m) = base.document_message.as_option() {
+        return Some(ShownContent {
+            file_name: clean(m.file_name.as_deref()).or_else(|| clean(m.title.as_deref())),
+            ..media("document", &m.mimetype, &m.jpeg_thumbnail)
+        });
+    }
+    if let Some(m) = base.audio_message.as_option() {
+        return Some(media("audio", &m.mimetype, &None));
+    }
+    if let Some(m) = base.sticker_message.as_option() {
+        return Some(media("sticker", &m.mimetype, &None));
+    }
+    if let Some(r) = base.reaction_message.as_option() {
+        return Some(content("reaction", clean(r.text.as_deref())));
+    }
+    if text.is_some() {
+        return Some(content("text", text));
+    }
+    if let Some(label) = unrendered_label(base) {
+        return Some(content("other", Some(label)));
+    }
+    if is_bare_envelope(base) {
+        return None;
+    }
+    Some(content("other", None))
+}
+
+/// A line naming a message the dashboard does not render (polls, contact cards, locations…),
+/// with the name, question or options it carries.
+fn unrendered_label(base: &wa::Message) -> Option<String> {
+    let named = |what: &str, name: Option<&str>| match name.map(str::trim).filter(|n| !n.is_empty())
+    {
+        Some(name) => format!("{what}: {name}"),
+        None => what.to_string(),
+    };
+    let poll = [
+        &base.poll_creation_message,
+        &base.poll_creation_message_v2,
+        &base.poll_creation_message_v3,
+        &base.poll_creation_message_v5,
+        &base.poll_creation_message_v6,
+    ]
+    .into_iter()
+    .find_map(|p| p.as_option());
+    if let Some(p) = poll {
+        let mut label = named("Poll", p.name.as_deref());
+        for option in &p.options {
+            if let Some(name) = option
+                .option_name
+                .as_deref()
+                .map(str::trim)
+                .filter(|n| !n.is_empty())
+            {
+                label.push_str("\n○ ");
+                label.push_str(name);
+            }
+        }
+        return Some(label);
+    }
+    if let Some(c) = base.contact_message.as_option() {
+        return Some(named("Contact", c.display_name.as_deref()));
+    }
+    if let Some(c) = base.contacts_array_message.as_option() {
+        let count = format!("{} contacts", c.contacts.len());
+        return Some(named(
+            "Contacts",
+            c.display_name.as_deref().or(Some(&count)),
+        ));
+    }
+    if let Some(l) = base.location_message.as_option() {
+        return Some(named(
+            "Location",
+            l.name.as_deref().or(l.address.as_deref()),
+        ));
+    }
+    if base.live_location_message.is_set() {
+        return Some("Live location".to_string());
+    }
+    if let Some(e) = base.event_message.as_option() {
+        return Some(named("Event", e.name.as_deref()));
+    }
+    if let Some(s) = base.sticker_pack_message.as_option() {
+        return Some(named("Sticker pack", s.name.as_deref()));
+    }
+    if let Some(g) = base.group_invite_message.as_option() {
+        return Some(named("Group invite", g.group_name.as_deref()));
+    }
+    None
+}
+
+/// A message carrying nothing but sender-key distribution / context metadata.
+fn is_bare_envelope(message: &wa::Message) -> bool {
+    let mut rest = message.clone();
+    rest.sender_key_distribution_message = Default::default();
+    rest.message_context_info = Default::default();
+    codec::message_encoded_len(&rest) == 0
+}
+
+/// Reclassifies stored rows of kind `other` that [`shown_content`] now recognises: album items
+/// and animated stickers become photos, videos and stickers, polls and contact cards get their
+/// label, and rows a chat does not show (album headers, poll votes) are removed. Rows it still
+/// cannot name are left as they are.
+pub(super) fn reclassify_other_chat_messages(conn: &rusqlite::Connection) -> Result<()> {
+    let rows: Vec<(i64, Vec<u8>)> = conn
+        .prepare(
+            "SELECT id, raw FROM chat_messages
+             WHERE kind = 'other' AND body IS NULL AND raw IS NOT NULL",
+        )?
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+    if rows.is_empty() {
+        return Ok(());
+    }
+    let tx = conn.unchecked_transaction()?;
+    for (id, raw) in rows {
+        let Ok(message) = codec::message_decode(&raw) else {
+            continue;
+        };
+        match shown_content(shown_message(&message)) {
+            None => {
+                tx.execute("DELETE FROM chat_messages WHERE id = ?1", [id])?;
+            }
+            Some(c) if c.kind == "other" && c.body.is_none() => {}
+            Some(c) => {
+                tx.execute(
+                    "UPDATE chat_messages
+                     SET kind = ?2, body = ?3, file_name = ?4, mime_type = ?5, thumbnail = ?6
+                     WHERE id = ?1",
+                    params![id, c.kind, c.body, c.file_name, c.mime_type, c.thumbnail],
+                )?;
+            }
+        }
+    }
+    tx.commit()?;
+    Ok(())
 }
 
 /// Newest-first page of chat messages.
@@ -1352,6 +1552,87 @@ mod tests {
         );
         // A bare URL has no card to show; the body links it instead.
         assert_eq!(page.messages[1].link, None);
+    }
+
+    #[test]
+    fn test_stored_other_messages_are_reclassified() {
+        use whatsapp_rust::prelude::wa;
+        use whatsapp_rust::waproto::buffa;
+        let archive = Archive::in_memory().unwrap();
+        let wrapped = |inner: wa::Message| {
+            let mut wrapper = wa::message::FutureProofMessage::default();
+            wrapper.message = buffa::MessageField::some(inner);
+            buffa::MessageField::some(wrapper)
+        };
+        let stored = |id: &str, ts: i64, content: wa::Message| {
+            let mut row = message(id, ts, MessageOrigin::History);
+            row.kind = "other";
+            row.body = None;
+            row.raw = Some(codec::message_to_vec(&content));
+            row
+        };
+
+        let mut image = wa::message::ImageMessage::default();
+        image.mimetype = Some("image/jpeg".to_string());
+        image.caption = Some("Day one".to_string());
+        let mut photo = wa::Message::default();
+        photo.image_message = buffa::MessageField::some(image);
+        let mut album_item = wa::Message::default();
+        album_item.associated_child_message = wrapped(photo);
+
+        let mut album = wa::Message::default();
+        album.album_message = buffa::MessageField::some(Default::default());
+        let mut vote = wa::Message::default();
+        vote.poll_update_message = buffa::MessageField::some(Default::default());
+
+        let mut poll = wa::message::PollCreationMessage::default();
+        poll.name = Some("Meetup day?".to_string());
+        for day in ["Saturday", " ", "Sunday"] {
+            let mut option = wa::message::poll_creation_message::Option::default();
+            option.option_name = Some(day.to_string());
+            poll.options.push(option);
+        }
+        let mut poll_message = wa::Message::default();
+        poll_message.poll_creation_message_v3 = buffa::MessageField::some(poll);
+
+        let mut unknown = wa::Message::default();
+        unknown.keep_in_chat_message = buffa::MessageField::some(Default::default());
+
+        archive
+            .insert_chat_messages(
+                "work",
+                &[
+                    stored("ITEM", 5_000, album_item),
+                    stored("ALBUM", 4_000, album),
+                    stored("VOTE", 3_000, vote),
+                    stored("POLL", 2_000, poll_message),
+                    stored("UNKNOWN", 1_000, unknown),
+                ],
+            )
+            .unwrap();
+        reclassify_other_chat_messages(&archive.conn.lock().unwrap()).unwrap();
+
+        let page = archive
+            .list_chat_messages("work", GROUP, None, None, 50)
+            .unwrap();
+        let shown: Vec<_> = page
+            .messages
+            .iter()
+            .map(|m| (m.message_id.as_str(), m.kind.as_str(), m.body.as_deref()))
+            .collect();
+        // Album headers and poll votes are gone; the album item is the photo it carries.
+        assert_eq!(
+            shown,
+            [
+                ("ITEM", "image", Some("Day one")),
+                (
+                    "POLL",
+                    "other",
+                    Some("Poll: Meetup day?\n○ Saturday\n○ Sunday")
+                ),
+                ("UNKNOWN", "other", None),
+            ]
+        );
     }
 
     #[test]

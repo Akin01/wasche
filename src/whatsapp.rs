@@ -29,6 +29,7 @@ use whatsapp_rust::{
 use crate::archive::{
     Archive, ChatMessageRow, Contact, GroupChatHistoryInfo, GroupChatMetadata, GroupChatOverview,
     GroupChatParticipantRow, GroupSendBlock, MessageAnchor, MessageOrigin, StoredMedia,
+    shown_content, shown_message,
 };
 
 /// Group-chat failures that callers surface as distinct HTTP statuses / tool errors.
@@ -940,7 +941,7 @@ impl WhatsAppEngine {
             .raw
             .as_deref()
             .and_then(|raw| codec::message_decode(raw).ok());
-        let base = message.as_ref().map(|m| m.get_base_message());
+        let base = message.as_ref().map(shown_message);
         let not_found = |what: &str| -> anyhow::Error {
             GroupChatError::NotFound(format!("This message has no {what}")).into()
         };
@@ -1465,50 +1466,16 @@ fn message_to_row(
     envelope: MessageEnvelope,
     resolver: &mut JidResolver,
 ) -> Option<ChatMessageRow> {
-    let base = message.get_base_message();
-    if base.protocol_message.is_set() {
-        return None;
-    }
-    let (kind, file_name, mime_type, thumbnail) = if let Some(m) = base.image_message.as_option() {
-        ("image", None, m.mimetype.clone(), m.jpeg_thumbnail.clone())
-    } else if let Some(m) = base.video_message.as_option() {
-        ("video", None, m.mimetype.clone(), m.jpeg_thumbnail.clone())
-    } else if let Some(m) = base.document_message.as_option() {
-        let name = m.file_name.clone().or_else(|| m.title.clone());
-        (
-            "document",
-            name,
-            m.mimetype.clone(),
-            m.jpeg_thumbnail.clone(),
-        )
-    } else if let Some(m) = base.audio_message.as_option() {
-        ("audio", None, m.mimetype.clone(), None)
-    } else if let Some(m) = base.sticker_message.as_option() {
-        ("sticker", None, m.mimetype.clone(), None)
-    } else if base.reaction_message.is_set() {
-        ("reaction", None, None, None)
-    } else if base.text_content().is_some() {
-        ("text", None, None, None)
-    } else if is_bare_envelope(base) {
-        return None;
-    } else {
-        ("other", None, None, None)
-    };
+    let base = shown_message(message);
+    let shown = shown_content(base)?;
     let reaction = base.reaction_message.as_option();
-    let body = match reaction {
-        Some(r) => r.text.clone(),
-        None => base
-            .text_content()
-            .or_else(|| base.get_caption())
-            .map(str::to_string),
-    };
-    let mut row = envelope.into_row(kind, body.filter(|b| !b.is_empty()));
-    row.file_name = file_name.filter(|n| !n.is_empty());
-    row.mime_type = mime_type.filter(|m| !m.is_empty());
-    row.thumbnail = thumbnail.filter(|t| !t.is_empty());
+    let mut row = envelope.into_row(shown.kind, shown.body);
+    row.file_name = shown.file_name;
+    row.mime_type = shown.mime_type;
+    row.thumbnail = shown.thumbnail;
     if let Some(target) = reaction.and_then(|r| r.key.as_option()) {
         row.quoted_id = target.id.clone();
-    } else if let Some(context) = message.context_info() {
+    } else if let Some(context) = base.context_info().or_else(|| message.context_info()) {
         row.quoted_id = context.stanza_id.clone().filter(|id| !id.is_empty());
         row.quoted_sender = context
             .participant
@@ -1516,11 +1483,9 @@ fn message_to_row(
             .filter(|p| !p.is_empty())
             .map(|p| resolver.canonical(p).0);
         row.quoted_body = context.quoted_message.as_option().and_then(|quoted| {
-            let quoted = quoted.get_base_message();
-            quoted
-                .text_content()
-                .or_else(|| quoted.get_caption())
-                .map(|text| truncate_chars(text, QUOTED_BODY_MAX_CHARS))
+            shown_content(shown_message(quoted))
+                .and_then(|c| c.body)
+                .map(|text| truncate_chars(&text, QUOTED_BODY_MAX_CHARS))
         });
     }
     row.raw = Some(codec::message_to_vec(message));
@@ -1657,14 +1622,6 @@ async fn extract_video_frame(video: &Path, frame: &Path) -> Result<Vec<u8>> {
     }
     let _ = tokio::fs::remove_file(frame).await;
     Err(anyhow!("ffmpeg cut no frame"))
-}
-
-/// A message carrying nothing but sender-key distribution / context metadata.
-fn is_bare_envelope(message: &wa::Message) -> bool {
-    let mut rest = message.clone();
-    rest.sender_key_distribution_message = Default::default();
-    rest.message_context_info = Default::default();
-    codec::message_encoded_len(&rest) == 0
 }
 
 fn truncate_chars(text: &str, max: usize) -> String {
