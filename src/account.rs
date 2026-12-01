@@ -653,14 +653,16 @@ impl AccountManager {
         engine.request_group_history(jid, count).await
     }
 
-    /// Avatar URL of a group chat: cached in `wa_group_chats`, else looked up through the
-    /// account while it is connected.
+    /// Avatar URL of a group chat: the one cached in `wa_group_chats` unless `refresh`, else a
+    /// lookup through the account while it is connected (cached when found). CDN URLs expire,
+    /// so callers refresh when a cached one stops loading.
     pub async fn group_chat_avatar_url(
         &self,
         account_id: &str,
         jid: &str,
+        refresh: bool,
     ) -> Result<Option<String>> {
-        if let Some(url) = self.archive.group_chat_avatar(account_id, jid)? {
+        if !refresh && let Some(url) = self.archive.group_chat_avatar(account_id, jid)? {
             return Ok(Some(url));
         }
         let Ok(engine) = self.get_account(Some(account_id)).await else {

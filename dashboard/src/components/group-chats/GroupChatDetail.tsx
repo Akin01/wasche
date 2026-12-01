@@ -2,7 +2,6 @@ import { createSignal, Match, Show, Switch } from 'solid-js';
 import { AlertTriangle, ArrowLeft, RefreshCw, Search } from '../../icons';
 import {
   fetchGroupChatDetail,
-  groupChatAvatarUrl,
   groupChatDetail,
   groupChatDetailError,
   groupChatDetailLoading,
@@ -17,37 +16,26 @@ import GroupChatMessages from './GroupChatMessages';
 import GroupChatComposer from './GroupChatComposer';
 import GroupChatMembers from './GroupChatMembers';
 import GroupChatInfo from './GroupChatInfo';
+import GroupChatAvatar from './GroupChatAvatar';
 
 type Tab = 'chat' | 'members' | 'info';
 
-/** Group avatar from the avatar proxy, initials when the group has none. */
+/** Group avatar, initials when the group has none. */
 function GroupAvatar(props: { chat: GroupChatRef; name: string }) {
-  const src = () => groupChatAvatarUrl(props.chat);
-  const [failedSrc, setFailedSrc] = createSignal<string | null>(null);
   return (
-    <div class="relative w-10 h-10 shrink-0">
-      <Show
-        when={failedSrc() !== src()}
-        fallback={
-          <div
-            aria-hidden="true"
-            class="w-10 h-10 rounded-full bg-[#202c33] border border-border-light flex items-center justify-center text-xs font-bold text-accent"
-          >
-            {initials(props.name)}
-          </div>
-        }
-      >
-        <img
-          src={src()}
-          alt=""
-          width="40"
-          height="40"
-          referrerpolicy="no-referrer"
-          class="w-10 h-10 rounded-full object-cover border border-border-light"
-          onError={() => setFailedSrc(src())}
-        />
-      </Show>
-    </div>
+    <GroupChatAvatar
+      chat={props.chat}
+      size={40}
+      class="border border-border-light"
+      fallback={
+        <div
+          aria-hidden="true"
+          class="w-10 h-10 shrink-0 rounded-full bg-[#202c33] border border-border-light flex items-center justify-center text-xs font-bold text-accent"
+        >
+          {initials(props.name)}
+        </div>
+      }
+    />
   );
 }
 

@@ -2948,7 +2948,7 @@ impl WebDashboard {
             ("GET", ["avatar"]) => {
                 let avatar = self
                     .account_manager
-                    .group_chat_avatar_url(account_id, jid)
+                    .group_chat_avatar_url(account_id, jid, false)
                     .await
                     .unwrap_or(None);
                 json_response(
@@ -2957,16 +2957,25 @@ impl WebDashboard {
                 )
             }
             ("GET", ["avatar-image"]) => {
-                let avatar = self
-                    .account_manager
-                    .group_chat_avatar_url(account_id, jid)
-                    .await
-                    .unwrap_or(None);
-                if let Some(url) = avatar
-                    && let Ok(mut resp) = ureq::get(&url).call()
-                {
-                    let mut bytes = Vec::new();
-                    if resp.body_mut().as_reader().read_to_end(&mut bytes).is_ok() {
+                // A cached URL that stopped loading has expired: look it up once more.
+                for refresh in [false, true] {
+                    let Some(url) = self
+                        .account_manager
+                        .group_chat_avatar_url(account_id, jid, refresh)
+                        .await
+                        .unwrap_or(None)
+                    else {
+                        break;
+                    };
+                    // The tree requests many avatars at once: download off the async workers.
+                    let image = tokio::task::spawn_blocking(move || {
+                        let mut bytes = Vec::new();
+                        let mut resp = ureq::get(&url).call().ok()?;
+                        resp.body_mut().as_reader().read_to_end(&mut bytes).ok()?;
+                        Some(bytes)
+                    })
+                    .await;
+                    if let Ok(Some(bytes)) = image {
                         return ("200 OK", "image/jpeg", bytes);
                     }
                 }

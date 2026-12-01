@@ -24,6 +24,7 @@ import {
 import { getAccountStatusState, type GroupChat } from '../types';
 import { phoneText } from '../MaskedPhone';
 import { groupTitle } from './format';
+import GroupChatAvatar from './GroupChatAvatar';
 
 const COLLAPSED_STORAGE_KEY = 'wasche_group_chat_tree_collapsed';
 
@@ -437,10 +438,18 @@ export default function GroupChatTree(props: { class?: string }) {
                             const Icon = iconInfo()!.icon;
                             return (
                               <>
-                                <Icon
-                                  size={13}
-                                  class={`shrink-0 ${selected() ? 'text-accent' : iconInfo()!.tone}`}
-                                />
+                                <span class="w-5 h-5 shrink-0 flex items-center justify-center">
+                                  <GroupChatAvatar
+                                    chat={{ accountId: g().account_id, jid: g().jid }}
+                                    size={20}
+                                    fallback={
+                                      <Icon
+                                        size={13}
+                                        class={`shrink-0 ${selected() ? 'text-accent' : iconInfo()!.tone}`}
+                                      />
+                                    }
+                                  />
+                                </span>
                                 <span class="flex-1 min-w-0 truncate">{groupTitle(g())}</span>
                                 <Show when={g().participant_count !== null}>
                                   <span
