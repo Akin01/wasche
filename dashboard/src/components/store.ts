@@ -1407,11 +1407,20 @@ export const [historySync, setHistorySync] = createSignal<HistorySyncState>({ st
 
 const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
-/** Merges pages by row id, oldest first. */
+/**
+ * Merges pages by row id, oldest first. Rows already loaded keep their object: stored messages
+ * never change, and the pane's list is keyed by identity, so a re-sent row (the overlap of a
+ * poll's `after` and a page's `before`) would otherwise remount and reload its preview.
+ */
 function mergeMessages(current: ChatMessage[], incoming: ChatMessage[]): ChatMessage[] {
-  if (incoming.length === 0) return current;
   const byId = new Map(current.map((m) => [m.id, m]));
-  for (const m of incoming) byId.set(m.id, m);
+  let added = false;
+  for (const m of incoming) {
+    if (byId.has(m.id)) continue;
+    byId.set(m.id, m);
+    added = true;
+  }
+  if (!added) return current;
   return [...byId.values()].sort((a, b) => a.timestamp_ms - b.timestamp_ms || a.id - b.id);
 }
 

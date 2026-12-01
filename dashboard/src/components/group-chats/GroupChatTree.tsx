@@ -48,8 +48,9 @@ interface Row {
   pos: number;
   size: number;
   expandable: boolean;
-  /** Set on account rows. */
-  account?: { id: string; label: string; online: boolean; count: number };
+  /** Set on account rows. `phone` is masked at render, not here, so a reveal does not
+   *  rebuild the rows. */
+  account?: { id: string; phone: string | null; online: boolean; count: number };
   /** Set on group rows. */
   group?: GroupChat;
 }
@@ -119,11 +120,6 @@ export default function GroupChatTree(props: { class?: string }) {
 
       const account = accounts().find((a) => a.account_id === id);
       const online = !!account && getAccountStatusState(account.status) === 'Connected';
-      const label = !online
-        ? `${id} (offline)`
-        : account?.phone_number
-          ? `${id} (${phoneText(`+${account.phone_number}`)})`
-          : id;
       const aKey = accountKey(id);
       const accountRow: Row = {
         key: aKey,
@@ -132,7 +128,12 @@ export default function GroupChatTree(props: { class?: string }) {
         pos: 0,
         size: 0,
         expandable: true,
-        account: { id, label, online, count: groups.length }
+        account: {
+          id,
+          phone: online && account?.phone_number ? `+${account.phone_number}` : null,
+          online,
+          count: groups.length
+        }
       };
       accountRows.push(accountRow);
       rows.push(accountRow);
@@ -366,39 +367,44 @@ export default function GroupChatTree(props: { class?: string }) {
               aria-labelledby="group-chat-tree-label"
               class="space-y-0.5"
             >
-              <For each={visibleRows()}>
-                {(r) => {
-                  const selected = () => r.key === selectedKey();
-                  const left = () => !!r.group?.left_at;
-                  const offline = () => !!r.account && !r.account.online;
-                  const iconInfo = () => (r.group ? groupIcon(r.group) : null);
+              {/* Keyed by row key: the rows are rebuilt whenever the polled group list changes,
+                  and an identity-keyed list would remount every row and reload its avatar. */}
+              <For each={visibleRows()} keyed={(r) => r.key}>
+                {(row) => {
+                  const selected = () => row().key === selectedKey();
+                  const left = () => !!row().group?.left_at;
+                  const offline = () => !!row().account && !row().account!.online;
+                  const iconInfo = () => {
+                    const g = row().group;
+                    return g ? groupIcon(g) : null;
+                  };
                   return (
                     <li role="none">
                       <div
-                        data-key={r.key}
+                        data-key={row().key}
                         role="treeitem"
-                        aria-level={r.level}
-                        aria-posinset={r.pos}
-                        aria-setsize={r.size}
+                        aria-level={row().level}
+                        aria-posinset={row().pos}
+                        aria-setsize={row().size}
                         aria-expanded={
-                          r.expandable ? (isOpen(r.key) ? 'true' : 'false') : undefined
+                          row().expandable ? (isOpen(row().key) ? 'true' : 'false') : undefined
                         }
-                        aria-selected={r.group ? (selected() ? 'true' : 'false') : undefined}
-                        tabindex={tabStop() === r.key ? 0 : -1}
+                        aria-selected={row().group ? (selected() ? 'true' : 'false') : undefined}
+                        tabindex={tabStop() === row().key ? 0 : -1}
                         title={
                           left()
-                            ? `${groupTitle(r.group!)}: this number left the group (cached)`
+                            ? `${groupTitle(row().group!)}: this number left the group (cached)`
                             : undefined
                         }
-                        class={`${ROW_CLASS} ${INDENT[r.level]} ${
+                        class={`${ROW_CLASS} ${INDENT[row().level]} ${
                           selected()
                             ? 'bg-[#2a3942] text-text-main font-semibold'
-                            : `hover:bg-[#202c33] ${r.account ? 'font-semibold text-text-main' : 'text-[#d1d7db]'}`
+                            : `hover:bg-[#202c33] ${row().account ? 'font-semibold text-text-main' : 'text-[#d1d7db]'}`
                         } ${left() ? 'opacity-55 text-text-muted!' : ''} ${offline() ? 'opacity-60 text-text-muted!' : ''}`}
-                        onClick={() => activate(r)}
-                        onKeyDown={(e) => handleKeyDown(e, r)}
+                        onClick={() => activate(row())}
+                        onKeyDown={(e) => handleKeyDown(e, row())}
                       >
-                        <Show when={r.expandable}>
+                        <Show when={row().expandable}>
                           <button
                             type="button"
                             tabindex={-1}
@@ -406,16 +412,16 @@ export default function GroupChatTree(props: { class?: string }) {
                             class="w-4 h-4 shrink-0 flex items-center justify-center text-text-muted! hover:text-text-main! cursor-pointer border-none! bg-transparent! p-0!"
                             onClick={(e) => {
                               e.stopPropagation();
-                              toggle(r.key);
+                              toggle(row().key);
                             }}
                           >
                             <ChevronDown
                               size={13}
-                              class={`transition-transform duration-150 ${isOpen(r.key) ? '' : '-rotate-90'}`}
+                              class={`transition-transform duration-150 ${isOpen(row().key) ? '' : '-rotate-90'}`}
                             />
                           </button>
                         </Show>
-                        <Show when={r.account}>
+                        <Show when={row().account}>
                           {(a) => (
                             <>
                               <span
@@ -423,7 +429,13 @@ export default function GroupChatTree(props: { class?: string }) {
                                 class={`w-[7px] h-[7px] rounded-full shrink-0 ${a().online ? 'bg-accent' : 'bg-danger'}`}
                               />
                               <Smartphone size={13} class="shrink-0 text-text-muted" />
-                              <span class="flex-1 min-w-0 truncate">{a().label}</span>
+                              <span class="flex-1 min-w-0 truncate">
+                                {!a().online
+                                  ? `${a().id} (offline)`
+                                  : a().phone
+                                    ? `${a().id} (${phoneText(a().phone!)})`
+                                    : a().id}
+                              </span>
                               <span
                                 class="font-mono font-normal tabular-nums text-[11px] text-text-muted"
                                 title={`${a().count} group chat${a().count === 1 ? '' : 's'}`}
@@ -433,21 +445,24 @@ export default function GroupChatTree(props: { class?: string }) {
                             </>
                           )}
                         </Show>
-                        <Show when={r.group}>
+                        <Show when={row().group}>
                           {(g) => {
-                            const Icon = iconInfo()!.icon;
+                            const Icon = () => {
+                              const I = iconInfo()!.icon;
+                              return (
+                                <I
+                                  size={13}
+                                  class={`shrink-0 ${selected() ? 'text-accent' : iconInfo()!.tone}`}
+                                />
+                              );
+                            };
                             return (
                               <>
                                 <span class="w-5 h-5 shrink-0 flex items-center justify-center">
                                   <GroupChatAvatar
                                     chat={{ accountId: g().account_id, jid: g().jid }}
                                     size={20}
-                                    fallback={
-                                      <Icon
-                                        size={13}
-                                        class={`shrink-0 ${selected() ? 'text-accent' : iconInfo()!.tone}`}
-                                      />
-                                    }
+                                    fallback={<Icon />}
                                   />
                                 </span>
                                 <span class="flex-1 min-w-0 truncate">{groupTitle(g())}</span>
@@ -464,9 +479,9 @@ export default function GroupChatTree(props: { class?: string }) {
                           }}
                         </Show>
                       </div>
-                      <Show when={emptyAccount(r)}>
+                      <Show when={emptyAccount(row())}>
                         <p aria-hidden="true" class="pl-6 py-1.5 text-[11px] text-text-muted">
-                          {r.account?.online ? 'No group chats' : 'No cached group chats'}
+                          {row().account?.online ? 'No group chats' : 'No cached group chats'}
                         </p>
                       </Show>
                     </li>
