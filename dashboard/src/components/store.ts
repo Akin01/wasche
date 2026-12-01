@@ -1595,11 +1595,9 @@ async function pollHistorySync() {
       setHistorySync({ status: 'empty', reason: answer.status });
       return;
     }
-    setHistorySync({ status: 'delivered', received: answer.received });
+    // The chat pane loads the delivered page when it sees `delivered`, keeping its place.
     setGroupChatHasMore(page.messages.length > 0);
-    // The loaded list reaches the anchor: show the delivered page straight away.
-    const oldest = groupChatMessages()[0];
-    if (!oldest || oldest.timestamp_ms <= sync.anchorMs) await loadOlderGroupChatMessages();
+    setHistorySync({ status: 'delivered', received: answer.received });
   } catch (e: unknown) {
     console.error('Error polling history sync', e);
   }

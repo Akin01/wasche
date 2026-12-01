@@ -220,8 +220,8 @@ pub struct GroupHistorySync {
     pub answered_at_ms: Option<i64>,
     /// New messages the answer stored.
     pub received: i64,
-    /// What the phone said is left: `more_available`, `complete`, `phone_only` (more messages
-    /// remain on the phone but it does not share them on demand) or `no_access`.
+    /// What the phone said is left: `more_available` (ask again for older ones), `complete`
+    /// or `no_access` (older messages exist but the phone does not share them).
     pub status: Option<String>,
 }
 

@@ -241,8 +241,28 @@ export default function GroupChatMessages(props: { chat: GroupChatRef }) {
     atBottom =
       scroller.scrollTop === pinnedTop ||
       scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 80;
-    if (scroller.scrollTop < 48 && groupChatHasMore() && !groupChatOlderLoading()) loadOlder();
+    if (scroller.scrollTop >= 48 || groupChatOlderLoading()) return;
+    if (groupChatHasMore()) {
+      loadOlder();
+    } else if (autoSync()) {
+      // Past the stored history: ask the phone, as long as it keeps sending pages.
+      requestGroupChatHistorySync();
+    }
   };
+
+  /** Scrolling past the archive asks the phone again only after a page that may have more. */
+  const autoSync = () => {
+    const s = historySync().status;
+    return accountOnline() && (s === 'idle' || s === 'delivered');
+  };
+
+  // The phone's page landed: show it above the rows, keeping the reader's place.
+  createEffect(
+    () => historySync(),
+    (s) => {
+      if (s.status === 'delivered') loadOlder();
+    }
+  );
 
   /** Changes when another group opens or a newer message arrives, not when older pages load. */
   const newest = createMemo(
@@ -292,10 +312,10 @@ export default function GroupChatMessages(props: { chat: GroupChatRef }) {
         return `The phone sent ${s.received} older message${s.received === 1 ? '' : 's'}.`;
       case 'empty':
         return s.reason === 'complete'
-          ? 'The phone has no older messages for this group.'
-          : s.reason === 'more_available'
-            ? 'The phone sent no older messages this time. Try again later.'
-            : 'No older messages available. Your phone only shares history once, when a device is first linked. Older messages of this group are still on your phone.';
+          ? 'This is the start of the group history.'
+          : s.reason === 'no_access'
+            ? 'Your phone keeps the older messages of this group to itself.'
+            : 'The phone sent no older messages this time. Try again later.';
       case 'error':
         return `Could not request history: ${s.message}`;
       default:

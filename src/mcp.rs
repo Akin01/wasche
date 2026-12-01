@@ -2905,7 +2905,7 @@ impl WascheMcpServer {
     }
 
     #[tool(
-        description = "Read the locally stored chat history of a WhatsApp group chat, newest first. Page backwards with before_ms set to the oldest timestamp_ms of the previous page while `has_more` is true; use whatsapp_sync_group_history to fetch older messages from the phone. `history_sync` reports the last phone request: `answered_at_ms` (null while the phone has not answered), `received` (new messages) and `status` (`more_available`, `complete`, `phone_only`: the phone keeps older messages but does not share them, or `no_access`)."
+        description = "Read the locally stored chat history of a WhatsApp group chat, newest first. Page backwards with before_ms set to the oldest timestamp_ms of the previous page while `has_more` is true; use whatsapp_sync_group_history to fetch older messages from the phone. `history_sync` reports the last phone request: `answered_at_ms` (null while the phone has not answered), `received` (new messages) and `status` (`more_available`: request again for older ones, `complete`, or `no_access`: the phone keeps the older messages to itself)."
     )]
     pub async fn whatsapp_get_group_messages(
         &self,
@@ -2942,7 +2942,7 @@ impl WascheMcpServer {
     }
 
     #[tool(
-        description = "Ask the account's primary phone for older messages of a WhatsApp group chat, anchored on the oldest stored message. Returns once the request is sent; the answer arrives asynchronously, so read whatsapp_get_group_messages after a few seconds and check its `history_sync`. The phone usually only shares history it has not already sent to this linked device, so an answer with 0 received messages is normal for numbers linked long ago. Needs the account to be connected and at least one stored message of that group (history becomes syncable after the first new message arrives)."
+        description = "Ask the account's primary phone for up to `count` messages (default 50) older than the oldest stored message of a WhatsApp group chat. Returns once the request is sent; the phone usually answers within seconds, so read whatsapp_get_group_messages shortly after and check its `history_sync`. Call again to page further back while `status` is `more_available`. Needs the phone online, the account connected, and at least one stored message of that group (history becomes syncable after the first new message arrives)."
     )]
     pub async fn whatsapp_sync_group_history(
         &self,

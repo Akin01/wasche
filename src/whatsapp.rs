@@ -923,6 +923,7 @@ impl WhatsAppEngine {
         let jid = parse_group_jid(group_jid)?;
         let account_id = self.account_id();
         let chat_jid = jid.to_string();
+        // Without an anchor the phone leaves the request unanswered.
         let anchor = self
             .archive
             .oldest_chat_message(&account_id, &chat_jid)?
@@ -930,11 +931,13 @@ impl WhatsAppEngine {
         self.archive
             .mark_group_history_requested(&account_id, &chat_jid, now_millis())?;
         client
+            // Despite its `Ms` name the field takes unix seconds (whatsmeow 5465030); with
+            // milliseconds the phone answers with an empty page.
             .fetch_message_history(
                 &jid,
                 &anchor.message_id,
                 anchor.from_me,
-                anchor.timestamp_ms,
+                anchor.timestamp_ms / 1000,
                 count,
             )
             .await
@@ -1120,12 +1123,12 @@ impl WhatsAppEngine {
     }
 }
 
-/// What a history conversation's end-of-transfer state says is left on the phone.
+/// What a history conversation's end-of-transfer state says is left on the phone. "More
+/// remain on primary" after an on-demand page means the next request can fetch them.
 fn history_status_name(kind: wa::conversation::EndOfHistoryTransferType) -> &'static str {
     use wa::conversation::EndOfHistoryTransferType as T;
     match kind {
         T::COMPLETE_AND_NO_MORE_MESSAGE_REMAIN_ON_PRIMARY => "complete",
-        T::COMPLETE_ON_DEMAND_SYNC_BUT_MORE_MSG_REMAIN_ON_PRIMARY => "phone_only",
         T::COMPLETE_ON_DEMAND_SYNC_WITH_MORE_MSG_ON_PRIMARY_BUT_NO_ACCESS => "no_access",
         _ => "more_available",
     }

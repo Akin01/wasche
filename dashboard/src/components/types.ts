@@ -236,8 +236,8 @@ export interface GroupHistorySync {
   answered_at_ms: number | null;
   /** New messages the answer stored. */
   received: number;
-  /** What the phone says is left; `phone_only`: older messages stay on the phone. */
-  status: 'more_available' | 'complete' | 'phone_only' | 'no_access' | null;
+  /** What the phone says is left; `no_access`: older messages stay on the phone. */
+  status: 'more_available' | 'complete' | 'no_access' | null;
 }
 
 export interface ChatMessagePage {
