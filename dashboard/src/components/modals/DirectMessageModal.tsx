@@ -20,6 +20,8 @@ import {
   insertToken,
   readAttachmentFiles,
   toSendAttachments,
+  trimStagedVideo,
+  withEditedPhoto,
   composerBtn,
   COMPOSER_BADGE
 } from './shared';
@@ -378,41 +380,11 @@ export default function DirectMessageModal(props: {
                                     ? `data:${att.mimeType};base64,${att.fileDataB64}`
                                     : att.blobUrl || '',
                                   returnToDirectMessage: true,
-                                  onSave: async (
-                                    editedDataUrl: string,
-                                    passedThumbB64?: string
-                                  ) => {
-                                    const base64 = editedDataUrl.split(',')[1];
-                                    let thumbB64 = passedThumbB64;
-                                    if (!thumbB64) {
-                                      try {
-                                        const canvas = document.createElement('canvas');
-                                        canvas.width = 120;
-                                        canvas.height = 120;
-                                        const img = document.createElement('img');
-                                        img.src = editedDataUrl;
-                                        await new Promise((r) => {
-                                          img.onload = r;
-                                          setTimeout(r, 500);
-                                        });
-                                        const ctx = canvas.getContext('2d');
-                                        ctx?.drawImage(img, 0, 0, 120, 120);
-                                        thumbB64 = canvas
-                                          .toDataURL('image/jpeg', 0.8)
-                                          .split(',')[1];
-                                      } catch {}
-                                    }
+                                  onSave: (editedDataUrl, thumbnailB64) => {
                                     setDmAttachmentsList((prev) =>
                                       prev.map((item, i) =>
                                         i === idx()
-                                          ? {
-                                              ...item,
-                                              fileDataB64: base64,
-                                              blobUrl: editedDataUrl,
-                                              mimeType: 'image/jpeg',
-                                              thumbnailB64: thumbB64 || item.thumbnailB64,
-                                              fileSize: Math.round((base64.length * 3) / 4)
-                                            }
+                                          ? withEditedPhoto(item, editedDataUrl, thumbnailB64)
                                           : item
                                       )
                                     );
@@ -444,68 +416,18 @@ export default function DirectMessageModal(props: {
                                     att.blobUrl || `data:${att.mimeType};base64,${att.fileDataB64}`,
                                   fileSize: att.fileSize,
                                   returnToDirectMessage: true,
-                                  onTrim: async (params) => {
-                                    const controller = new AbortController();
-                                    const timeoutId = setTimeout(() => controller.abort(), 65000);
+                                  onTrim: async (selection) => {
                                     try {
-                                      const res = await fetch('/api/trim-video', {
-                                        method: 'POST',
-                                        headers: { 'Content-Type': 'application/json' },
-                                        signal: controller.signal,
-                                        body: JSON.stringify({
-                                          file_name: att.fileName,
-                                          file_data: att.fileDataB64,
-                                          start_time: params.startTime,
-                                          end_time: params.endTime,
-                                          mute: params.mute,
-                                          preserve_hd: params.preserveHd
-                                        })
-                                      });
-                                      clearTimeout(timeoutId);
-                                      const resData = await res.json();
-                                      if (resData.success && resData.file_data) {
-                                        let newBlobUrl = att.blobUrl;
-                                        try {
-                                          const byteChars = atob(resData.file_data);
-                                          const byteArray = Uint8Array.from(byteChars, (c) =>
-                                            c.charCodeAt(0)
-                                          );
-                                          const blob = new Blob([byteArray], {
-                                            type: 'video/mp4'
-                                          });
-                                          newBlobUrl = URL.createObjectURL(blob);
-                                        } catch {}
-
-                                        setDmAttachmentsList((prev) =>
-                                          prev.map((item, i) =>
-                                            i === idx()
-                                              ? {
-                                                  ...item,
-                                                  fileName: resData.file_name || item.fileName,
-                                                  fileDataB64: resData.file_data,
-                                                  fileSize: resData.file_size || item.fileSize,
-                                                  thumbnailB64:
-                                                    resData.thumbnail_data || item.thumbnailB64,
-                                                  blobUrl: newBlobUrl,
-                                                  mimeType: 'video/mp4'
-                                                }
-                                              : item
-                                          )
-                                        );
-                                        showToast('Video trimmed', 'success');
-                                      } else {
-                                        showToast(
-                                          resData.error || 'Could not trim the video',
-                                          'error'
-                                        );
-                                      }
-                                    } catch (e: any) {
-                                      clearTimeout(timeoutId);
-                                      const msg =
-                                        e?.name === 'AbortError'
-                                          ? 'Trimming timed out'
-                                          : e?.message || String(e);
-                                      showToast(`Could not trim the video: ${msg}`, 'error');
+                                      const trimmed = await trimStagedVideo(att, selection);
+                                      setDmAttachmentsList((prev) =>
+                                        prev.map((item, i) => (i === idx() ? trimmed : item))
+                                      );
+                                      showToast('Video trimmed', 'success');
+                                    } catch (e) {
+                                      showToast(
+                                        `Could not trim the video: ${e instanceof Error ? e.message : String(e)}`,
+                                        'error'
+                                      );
                                     }
                                   }
                                 });

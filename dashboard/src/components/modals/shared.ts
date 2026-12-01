@@ -238,14 +238,79 @@ export async function processAttachmentFile(
   };
 }
 
-/** Reads picked files in order, each as an attachment sent as `mode`. */
+/**
+ * Reads files in order (one at a time, to keep memory flat), each as an attachment sent as
+ * `mode`. `auto` sends photos and videos as media and anything else as a document, like the two
+ * pickers; it is used for dropped and pasted files.
+ */
 export async function readAttachmentFiles(
-  files: FileList | null,
-  mode: 'media' | 'document'
+  files: Iterable<File> | null,
+  mode: 'media' | 'document' | 'auto'
 ): Promise<ModalAttachment[]> {
   const out: ModalAttachment[] = [];
-  for (const file of Array.from(files || [])) out.push(await processAttachmentFile(file, mode));
+  for (const file of files ?? []) {
+    const as = mode !== 'auto' ? mode : /^(image|video)\//.test(file.type) ? 'media' : 'document';
+    out.push(await processAttachmentFile(file, as));
+  }
   return out;
+}
+
+/** What the video trimmer hands back: the span to keep, and whether to drop audio or keep HD. */
+export interface TrimSelection {
+  startTime: number;
+  endTime: number;
+  mute: boolean;
+  preserveHd: boolean;
+}
+
+/** A staged photo replaced by its Photo Studio edit, which is always a JPEG. */
+export function withEditedPhoto(
+  att: ModalAttachment,
+  editedDataUrl: string,
+  thumbnailB64?: string
+): ModalAttachment {
+  const fileDataB64 = editedDataUrl.split(',')[1] ?? '';
+  return {
+    ...att,
+    fileName: `${att.fileName.replace(/\.[^.]*$/, '')}.jpg`,
+    fileDataB64,
+    mimeType: 'image/jpeg',
+    blobUrl: editedDataUrl,
+    thumbnailB64: thumbnailB64 || att.thumbnailB64,
+    fileSize: Math.round((fileDataB64.length * 3) / 4)
+  };
+}
+
+/** A staged video trimmed by the daemon (`POST /api/trim-video`, ffmpeg); throws with the reason. */
+export async function trimStagedVideo(
+  att: ModalAttachment,
+  selection: TrimSelection
+): Promise<ModalAttachment> {
+  const res = await fetch('/api/trim-video', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    signal: AbortSignal.timeout(65_000),
+    body: JSON.stringify({
+      file_name: att.fileName,
+      file_data: att.fileDataB64,
+      start_time: selection.startTime,
+      end_time: selection.endTime,
+      mute: selection.mute,
+      preserve_hd: selection.preserveHd
+    })
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!data.success || !data.file_data) throw new Error(data.error || `HTTP ${res.status}`);
+  const bytes = Uint8Array.from(atob(data.file_data), (c) => c.charCodeAt(0));
+  return {
+    ...att,
+    fileName: data.file_name || att.fileName,
+    fileDataB64: data.file_data,
+    fileSize: data.file_size || bytes.length,
+    thumbnailB64: data.thumbnail_data || att.thumbnailB64,
+    mimeType: 'video/mp4',
+    blobUrl: URL.createObjectURL(new Blob([bytes], { type: 'video/mp4' }))
+  };
 }
 
 /** Attachments in the `POST /api/messages/send` body shape. */

@@ -1,18 +1,13 @@
 import { createSignal, Show, For } from 'solid-js';
-import {
-  showToast,
-  trimVideoAttachment,
-  captureVideoFrame,
-  setActiveModal,
-  activeModal
-} from '../store';
+import { trimVideoAttachment, captureVideoFrame, setActiveModal, activeModal } from '../store';
 import {
   formatBytes,
   GHOST_BTN,
   isHdVideo,
   PRIMARY_BTN,
   SD_VIDEO_SHORT_SIDE,
-  toggleState
+  toggleState,
+  type TrimSelection
 } from './shared';
 import Segmented from '../Segmented';
 import {
@@ -40,7 +35,8 @@ export default function VideoTrimmerModal(props: {
   data: {
     videoUrl: string;
     duration?: number;
-    onTrim?: (blobUrl: string, b64: string, duration: number) => void;
+    /** Trims a staged video (not yet uploaded); `campaignId` trims a campaign's attachment. */
+    onTrim?: (selection: TrimSelection) => void | Promise<void>;
     returnToDirectMessage?: boolean;
     returnToCreateCampaign?: boolean;
     campaignId?: number;
@@ -188,18 +184,6 @@ export default function VideoTrimmerModal(props: {
           asPhoto,
           imageDataB64
         );
-      } else if (data.returnToDirectMessage && imageDataB64) {
-        if (asPhoto) {
-          showToast('Frame added as a photo', 'success');
-        } else {
-          showToast('Video cover updated', 'success');
-        }
-      } else if (data.returnToCreateCampaign && imageDataB64) {
-        if (asPhoto) {
-          showToast('Frame added as a photo', 'success');
-        } else {
-          showToast('Video cover updated', 'success');
-        }
       }
     } finally {
       setIsCapturing(false);
@@ -217,7 +201,12 @@ export default function VideoTrimmerModal(props: {
     setIsTrimming(true);
     try {
       if (data.onTrim) {
-        await data.onTrim(data.videoUrl, '', selectedDuration());
+        await data.onTrim({
+          startTime: startTime(),
+          endTime: endTime(),
+          mute: videoMuted(),
+          preserveHd: videoPreserveHd()
+        });
         if (activeModal()?.type === 'cut_video') {
           if (data.returnToDirectMessage) {
             setActiveModal({
@@ -468,28 +457,31 @@ export default function VideoTrimmerModal(props: {
               <span class="text-[#8696a0]"> / {formatTime(videoDuration())}</span>
             </span>
           </div>
-          <div class="flex items-center gap-1.5">
-            <button
-              type="button"
-              disabled={isCapturing()}
-              class={GHOST_BTN}
-              title="Attach the current frame as a photo"
-              onClick={() => handleCaptureFrame(true)}
-            >
-              <Camera size={13} />
-              <span>Extract photo</span>
-            </button>
-            <button
-              type="button"
-              disabled={isCapturing()}
-              class={GHOST_BTN}
-              title="Use the current frame as the video's cover"
-              onClick={() => handleCaptureFrame(false)}
-            >
-              <ImageIcon size={13} />
-              <span>Set cover</span>
-            </button>
-          </div>
+          {/* Frames are saved onto a campaign's attachment; a staged video has nowhere to put them. */}
+          <Show when={cutVideoData()?.campaignId}>
+            <div class="flex items-center gap-1.5">
+              <button
+                type="button"
+                disabled={isCapturing()}
+                class={GHOST_BTN}
+                title="Attach the current frame as a photo"
+                onClick={() => handleCaptureFrame(true)}
+              >
+                <Camera size={13} />
+                <span>Extract photo</span>
+              </button>
+              <button
+                type="button"
+                disabled={isCapturing()}
+                class={GHOST_BTN}
+                title="Use the current frame as the video's cover"
+                onClick={() => handleCaptureFrame(false)}
+              >
+                <ImageIcon size={13} />
+                <span>Set cover</span>
+              </button>
+            </div>
+          </Show>
         </div>
       </div>
 

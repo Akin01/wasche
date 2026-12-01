@@ -1,16 +1,18 @@
 import { createSignal, For, onSettled, Show } from 'solid-js';
 import {
+  Crop,
   FileText,
   Image as ImageIcon,
   Lock,
   Paperclip,
   Play,
   RefreshCw,
+  Scissors,
   Send,
   Smile,
   X
 } from '../../icons';
-import { sendGroupChatMessage, type GroupChatRef } from '../store';
+import { sendGroupChatMessage, setActiveModal, showToast, type GroupChatRef } from '../store';
 import type { GroupChatDetail } from '../types';
 import {
   EMOJIS,
@@ -18,6 +20,8 @@ import {
   insertToken,
   readAttachmentFiles,
   toSendAttachments,
+  trimStagedVideo,
+  withEditedPhoto,
   type ModalAttachment
 } from '../modals/shared';
 import { sendBlockMessage } from './format';
@@ -26,6 +30,8 @@ const TEXTAREA_ID = 'groupChatComposerInput';
 const TOOL_BTN =
   'w-10 h-10 p-0! shrink-0 rounded-lg! flex items-center justify-center bg-[#202c33]! border! border-border-light! text-[#d1d7db]! hover:text-text-main! hover:bg-[#2a3942]! disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-accent/70';
 
+const STAGED_BTN =
+  'w-7 h-7 p-0! shrink-0 rounded-md! flex items-center justify-center border-none! bg-transparent! text-text-muted! hover:text-text-main! hover:bg-[#2a3942]! cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-accent/70';
 const attachmentKind = (a: ModalAttachment) =>
   a.sendAs === 'document'
     ? 'Document'
@@ -38,13 +44,16 @@ const attachmentKind = (a: ModalAttachment) =>
           : 'Document';
 
 /**
- * Inline composer for the open group: emoji, photo/video and document pickers, staged
- * attachments and Send. Replaced by a lock banner when the number cannot send here.
+ * Inline composer for the open group: emoji, photo/video and document pickers, pasted and dropped
+ * files, staged attachments (photos editable, videos trimmable) and Send. Replaced by a lock
+ * banner when the number cannot send here.
  */
 export default function GroupChatComposer(props: {
   chat: GroupChatRef;
   title: string;
   detail: GroupChatDetail | null;
+  /** Hands the parent the function that stages dropped files; returns its unbind. */
+  bindDrop?: (stage: (files: File[]) => void) => () => void;
 }) {
   const [text, setText] = createSignal('');
   const [staged, setStaged] = createSignal<ModalAttachment[]>([]);
@@ -71,6 +80,7 @@ export default function GroupChatComposer(props: {
     return () => {
       document.removeEventListener('mousedown', onOutside);
       phoneQuery.removeEventListener('change', onViewport);
+      unbindDrop?.();
       revoke(staged());
     };
   });
@@ -82,16 +92,67 @@ export default function GroupChatComposer(props: {
     textarea.style.height = `${Math.min(textarea.scrollHeight, 132)}px`;
   };
 
+  /** Stages files in pick order; `auto` sends photos and videos as media, the rest as documents. */
+  const stage = async (files: Iterable<File>, mode: 'media' | 'document' | 'auto' = 'auto') => {
+    const added = await readAttachmentFiles(files, mode);
+    if (added.length > 0) setStaged((prev) => [...prev, ...added]);
+  };
+  const unbindDrop = props.bindDrop?.((files) => stage(files));
+
   const addFiles = async (input: HTMLInputElement, mode: 'media' | 'document') => {
-    const added = await readAttachmentFiles(input.files, mode);
+    const files = Array.from(input.files ?? []);
     input.value = '';
-    setStaged((prev) => [...prev, ...added]);
+    await stage(files, mode);
+  };
+
+  /** Pasted files (screenshots, copied images); a paste with text stays a text paste. */
+  const onPaste = (e: ClipboardEvent) => {
+    const data = e.clipboardData;
+    if (!data || data.files.length === 0 || data.types.includes('text/plain')) return;
+    e.preventDefault();
+    stage(Array.from(data.files));
   };
 
   const remove = (att: ModalAttachment) => {
     revoke([att]);
     setStaged((prev) => prev.filter((a) => a !== att));
   };
+
+  const replace = (att: ModalAttachment, next: ModalAttachment) => {
+    if (att.blobUrl !== next.blobUrl) revoke([att]);
+    setStaged((prev) => prev.map((a) => (a === att ? next : a)));
+  };
+
+  const sourceUrl = (att: ModalAttachment) =>
+    att.blobUrl || `data:${att.mimeType};base64,${att.fileDataB64}`;
+
+  const editPhoto = (att: ModalAttachment) =>
+    setActiveModal({
+      type: 'edit_photo',
+      fileName: att.fileName,
+      imageUrl: sourceUrl(att),
+      onSave: (editedDataUrl, thumbnailB64) =>
+        replace(att, withEditedPhoto(att, editedDataUrl, thumbnailB64))
+    });
+
+  const trimVideo = (att: ModalAttachment) =>
+    setActiveModal({
+      type: 'cut_video',
+      fileName: att.fileName,
+      videoUrl: sourceUrl(att),
+      fileSize: att.fileSize,
+      onTrim: async (selection) => {
+        try {
+          replace(att, await trimStagedVideo(att, selection));
+          showToast('Video trimmed', 'success');
+        } catch (e) {
+          showToast(
+            `Could not trim the video: ${e instanceof Error ? e.message : String(e)}`,
+            'error'
+          );
+        }
+      }
+    });
 
   const clearStaged = () => {
     revoke(staged());
@@ -176,7 +237,7 @@ export default function GroupChatComposer(props: {
                       ? att.blobUrl
                       : undefined;
                   return (
-                    <li class="shrink-0 w-[200px] max-sm:w-[172px] flex items-center gap-2.5 p-1.5 pr-1 rounded-lg border border-border-light bg-sidebar min-w-0">
+                    <li class="shrink-0 w-[232px] max-sm:w-[196px] flex items-center gap-2 p-1.5 pr-1 rounded-lg border border-border-light bg-sidebar min-w-0">
                       <div class="relative w-9 h-9 shrink-0 rounded-md overflow-hidden bg-[#202c33] flex items-center justify-center">
                         <Show when={thumb} fallback={<FileText size={16} class="text-info" />}>
                           <img src={thumb} alt="" class="w-full h-full object-cover" />
@@ -198,9 +259,31 @@ export default function GroupChatComposer(props: {
                           {attachmentKind(att)} · {formatBytes(att.fileSize)}
                         </p>
                       </div>
+                      <Show when={att.sendAs === 'media' && att.mimeType.startsWith('image/')}>
+                        <button
+                          type="button"
+                          class={STAGED_BTN}
+                          aria-label={`Edit ${att.fileName}`}
+                          title="Edit photo: crop, draw, filters, text"
+                          onClick={() => editPhoto(att)}
+                        >
+                          <Crop size={13} />
+                        </button>
+                      </Show>
+                      <Show when={att.sendAs === 'media' && att.mimeType.startsWith('video/')}>
+                        <button
+                          type="button"
+                          class={STAGED_BTN}
+                          aria-label={`Trim ${att.fileName}`}
+                          title="Trim video"
+                          onClick={() => trimVideo(att)}
+                        >
+                          <Scissors size={13} />
+                        </button>
+                      </Show>
                       <button
                         type="button"
-                        class="w-7 h-7 p-0! shrink-0 rounded-md! flex items-center justify-center border-none! bg-transparent! text-text-muted! hover:text-text-main! hover:bg-[#2a3942]! cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-accent/70"
+                        class={STAGED_BTN}
                         aria-label={`Remove ${att.fileName}`}
                         title={`Remove ${att.fileName}`}
                         onClick={() => remove(att)}
@@ -280,6 +363,7 @@ export default function GroupChatComposer(props: {
               setText(e.currentTarget.value);
               fitHeight();
             }}
+            onPaste={onPaste}
             onKeyDown={(e) => {
               if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
                 e.preventDefault();

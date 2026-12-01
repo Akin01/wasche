@@ -1,5 +1,5 @@
 import { createSignal, Match, Show, Switch } from 'solid-js';
-import { AlertTriangle, ArrowLeft, RefreshCw, Search } from '../../icons';
+import { AlertTriangle, ArrowLeft, FileUp, RefreshCw, Search } from '../../icons';
 import {
   fetchGroupChatDetail,
   groupChatDetail,
@@ -46,6 +46,18 @@ const HEADER_ICON_BTN =
 export default function GroupChatDetail(props: { chat: GroupChatRef; class?: string }) {
   const [tab, setTab] = createSignal<Tab>('chat');
   const [memberFilter, setMemberFilter] = createSignal('');
+
+  // Files dragged over the chat: the composer stages them on drop. The depth counter keeps the
+  // overlay up while the pointer crosses child elements, which each fire enter/leave.
+  let stageDrop: ((files: File[]) => void) | undefined;
+  let dragDepth = 0;
+  const [dragging, setDragging] = createSignal(false);
+  const carriesFiles = (e: DragEvent) => !!e.dataTransfer?.types.includes('Files');
+  const canDrop = () => !!stageDrop && !detail()?.send_block_reason;
+  const endDrag = () => {
+    dragDepth = 0;
+    setDragging(false);
+  };
 
   /** Full metadata once loaded; until then the list entry, so the header shows at once. */
   const summary = () => {
@@ -227,10 +239,56 @@ export default function GroupChatDetail(props: { chat: GroupChatRef; class?: str
 
       <Switch>
         <Match when={tab() === 'chat'}>
-          <div role="tabpanel" aria-label="Chat" class="flex-1 min-h-0 flex flex-col">
+          <div
+            role="tabpanel"
+            aria-label="Chat"
+            class="relative flex-1 min-h-0 flex flex-col"
+            onDragEnter={(e) => {
+              if (!carriesFiles(e)) return;
+              e.preventDefault();
+              dragDepth++;
+              setDragging(true);
+            }}
+            onDragOver={(e) => {
+              if (!carriesFiles(e)) return;
+              e.preventDefault();
+              e.dataTransfer!.dropEffect = canDrop() ? 'copy' : 'none';
+            }}
+            onDragLeave={(e) => {
+              if (carriesFiles(e) && --dragDepth <= 0) endDrag();
+            }}
+            onDrop={(e) => {
+              if (!carriesFiles(e)) return;
+              e.preventDefault();
+              endDrag();
+              if (canDrop()) stageDrop!(Array.from(e.dataTransfer!.files));
+            }}
+          >
             <GroupChatMessages chat={props.chat} />
             <Show when={`${props.chat.accountId}\n${props.chat.jid}`} keyed>
-              <GroupChatComposer chat={props.chat} title={title()} detail={detail()} />
+              <GroupChatComposer
+                chat={props.chat}
+                title={title()}
+                detail={detail()}
+                bindDrop={(stage) => {
+                  stageDrop = stage;
+                  return () => {
+                    if (stageDrop === stage) stageDrop = undefined;
+                  };
+                }}
+              />
+            </Show>
+            <Show when={dragging() && canDrop()}>
+              <div
+                aria-hidden="true"
+                class="pointer-events-none absolute inset-2 z-30 rounded-xl border-2 border-dashed border-accent bg-bg/85 flex flex-col items-center justify-center gap-2 text-center px-6 animate-fade"
+              >
+                <FileUp size={28} class="text-accent" />
+                <p class="text-sm font-semibold text-text-main">Drop to attach to {title()}</p>
+                <p class="text-xs text-text-muted">
+                  Photos and videos are sent as media, other files as documents.
+                </p>
+              </div>
             </Show>
           </div>
         </Match>

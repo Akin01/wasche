@@ -36,7 +36,7 @@ interface TextSticker {
 export default function PhotoStudioModal(props: {
   data: {
     imageUrl: string;
-    onSave?: (b64: string, blobUrl: string) => void;
+    onSave?: (editedDataUrl: string, thumbnailB64?: string) => void | Promise<void>;
     campaignId?: number;
     fileName?: string;
     returnToDirectMessage?: boolean;
