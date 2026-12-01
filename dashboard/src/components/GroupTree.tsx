@@ -299,6 +299,7 @@ export default function GroupTree(props: {
               <button
                 type="button"
                 class={ICON_BTN_CLASS}
+                data-panel-collapse
                 aria-label="Collapse groups panel"
                 title="Collapse groups panel"
                 onClick={() => collapse()()}

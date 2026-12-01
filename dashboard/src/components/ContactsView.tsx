@@ -1,4 +1,4 @@
-import { createSignal, onCleanup, onSettled, Show, For } from 'solid-js';
+import { createSignal, onSettled, Show, For } from 'solid-js';
 import { Checkbox } from '@kobalte/core/checkbox';
 import {
   contacts,
@@ -31,6 +31,7 @@ import type { Contact, GroupTag } from './types';
 import { groupChipStyle, groupColor } from './groups';
 import GroupTree from './GroupTree';
 import DeviceTree, { type DeviceItem } from './DeviceTree';
+import { createResizablePanel } from './resizablePanel';
 import {
   Users,
   Search,
@@ -208,148 +209,15 @@ export default function ContactsView() {
     contactGroups().find((g) => g.id === selectedGroupForContacts()) ?? null;
 
   // Group panel beside the table (lg and up): drag or arrow-key resizable, collapsible to a rail.
-  // Width and collapsed state persist across reloads.
-  const PANEL_WIDTH_KEY = 'wasche_group_panel_width';
-  const PANEL_COLLAPSED_KEY = 'wasche_group_panel_collapsed';
-  const PANEL_MIN = 180;
-  const PANEL_MAX = 440;
-  const PANEL_DEFAULT = 232;
-  /** The table keeps at least this much room when the panel grows. */
-  const TABLE_MIN = 520;
-  let splitRef: HTMLDivElement | undefined;
-  const readStored = (key: string) => {
-    try {
-      return localStorage.getItem(key);
-    } catch {
-      return null;
-    }
-  };
-  const store = (key: string, value: string) => {
-    try {
-      localStorage.setItem(key, value);
-    } catch {}
-  };
-  // Container width, tracked so the panel never squeezes the table when the window narrows.
-  const [splitWidth, setSplitWidth] = createSignal(0);
-  onSettled(() => {
-    if (!splitRef) return;
-    const observer = new ResizeObserver(([entry]) => setSplitWidth(entry.contentRect.width));
-    observer.observe(splitRef);
-    return () => observer.disconnect();
+  const panel = createResizablePanel({
+    widthKey: 'wasche_group_panel_width',
+    collapsedKey: 'wasche_group_panel_collapsed',
+    min: 180,
+    max: 440,
+    initial: 232,
+    contentMin: 520,
+    wideQuery: '(min-width: 1024px)'
   });
-  const panelMax = () =>
-    splitWidth() > 0
-      ? Math.max(PANEL_MIN, Math.min(PANEL_MAX, splitWidth() - TABLE_MIN))
-      : PANEL_MAX;
-  const clampPanel = (w: number) => Math.round(Math.min(panelMax(), Math.max(PANEL_MIN, w)));
-  const [panelWidth, setPanelWidth] = createSignal(
-    Math.min(PANEL_MAX, Math.max(PANEL_MIN, Number(readStored(PANEL_WIDTH_KEY)) || PANEL_DEFAULT))
-  );
-  const [panelCollapsed, setPanelCollapsedRaw] = createSignal(
-    readStored(PANEL_COLLAPSED_KEY) === '1'
-  );
-  const [resizing, setResizing] = createSignal(false);
-  // Collapse and expand slide the panel's width between the rail and the full panel (lg and up).
-  // Both layers stay mounted while it moves so one can fade out as the other fades in.
-  const PANEL_ANIM_MS = 280;
-  /** Rail width (`lg:w-11`) plus the 16 px gap the resize handle leaves when expanded. */
-  const RAIL_SLOT = 44 + 16;
-  const [panelAnimating, setPanelAnimating] = createSignal(false);
-  let panelAnimTimer: number | undefined;
-  onCleanup(() => clearTimeout(panelAnimTimer));
-  let railToggleRef: HTMLButtonElement | undefined;
-  let panelRef: HTMLElement | undefined;
-  const setPanelCollapsed = (collapsed: boolean) => {
-    if (collapsed === panelCollapsed()) return;
-    // Focus follows the toggle into the layer being shown, since the other one turns inert.
-    const hadFocus = (collapsed ? panelRef : railToggleRef)?.contains(document.activeElement);
-    if (
-      window.matchMedia('(min-width: 1024px) and (prefers-reduced-motion: no-preference)').matches
-    ) {
-      setPanelAnimating(true);
-      clearTimeout(panelAnimTimer);
-      panelAnimTimer = window.setTimeout(() => setPanelAnimating(false), PANEL_ANIM_MS);
-    }
-    setPanelCollapsedRaw(collapsed);
-    store(PANEL_COLLAPSED_KEY, collapsed ? '1' : '0');
-    if (hadFocus) {
-      requestAnimationFrame(() =>
-        (collapsed
-          ? railToggleRef
-          : panelRef?.querySelector<HTMLElement>('[aria-label="Collapse groups panel"]')
-        )?.focus()
-      );
-    }
-  };
-  const commitPanelWidth = (w: number) => {
-    const next = clampPanel(w);
-    setPanelWidth(next);
-    store(PANEL_WIDTH_KEY, String(next));
-  };
-
-  let stopResize: (() => void) | undefined;
-  onCleanup(() => stopResize?.());
-  /** Last press on the handle; a second press within 400 ms resets the width. */
-  let lastPress = { at: 0, x: 0 };
-  const startResize = (e: PointerEvent) => {
-    if (e.button !== 0) return;
-    // preventDefault stops text selection while dragging, but also stops the browser from
-    // counting clicks (no `dblclick`, `detail` stays 1), so double presses are detected here.
-    e.preventDefault();
-    const now = performance.now();
-    if (now - lastPress.at < 400 && Math.abs(e.clientX - lastPress.x) < 4) {
-      lastPress = { at: 0, x: 0 };
-      commitPanelWidth(PANEL_DEFAULT);
-      return;
-    }
-    lastPress = { at: now, x: e.clientX };
-    const handle = e.currentTarget as HTMLElement;
-    handle.setPointerCapture(e.pointerId);
-    const startX = e.clientX;
-    const startWidth = panelWidth();
-    let latest = startWidth;
-    setResizing(true);
-    const { cursor, userSelect } = document.body.style;
-    document.body.style.cursor = 'col-resize';
-    document.body.style.userSelect = 'none';
-    const move = (ev: PointerEvent) => {
-      latest = startWidth + ev.clientX - startX;
-      setPanelWidth(clampPanel(latest));
-    };
-    stopResize = () => {
-      handle.removeEventListener('pointermove', move);
-      handle.removeEventListener('pointerup', stopResize!);
-      handle.removeEventListener('pointercancel', stopResize!);
-      document.body.style.cursor = cursor;
-      document.body.style.userSelect = userSelect;
-      setResizing(false);
-      stopResize = undefined;
-      // Dragging well past the minimum collapses the panel, like a sidebar.
-      if (latest < PANEL_MIN - 60) {
-        setPanelWidth(startWidth);
-        setPanelCollapsed(true);
-      } else {
-        commitPanelWidth(latest);
-      }
-    };
-    handle.addEventListener('pointermove', move);
-    handle.addEventListener('pointerup', stopResize);
-    handle.addEventListener('pointercancel', stopResize);
-  };
-  const onResizeKey = (e: KeyboardEvent) => {
-    const step = e.shiftKey ? 48 : 16;
-    const actions: Record<string, () => void> = {
-      ArrowLeft: () => commitPanelWidth(panelWidth() - step),
-      ArrowRight: () => commitPanelWidth(panelWidth() + step),
-      Home: () => commitPanelWidth(PANEL_MIN),
-      End: () => commitPanelWidth(panelMax()),
-      Enter: () => setPanelCollapsed(true)
-    };
-    const action = actions[e.key];
-    if (!action) return;
-    e.preventDefault();
-    action();
-  };
 
   const isAllSelected = () =>
     contacts().length > 0 && contacts().every((c) => selectedIds().includes(contactKey(c)));
@@ -456,35 +324,35 @@ export default function ContactsView() {
         </div>
       </div>
 
-      <div ref={splitRef} class="flex flex-col gap-4 lg:flex-row lg:gap-0 lg:items-start">
+      <div ref={panel.containerRef} class="flex flex-col gap-4 lg:flex-row lg:gap-0 lg:items-start">
         {/* Panel slot: its width slides between the rail and the panel; the layers share one grid cell. */}
         <div
           class={`lg:grid lg:grid-cols-1 lg:shrink-0 lg:self-start lg:sticky lg:top-4 lg:overflow-x-clip lg:w-(--slot-w) ${
-            resizing()
+            panel.resizing()
               ? ''
               : 'lg:transition-[width] lg:duration-280 lg:ease-[cubic-bezier(0.2,0,0,1)] motion-reduce:transition-none'
           }`}
           style={{
-            '--slot-w': `${panelCollapsed() ? RAIL_SLOT : clampPanel(panelWidth()) + 16}px`
+            '--slot-w': `${panel.slotWidth()}px`
           }}
         >
-          <Show when={panelCollapsed() || panelAnimating()}>
+          <Show when={panel.collapsed() || panel.animating()}>
             {/* Collapsed: a slim rail beside the table (a bar above it on smaller screens). */}
             <div
-              inert={!panelCollapsed()}
+              inert={!panel.collapsed()}
               class={`card p-1.5 flex items-center gap-2 lg:flex-col lg:w-11 lg:[grid-area:1/1] lg:self-start transition-opacity duration-200 starting:opacity-0 ${
-                panelCollapsed() ? 'opacity-100 delay-80' : 'opacity-0'
+                panel.collapsed() ? 'opacity-100 delay-80' : 'opacity-0'
               }`}
             >
               <button
-                ref={railToggleRef}
+                ref={panel.railToggleRef}
                 type="button"
                 class="w-8 h-8 p-0! shrink-0 rounded-md! flex items-center justify-center text-text-muted hover:text-text-main bg-transparent! hover:bg-[#2a3942]! border-none! cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-accent/70"
                 aria-label="Expand groups panel"
                 aria-expanded="false"
                 aria-controls="contacts-group-panel"
                 title="Expand groups panel"
-                onClick={() => setPanelCollapsed(false)}
+                onClick={() => panel.setCollapsed(false)}
               >
                 <PanelLeftOpen size={15} />
               </button>
@@ -507,21 +375,21 @@ export default function ContactsView() {
             </div>
           </Show>
 
-          <Show when={!panelCollapsed() || panelAnimating()}>
+          <Show when={!panel.collapsed() || panel.animating()}>
             {/* Fixed width while the slot narrows, so the trees clip instead of rewrapping. */}
             <div
-              inert={panelCollapsed()}
+              inert={panel.collapsed()}
               class={`flex lg:[grid-area:1/1] lg:self-start transition-opacity duration-200 starting:opacity-0 ${
-                panelCollapsed() ? 'opacity-0' : 'opacity-100 delay-60'
+                panel.collapsed() ? 'opacity-0' : 'opacity-100 delay-60'
               }`}
             >
               {/* Group and device trees */}
               <aside
-                ref={panelRef}
+                ref={panel.panelRef}
                 id="contacts-group-panel"
                 aria-label="Contact groups and devices"
                 class="card p-2.5 flex flex-col flex-1 lg:flex-none max-h-96 overflow-y-auto lg:max-h-[calc(100vh-210px)] lg:shrink-0 lg:w-(--panel-w)"
-                style={{ '--panel-w': `${clampPanel(panelWidth())}px` }}
+                style={{ '--panel-w': `${panel.width()}px` }}
               >
                 <GroupTree
                   groups={contactGroups()}
@@ -529,7 +397,7 @@ export default function ContactsView() {
                   onSelect={handleGroupFilter}
                   totalCount={contactsArchiveTotal()}
                   manageable
-                  onCollapse={() => setPanelCollapsed(true)}
+                  onCollapse={() => panel.setCollapsed(true)}
                 />
                 <div class="border-t border-[#2a3942] mt-2.5 pt-2.5 -mx-2.5 px-2.5">
                   <DeviceTree
@@ -548,17 +416,17 @@ export default function ContactsView() {
                 aria-orientation="vertical"
                 aria-label="Resize groups panel"
                 aria-controls="contacts-group-panel"
-                aria-valuemin={PANEL_MIN}
-                aria-valuemax={panelMax()}
-                aria-valuenow={clampPanel(panelWidth())}
+                aria-valuemin={panel.min}
+                aria-valuemax={panel.max()}
+                aria-valuenow={panel.width()}
                 title="Drag to resize, double-click to reset"
                 class="group/handle hidden lg:flex w-4 shrink-0 self-stretch justify-center cursor-col-resize outline-none touch-none"
-                onPointerDown={startResize}
-                onKeyDown={onResizeKey}
+                onPointerDown={panel.startResize}
+                onKeyDown={panel.onResizeKey}
               >
                 <span
                   class={`w-0.5 h-full rounded-full transition-colors ${
-                    resizing()
+                    panel.resizing()
                       ? 'bg-accent'
                       : 'bg-transparent group-hover/handle:bg-border-light group-focus-visible/handle:bg-accent'
                   }`}
@@ -804,7 +672,7 @@ export default function ContactsView() {
                 {searchField()}
 
                 {/* Account filter: the device tree does this while the side panel is open. */}
-                <Show when={panelCollapsed()}>
+                <Show when={panel.collapsed()}>
                   <div class="relative basis-full sm:basis-auto sm:shrink-0" ref={dropdownWrapRef}>
                     <button
                       type="button"

@@ -5,6 +5,7 @@ import {
   ChevronsDownUp,
   Hash,
   Megaphone,
+  PanelLeftClose,
   RefreshCw,
   Search,
   Smartphone,
@@ -76,7 +77,12 @@ const ICON_BTN =
  * Linked numbers and their WhatsApp group chats: number → group, with community sub-groups one
  * level deeper. Same WAI-ARIA tree keyboard model as the device tree, flattened with aria-level.
  */
-export default function GroupChatTree(props: { class?: string }) {
+export default function GroupChatTree(props: {
+  id?: string;
+  class?: string;
+  /** Shows a button that collapses the side panel holding the tree. */
+  onCollapse?: () => void;
+}) {
   const [query, setQuery] = createSignal('');
   const [collapsed, setCollapsed] = createSignal(readCollapsed());
   const [focusKey, setFocusKey] = createSignal<string | null>(null);
@@ -288,6 +294,7 @@ export default function GroupChatTree(props: { class?: string }) {
 
   return (
     <section
+      id={props.id}
       aria-label="Linked numbers and group chats"
       class={`card p-2.5 flex flex-col min-h-0 max-[900px]:bg-transparent! max-[900px]:border-none! max-[900px]:p-0 ${props.class ?? ''}`}
     >
@@ -315,6 +322,20 @@ export default function GroupChatTree(props: { class?: string }) {
           >
             <ChevronsDownUp size={14} />
           </button>
+          <Show when={props.onCollapse}>
+            {(collapse) => (
+              <button
+                type="button"
+                class={ICON_BTN}
+                data-panel-collapse
+                aria-label="Collapse group list"
+                title="Collapse group list"
+                onClick={() => collapse()()}
+              >
+                <PanelLeftClose size={14} />
+              </button>
+            )}
+          </Show>
         </div>
       </div>
 
