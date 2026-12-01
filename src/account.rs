@@ -8,8 +8,11 @@ use std::sync::Arc;
 use tokio::sync::RwLock;
 use tracing::{error, info, warn};
 
-use crate::archive::Archive;
-use crate::whatsapp::{ConnectionStatus, WhatsAppEngine};
+use crate::archive::{Archive, GroupChat, GroupChatDetail, GroupSendBlock, MessageAnchor};
+use crate::whatsapp::{ConnectionStatus, GroupChatError, WhatsAppEngine};
+
+/// Cached group chat metadata younger than this is served without asking WhatsApp.
+const GROUP_METADATA_TTL_SECS: i64 = 600;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct AccountSummary {
@@ -18,6 +21,20 @@ pub struct AccountSummary {
     pub phone_number: Option<String>,
     pub push_name: Option<String>,
     pub is_active: bool,
+}
+
+/// A failed `?refresh=1` of one account's group chat list.
+#[derive(Clone, Debug, Serialize, PartialEq, Eq)]
+pub struct GroupChatRefreshError {
+    pub account_id: String,
+    pub error: String,
+}
+
+#[derive(Clone, Debug, Serialize, PartialEq, Eq)]
+pub struct GroupChatList {
+    pub groups: Vec<GroupChat>,
+    pub total: usize,
+    pub refresh_errors: Vec<GroupChatRefreshError>,
 }
 
 pub struct AccountManager {
@@ -506,10 +523,166 @@ impl AccountManager {
         Ok(None)
     }
 
+    /// Stored group chats of one account (`None` / `"all"` = every account). With `refresh`,
+    /// each selected connected account lists its groups from WhatsApp first; disconnected
+    /// accounts are served from the cache.
+    pub async fn list_group_chats(
+        &self,
+        account_id: Option<&str>,
+        query: Option<&str>,
+        refresh: bool,
+    ) -> Result<GroupChatList> {
+        let account = account_id
+            .map(str::trim)
+            .filter(|a| !a.is_empty() && *a != "all");
+        let mut refresh_errors = Vec::new();
+        if refresh {
+            let targets = match account {
+                Some(a) => vec![a.to_string()],
+                None => self.archive.get_managed_accounts()?,
+            };
+            for id in targets {
+                let Ok(engine) = self.get_account(Some(&id)).await else {
+                    continue;
+                };
+                if !engine.is_connected().await {
+                    continue;
+                }
+                if let Err(e) = engine.list_group_chats().await {
+                    refresh_errors.push(GroupChatRefreshError {
+                        account_id: id,
+                        error: e.to_string(),
+                    });
+                }
+            }
+        }
+        let groups = self.archive.list_group_chats(account, query)?;
+        Ok(GroupChatList {
+            total: groups.len(),
+            groups,
+            refresh_errors,
+        })
+    }
+
+    /// A group chat with metadata and members. Metadata is fetched from WhatsApp when the
+    /// account is connected and the cache is missing, stale (older than 10 minutes) or
+    /// `refresh` is set; otherwise the cache is served.
+    pub async fn group_chat_detail(
+        &self,
+        account_id: &str,
+        jid: &str,
+        refresh: bool,
+    ) -> Result<GroupChatDetail> {
+        let not_found = || {
+            GroupChatError::NotFound(format!(
+                "Group chat '{jid}' not found for account '{account_id}'"
+            ))
+        };
+        if !jid.ends_with("@g.us") {
+            return Err(not_found().into());
+        }
+        let engine = self.get_account(Some(account_id)).await.ok();
+        let connected = match &engine {
+            Some(engine) => engine.is_connected().await,
+            None => false,
+        };
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_secs() as i64;
+        let stale = match self.archive.group_chat_fetched_at(account_id, jid)? {
+            Some(Some(fetched_at)) => now - fetched_at >= GROUP_METADATA_TTL_SECS,
+            _ => true,
+        };
+        // A group this number left cannot be fetched; only an explicit refresh tries.
+        let left = self.archive.group_send_block(account_id, jid)? == Some(GroupSendBlock::Left);
+        let mut fetch_error = None;
+        if let Some(engine) = engine
+            .as_ref()
+            .filter(|_| connected && (refresh || (stale && !left)))
+            && let Err(e) = engine.fetch_group_metadata(jid).await
+        {
+            fetch_error = Some(e.to_string());
+        }
+        let self_jids = match &engine {
+            Some(engine) => engine.self_jids().await,
+            None => Vec::new(),
+        };
+        let Some(mut detail) = self
+            .archive
+            .get_group_chat_detail(account_id, jid, &self_jids)?
+        else {
+            return Err(match fetch_error {
+                Some(error) => GroupChatError::FetchFailed(error),
+                None => not_found(),
+            }
+            .into());
+        };
+        detail.connected = connected;
+        detail.send_block_reason = if connected {
+            self.archive
+                .group_send_block(account_id, jid)?
+                .map(GroupSendBlock::as_str)
+        } else {
+            Some("offline")
+        };
+        detail.fetch_error = fetch_error;
+        Ok(detail)
+    }
+
+    /// Asks the account's primary phone for older history of a group chat, anchored on the
+    /// oldest stored message. A managed account without a running engine counts as offline.
+    pub async fn request_group_history(
+        &self,
+        account_id: &str,
+        jid: &str,
+        count: i32,
+    ) -> Result<MessageAnchor> {
+        let engine = match self.get_account(Some(account_id)).await {
+            Ok(engine) => engine,
+            Err(e) => {
+                let managed = self.archive.get_managed_accounts()?;
+                return Err(if managed.iter().any(|a| a == account_id) {
+                    GroupChatError::Offline
+                } else {
+                    GroupChatError::NotFound(e.to_string())
+                }
+                .into());
+            }
+        };
+        engine.request_group_history(jid, count).await
+    }
+
+    /// Avatar URL of a group chat: cached in `wa_group_chats`, else looked up through the
+    /// account while it is connected.
+    pub async fn group_chat_avatar_url(
+        &self,
+        account_id: &str,
+        jid: &str,
+    ) -> Result<Option<String>> {
+        if let Some(url) = self.archive.group_chat_avatar(account_id, jid)? {
+            return Ok(Some(url));
+        }
+        let Ok(engine) = self.get_account(Some(account_id)).await else {
+            return Ok(None);
+        };
+        if !engine.is_connected().await {
+            return Ok(None);
+        }
+        let url = engine.get_contact_avatar_url(jid).await?;
+        if let Some(url) = &url {
+            self.archive.set_group_chat_avatar(account_id, jid, url)?;
+        }
+        Ok(url)
+    }
+
     pub async fn shutdown_all(&self) {
         let mut lock = self.accounts.write().await;
         for (id, engine) in lock.drain() {
-            info!("Gracefully shutting down WhatsApp engine for account '{}'...", id);
+            info!(
+                "Gracefully shutting down WhatsApp engine for account '{}'...",
+                id
+            );
             engine.shutdown().await;
         }
     }
