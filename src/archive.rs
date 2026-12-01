@@ -12,6 +12,14 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 use tracing::warn;
 
+mod group_chats;
+
+pub use group_chats::{
+    ChatMessage, ChatMessagePage, ChatMessageRow, GroupChat, GroupChatDetail, GroupChatHistoryInfo,
+    GroupChatMetadata, GroupChatOverview, GroupChatParticipant, GroupChatParticipantRow,
+    GroupSendBlock, MessageAnchor, MessageOrigin,
+};
+
 pub const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS broadcast_campaigns (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -130,6 +138,66 @@ CREATE TABLE IF NOT EXISTS contact_group_members (
 );
 
 CREATE INDEX IF NOT EXISTS idx_group_members_contact ON contact_group_members(contact_id);
+
+CREATE TABLE IF NOT EXISTS wa_group_chats (
+    account_id          TEXT NOT NULL,
+    jid                 TEXT NOT NULL,
+    subject             TEXT,
+    description         TEXT,
+    description_owner   TEXT,
+    description_time    INTEGER,
+    creator             TEXT,
+    creation_time       INTEGER,
+    participant_count   INTEGER,
+    is_announcement     INTEGER NOT NULL DEFAULT 0,
+    is_locked           INTEGER NOT NULL DEFAULT 0,
+    ephemeral_secs      INTEGER,
+    is_parent           INTEGER NOT NULL DEFAULT 0,
+    parent_jid          TEXT,
+    subgroup_kind       TEXT,
+    self_role           TEXT,
+    avatar_url          TEXT,
+    metadata_fetched_at INTEGER,
+    left_at             INTEGER,
+    updated_at          INTEGER NOT NULL,
+    PRIMARY KEY (account_id, jid)
+);
+
+CREATE TABLE IF NOT EXISTS wa_group_participants (
+    account_id      TEXT NOT NULL,
+    group_jid       TEXT NOT NULL,
+    participant_jid TEXT NOT NULL,
+    phone_number    TEXT,
+    role            TEXT NOT NULL CHECK (role IN ('member','admin','superadmin')),
+    PRIMARY KEY (account_id, group_jid, participant_jid),
+    FOREIGN KEY (account_id, group_jid) REFERENCES wa_group_chats(account_id, jid)
+        ON UPDATE CASCADE ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS chat_messages (
+    id            INTEGER PRIMARY KEY AUTOINCREMENT,
+    account_id    TEXT NOT NULL,
+    chat_jid      TEXT NOT NULL,
+    message_id    TEXT NOT NULL,
+    sender_jid    TEXT,
+    push_name     TEXT,
+    from_me       INTEGER NOT NULL,
+    timestamp_ms  INTEGER NOT NULL,
+    kind          TEXT NOT NULL,
+    body          TEXT,
+    file_name     TEXT,
+    mime_type     TEXT,
+    thumbnail     BLOB,
+    quoted_id     TEXT,
+    quoted_sender TEXT,
+    quoted_body   TEXT,
+    raw           BLOB,
+    origin        TEXT NOT NULL CHECK (origin IN ('live','history','sent')),
+    UNIQUE (account_id, chat_jid, message_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_chat_messages_chat_ts
+    ON chat_messages (account_id, chat_jid, timestamp_ms DESC);
 ";
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -2075,15 +2143,26 @@ impl Archive {
     }
 
     pub fn remove_managed_account(&self, account_id: &str) -> Result<()> {
-        let conn = self.conn.lock().unwrap();
-        conn.execute(
+        let mut conn = self.conn.lock().unwrap();
+        let tx = conn.transaction()?;
+        tx.execute(
             "DELETE FROM managed_accounts WHERE account_id = ?1",
             params![account_id],
         )?;
-        let _ = conn.execute(
+        tx.execute(
             "DELETE FROM account_contacts WHERE account_id = ?1",
             params![account_id],
-        );
+        )?;
+        // Participants go with their group chats (ON DELETE CASCADE).
+        tx.execute(
+            "DELETE FROM wa_group_chats WHERE account_id = ?1",
+            params![account_id],
+        )?;
+        tx.execute(
+            "DELETE FROM chat_messages WHERE account_id = ?1",
+            params![account_id],
+        )?;
+        tx.commit()?;
         Ok(())
     }
 
@@ -2103,6 +2182,17 @@ impl Archive {
 
         tx.execute(
             "UPDATE account_contacts SET account_id = ?1 WHERE account_id = ?2",
+            params![new_id, old_id],
+        )?;
+
+        // Participants follow their group chats (ON UPDATE CASCADE).
+        tx.execute(
+            "UPDATE wa_group_chats SET account_id = ?1 WHERE account_id = ?2",
+            params![new_id, old_id],
+        )?;
+
+        tx.execute(
+            "UPDATE chat_messages SET account_id = ?1 WHERE account_id = ?2",
             params![new_id, old_id],
         )?;
 
