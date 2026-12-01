@@ -7,6 +7,8 @@ use base64::Engine as _;
 use rusqlite::{OptionalExtension, Transaction, params};
 use serde::Serialize;
 use std::collections::HashSet;
+use whatsapp_rust::prelude::MessageExt;
+use whatsapp_rust::waproto::codec;
 
 use super::Archive;
 
@@ -200,6 +202,69 @@ pub struct ChatMessage {
     pub quoted_sender_name: Option<String>,
     pub quoted_body: Option<String>,
     pub origin: String,
+    /// The link preview WhatsApp attached to a text message.
+    pub link: Option<LinkPreview>,
+}
+
+/// A text message's link preview, read from its stored protobuf.
+#[derive(Clone, Debug, Serialize, PartialEq, Eq)]
+pub struct LinkPreview {
+    pub url: String,
+    pub title: Option<String>,
+    pub description: Option<String>,
+    /// `data:image/jpeg;base64,…` when the preview image is embedded in the message.
+    pub thumbnail: Option<String>,
+    /// The preview image is on WhatsApp's CDN instead: fetch it from the message's
+    /// `/preview` endpoint.
+    pub remote_thumbnail: bool,
+}
+
+/// What the media endpoints need to fetch a stored message's attachment or preview.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StoredMedia {
+    pub kind: String,
+    pub mime_type: Option<String>,
+    pub thumbnail: Option<Vec<u8>>,
+    pub raw: Option<Vec<u8>>,
+    pub sender_jid: Option<String>,
+    pub from_me: bool,
+}
+
+fn jpeg_data_url(bytes: &[u8]) -> String {
+    format!(
+        "data:image/jpeg;base64,{}",
+        base64::prelude::BASE64_STANDARD.encode(bytes)
+    )
+}
+
+/// The link preview of an encoded text message, when it carries one with something to show.
+fn link_preview(raw: &[u8]) -> Option<LinkPreview> {
+    let message = codec::message_decode(raw).ok()?;
+    let ext = message
+        .get_base_message()
+        .extended_text_message
+        .as_option()?;
+    let non_empty = |s: &Option<String>| s.clone().filter(|s| !s.trim().is_empty());
+    let url = non_empty(&ext.matched_text)?;
+    let preview = LinkPreview {
+        url,
+        title: non_empty(&ext.title),
+        description: non_empty(&ext.description),
+        thumbnail: ext
+            .jpeg_thumbnail
+            .as_deref()
+            .filter(|t| !t.is_empty())
+            .map(jpeg_data_url),
+        remote_thumbnail: ext
+            .thumbnail_direct_path
+            .as_deref()
+            .is_some_and(|p| !p.is_empty()),
+    };
+    let has_card = preview.title.is_some()
+        || preview.description.is_some()
+        || preview.thumbnail.is_some()
+        || preview.remote_thumbnail;
+    has_card.then_some(preview)
 }
 
 /// Newest-first page of chat messages.
@@ -757,7 +822,8 @@ impl Archive {
         let sql = format!(
             "SELECT m.id, m.message_id, m.sender_jid, m.push_name, m.from_me, m.timestamp_ms,
                 m.kind, m.body, m.file_name, m.mime_type, m.thumbnail, m.quoted_id,
-                m.quoted_sender, m.quoted_body, m.origin, {sender_name}, {quoted_name}
+                m.quoted_sender, m.quoted_body, m.origin, {sender_name}, {quoted_name},
+                CASE WHEN m.kind = 'text' THEN m.raw END
              FROM chat_messages m
              LEFT JOIN contacts c ON c.id = m.sender_jid
              LEFT JOIN contacts q ON q.id = m.quoted_sender
@@ -790,17 +856,16 @@ impl Archive {
                 body: r.get(7)?,
                 file_name: r.get(8)?,
                 mime_type: r.get(9)?,
-                thumbnail: thumbnail.map(|bytes| {
-                    format!(
-                        "data:image/jpeg;base64,{}",
-                        base64::prelude::BASE64_STANDARD.encode(bytes)
-                    )
-                }),
+                thumbnail: thumbnail.as_deref().map(jpeg_data_url),
                 quoted_id: r.get(11)?,
                 quoted_sender: r.get(12)?,
                 quoted_body: r.get(13)?,
                 origin: r.get(14)?,
                 quoted_sender_name: r.get(16)?,
+                link: r
+                    .get::<_, Option<Vec<u8>>>(17)?
+                    .as_deref()
+                    .and_then(link_preview),
             })
         };
         let mut messages = stmt
@@ -854,6 +919,33 @@ impl Archive {
             has_more,
             history_sync: history_sync_state(&conn, account_id, chat_jid)?,
         })
+    }
+
+    /// A stored message's attachment metadata for the media endpoints.
+    pub fn chat_message_media(
+        &self,
+        account_id: &str,
+        chat_jid: &str,
+        message_id: &str,
+    ) -> Result<Option<StoredMedia>> {
+        let conn = self.conn.lock().unwrap();
+        conn.query_row(
+            "SELECT kind, mime_type, thumbnail, raw, sender_jid, from_me FROM chat_messages
+             WHERE account_id = ?1 AND chat_jid = ?2 AND message_id = ?3",
+            params![account_id, chat_jid, message_id],
+            |r| {
+                Ok(StoredMedia {
+                    kind: r.get(0)?,
+                    mime_type: r.get(1)?,
+                    thumbnail: r.get(2)?,
+                    raw: r.get(3)?,
+                    sender_jid: r.get(4)?,
+                    from_me: r.get(5)?,
+                })
+            },
+        )
+        .optional()
+        .map_err(Into::into)
     }
 
     /// The oldest stored message of a chat, the anchor for on-demand history requests.
@@ -1222,6 +1314,44 @@ mod tests {
         assert_eq!(count(&archive, "wa_group_chats"), 1);
         assert_eq!(count(&archive, "wa_group_participants"), 2);
         assert_eq!(count(&archive, "chat_messages"), 1);
+    }
+
+    #[test]
+    fn test_link_previews_come_from_the_stored_message() {
+        use whatsapp_rust::prelude::wa;
+        use whatsapp_rust::waproto::buffa;
+        let archive = Archive::in_memory().unwrap();
+        let text_with = |text: &str, title: Option<&str>| {
+            let mut ext = wa::message::ExtendedTextMessage::default();
+            ext.text = Some(text.to_string());
+            ext.matched_text = Some("https://example.com/a".to_string());
+            ext.title = title.map(str::to_string);
+            ext.jpeg_thumbnail = title.map(|_| vec![0xFF, 0xD8]);
+            let mut message = wa::Message::default();
+            message.extended_text_message = buffa::MessageField::some(ext);
+            codec::message_to_vec(&message)
+        };
+        let mut card = message("CARD", 2_000, MessageOrigin::Live);
+        card.raw = Some(text_with("see https://example.com/a", Some("Example")));
+        let mut bare = message("BARE", 1_000, MessageOrigin::Live);
+        bare.raw = Some(text_with("https://example.com/a", None));
+        archive.insert_chat_messages("work", &[card, bare]).unwrap();
+
+        let page = archive
+            .list_chat_messages("work", GROUP, None, None, 50)
+            .unwrap();
+        assert_eq!(
+            page.messages[0].link,
+            Some(LinkPreview {
+                url: "https://example.com/a".to_string(),
+                title: Some("Example".to_string()),
+                description: None,
+                thumbnail: Some(jpeg_data_url(&[0xFF, 0xD8])),
+                remote_thumbnail: false,
+            })
+        );
+        // A bare URL has no card to show; the body links it instead.
+        assert_eq!(page.messages[1].link, None);
     }
 
     #[test]

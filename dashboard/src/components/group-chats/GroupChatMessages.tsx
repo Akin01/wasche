@@ -1,7 +1,18 @@
-import { createEffect, createMemo, For, Match, onSettled, Show, Switch } from 'solid-js';
+import {
+  createEffect,
+  createMemo,
+  createSignal,
+  For,
+  Match,
+  onSettled,
+  Show,
+  Switch
+} from 'solid-js';
+import type { JSX } from '@solidjs/web';
 import {
   ArrowUp,
   CheckCheck,
+  ExternalLink,
   FileText,
   Image as ImageIcon,
   MessagesSquare,
@@ -13,17 +24,20 @@ import {
 import {
   accounts,
   groupChatHasMore,
+  groupChatMediaUrl,
   groupChatMessages,
   groupChatMessagesLoaded,
   groupChatOlderLoading,
   historySync,
   loadOlderGroupChatMessages,
   requestGroupChatHistorySync,
+  showToast,
   type GroupChatRef
 } from '../store';
-import { getAccountStatusState, type ChatMessage } from '../types';
+import { getAccountStatusState, type ChatMessage, type LinkPreview } from '../types';
 import { MaskedPhone, phoneText } from '../MaskedPhone';
 import { dayLabel, formatTime, KIND_LABEL, phoneLabel, senderColor } from './format';
+import GroupChatMediaViewer from './GroupChatMediaViewer';
 
 const KIND_ICON = {
   image: ImageIcon,
@@ -37,87 +51,249 @@ const KIND_ICON = {
 const senderName = (m: ChatMessage) =>
   m.sender_name || m.push_name || (m.sender_phone ? null : m.sender_jid?.split('@')[0]) || null;
 
-function QuotedBlock(props: { m: ChatMessage }) {
+/** What a row needs from the pane: where its media lives and what clicks on it do. */
+interface RowActions {
+  chat: GroupChatRef;
+  openMedia: (m: ChatMessage) => void;
+  jumpTo: (messageId: string) => void;
+}
+
+const URL_PATTERN = /(https?:\/\/[^\s<>"]+[^\s<>".,:;'!?)\]}])/g;
+
+/** Text with its web addresses as links that open in a new tab. */
+function Linkified(props: { text: string }): JSX.Element {
+  return (
+    <For each={props.text.split(URL_PATTERN)}>
+      {(part, i) =>
+        i() % 2 === 1 ? (
+          <a
+            href={part}
+            target="_blank"
+            rel="noopener noreferrer"
+            class="text-info underline decoration-info/40 underline-offset-2 hover:decoration-info break-all"
+          >
+            {part}
+          </a>
+        ) : (
+          part
+        )
+      }
+    </For>
+  );
+}
+
+function QuotedBlock(props: { m: ChatMessage; onJump: () => void }) {
   const who = () =>
     props.m.quoted_sender_name ||
     (props.m.quoted_sender ? phoneText(phoneLabel(props.m.quoted_sender)) : 'Message');
   return (
-    <div class="flex gap-2 pl-2 pr-2.5 py-[5px] rounded-md bg-[#202c33] w-full min-w-0">
+    <button
+      type="button"
+      title="Go to the original message"
+      class="flex gap-2 pl-2! pr-2.5! py-[5px]! rounded-md! bg-[#202c33]! hover:bg-[#2a3942]! border-none! w-full min-w-0 text-left cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-accent/70 transition-colors"
+      onClick={props.onJump}
+    >
       <span
         aria-hidden="true"
         class="w-[3px] self-stretch min-h-7 rounded-[2px] bg-accent shrink-0"
       />
-      <div class="min-w-0 flex flex-col gap-px">
+      <span class="min-w-0 flex flex-col gap-px">
         <span
           class={`text-[11px] leading-[14px] font-bold truncate ${senderColor(props.m.quoted_sender || '')}`}
         >
           {who()}
         </span>
-        <span class="text-xs leading-4 text-text-muted line-clamp-2 break-words">
+        <span class="text-xs leading-4 font-normal text-text-muted line-clamp-2 break-words">
           {props.m.quoted_body || 'Quoted message'}
         </span>
-      </div>
-    </div>
+      </span>
+    </button>
   );
 }
 
-function MediaBlock(props: { m: ChatMessage }) {
+/** Photo, video or sticker preview; clicking a photo or video opens it full size. */
+function VisualPreview(props: { m: ChatMessage; actions: RowActions }) {
+  const m = () => props.m;
+  // History messages carry no embedded thumbnail: photos and stickers load themselves.
+  const src = () =>
+    m().thumbnail ??
+    (m().kind === 'image' || m().kind === 'sticker'
+      ? groupChatMediaUrl(props.actions.chat, m().message_id, 'preview')
+      : null);
+  const [failedSrc, setFailedSrc] = createSignal<string | null>(null);
+  const sticker = () => m().kind === 'sticker';
+  const label = () => (m().kind === 'video' ? 'Play video' : 'Open photo');
+  const placeholder = () => (
+    <span class="w-[260px] max-w-full h-[146px] rounded-lg border border-border-light bg-[#202c33] flex items-center justify-center text-text-muted">
+      <Show when={m().kind === 'video'} fallback={<ImageIcon size={22} />}>
+        <Video size={22} />
+      </Show>
+    </span>
+  );
+  const visual = () => (
+    <Show when={src() && failedSrc() !== src() ? src() : null} fallback={placeholder()}>
+      {(url) => (
+        <img
+          src={url()}
+          alt={sticker() ? 'Sticker' : `${KIND_LABEL[m().kind] ?? 'Media'} preview`}
+          loading="lazy"
+          decoding="async"
+          class={
+            sticker()
+              ? 'w-28 h-28 object-contain'
+              : 'w-[260px] max-w-full max-h-64 min-h-16 object-cover rounded-lg border border-border-light bg-[#202c33]'
+          }
+          onError={() => setFailedSrc(url())}
+        />
+      )}
+    </Show>
+  );
+  return (
+    <Show when={!sticker()} fallback={<div class="self-start">{visual()}</div>}>
+      <button
+        type="button"
+        aria-label={label()}
+        title={label()}
+        class="relative self-start max-w-full p-0! border-none! bg-transparent! rounded-lg! cursor-zoom-in outline-none focus-visible:ring-2 focus-visible:ring-accent/70 hover:brightness-110 transition-[filter]"
+        onClick={() => props.actions.openMedia(m())}
+      >
+        {visual()}
+        <Show when={m().kind === 'video'}>
+          <span class="absolute inset-0 flex items-center justify-center pointer-events-none">
+            <span class="w-10 h-10 rounded-full bg-black/55 flex items-center justify-center">
+              <Play size={15} fill="currentColor" class="text-white ml-0.5" />
+            </span>
+          </span>
+        </Show>
+      </button>
+    </Show>
+  );
+}
+
+function MediaBlock(props: { m: ChatMessage; actions: RowActions }) {
   const label = () => KIND_LABEL[props.m.kind];
   const Icon = KIND_ICON[props.m.kind as keyof typeof KIND_ICON] ?? FileText;
-  return (
+  const mediaUrl = () => groupChatMediaUrl(props.actions.chat, props.m.message_id, 'media');
+  const chip = (
     <>
-      <span class="self-start max-w-full inline-flex items-center gap-[5px] px-2 py-0.5 rounded-md bg-info-dim text-info text-[11px] leading-[14px] font-bold">
-        <Icon size={11} class="shrink-0" />
-        <span class="truncate">
-          {label()}
-          <Show when={props.m.kind === 'document' && props.m.file_name}>
-            {' · '}
-            {props.m.file_name}
-          </Show>
-        </span>
+      <Icon size={11} class="shrink-0" />
+      <span class="truncate">
+        {label()}
+        <Show when={props.m.kind === 'document' && props.m.file_name}>
+          {' · '}
+          {props.m.file_name}
+        </Show>
       </span>
-      <Show when={props.m.thumbnail}>
-        {(src) => (
-          <div class="relative self-start max-w-full">
+    </>
+  );
+  const chipClass =
+    'self-start max-w-full inline-flex items-center gap-[5px] px-2 py-0.5 rounded-md bg-info-dim text-info text-[11px] leading-[14px] font-bold';
+  return (
+    <Switch>
+      <Match when={props.m.kind === 'document'}>
+        <a
+          href={mediaUrl()}
+          target="_blank"
+          rel="noopener"
+          title="Open the document"
+          class={`${chipClass} hover:brightness-125 focus-ring`}
+        >
+          {chip}
+          <ExternalLink size={11} class="shrink-0" />
+        </a>
+        <Show when={props.m.thumbnail}>
+          {(src) => (
             <img
               src={src()}
-              alt={`${label() ?? 'Media'} preview`}
+              alt="Document preview"
               loading="lazy"
-              class={
-                props.m.kind === 'sticker'
-                  ? 'w-28 h-28 object-contain'
-                  : 'w-[260px] max-w-full max-h-64 object-cover rounded-lg border border-border-light'
-              }
+              class="w-[260px] max-w-full max-h-64 object-cover rounded-lg border border-border-light"
             />
-            <Show when={props.m.kind === 'video'}>
-              <span class="absolute inset-0 flex items-center justify-center">
-                <span class="w-9 h-9 rounded-full bg-black/55 flex items-center justify-center">
-                  <Play size={14} fill="currentColor" class="text-white ml-0.5" />
-                </span>
-              </span>
-            </Show>
-          </div>
-        )}
-      </Show>
-    </>
+          )}
+        </Show>
+      </Match>
+      <Match when={props.m.kind === 'audio'}>
+        <span class={chipClass}>{chip}</span>
+        {/* Nothing downloads until the reader presses play. */}
+        <audio src={mediaUrl()} controls preload="none" class="w-[260px] max-w-full h-9" />
+      </Match>
+      <Match when={true}>
+        <Show when={props.m.kind !== 'sticker'}>
+          <span class={chipClass}>{chip}</span>
+        </Show>
+        <VisualPreview m={props.m} actions={props.actions} />
+      </Match>
+    </Switch>
   );
 }
 
-function MessageRow(props: { m: ChatMessage }) {
+/** The preview card of a shared link; the whole card opens the link in a new tab. */
+function LinkCard(props: { link: LinkPreview; m: ChatMessage; actions: RowActions }) {
+  const host = () => {
+    try {
+      return new URL(props.link.url).hostname.replace(/^www\./, '');
+    } catch {
+      return props.link.url;
+    }
+  };
+  const thumb = () =>
+    props.link.thumbnail ??
+    (props.link.remote_thumbnail
+      ? groupChatMediaUrl(props.actions.chat, props.m.message_id, 'preview')
+      : null);
+  const [failedThumb, setFailedThumb] = createSignal<string | null>(null);
+  return (
+    <a
+      href={props.link.url}
+      target="_blank"
+      rel="noopener noreferrer"
+      class="flex gap-2.5 w-full min-w-0 p-1.5 rounded-md bg-[#202c33] hover:bg-[#2a3942] transition-colors no-underline focus-ring"
+    >
+      <Show when={thumb() && failedThumb() !== thumb() ? thumb() : null}>
+        {(src) => (
+          <img
+            src={src()}
+            alt=""
+            loading="lazy"
+            class="w-16 h-16 shrink-0 rounded object-cover bg-[#111b21]"
+            onError={() => setFailedThumb(src())}
+          />
+        )}
+      </Show>
+      <span class="min-w-0 flex-1 flex flex-col justify-center gap-0.5 py-0.5">
+        <Show when={props.link.title}>
+          <span class="text-[13px] leading-[17px] font-semibold text-text-main line-clamp-2 break-words">
+            {props.link.title}
+          </span>
+        </Show>
+        <Show when={props.link.description}>
+          <span class="text-xs leading-4 text-text-muted line-clamp-2 break-words">
+            {props.link.description}
+          </span>
+        </Show>
+        <span class="flex items-center gap-1 text-[11px] leading-[14px] text-info min-w-0">
+          <ExternalLink size={10} class="shrink-0" />
+          <span class="truncate">{host()}</span>
+        </span>
+      </span>
+    </a>
+  );
+}
+
+function MessageRow(props: { m: ChatMessage; actions: RowActions; highlighted: boolean }) {
   const m = () => props.m;
   const hasMedia = () => m().kind in KIND_ICON;
   const name = () => senderName(m());
   const colorKey = () => m().sender_jid || m().sender_phone || '';
-  const body = () => (m().kind === 'other' ? 'Unsupported message type' : m().body);
 
   return (
     <Switch
       fallback={
         <div class={`flex ${m().from_me ? 'justify-end' : 'justify-start'}`}>
           <article
-            class={`max-w-[min(560px,85%)] max-sm:max-w-[92%] min-w-0 flex flex-col gap-1 px-3 pt-2 pb-[7px] rounded-xl ${
+            class={`max-w-[min(560px,85%)] max-sm:max-w-[92%] min-w-0 flex flex-col gap-1 px-3 pt-2 pb-[7px] rounded-xl transition-shadow duration-300 ${
               m().from_me ? 'bg-wa-bubble' : 'bg-card border border-border'
-            }`}
+            } ${props.highlighted ? 'ring-2 ring-accent shadow-[0_0_0_6px_rgba(0,168,132,0.18)]' : ''}`}
           >
             <Show when={!m().from_me}>
               <div class="flex items-center gap-1.5 min-w-0 text-xs leading-4">
@@ -141,10 +317,13 @@ function MessageRow(props: { m: ChatMessage }) {
               </div>
             </Show>
             <Show when={m().quoted_id}>
-              <QuotedBlock m={m()} />
+              {(id) => <QuotedBlock m={m()} onJump={() => props.actions.jumpTo(id())} />}
             </Show>
             <Show when={hasMedia()}>
-              <MediaBlock m={m()} />
+              <MediaBlock m={m()} actions={props.actions} />
+            </Show>
+            <Show when={m().link}>
+              {(link) => <LinkCard link={link()} m={m()} actions={props.actions} />}
             </Show>
             <div class="flex items-end gap-3 min-w-0">
               <p
@@ -152,7 +331,9 @@ function MessageRow(props: { m: ChatMessage }) {
                   m().kind === 'other' ? 'italic text-text-muted' : 'text-text-main'
                 }`}
               >
-                {body()}
+                <Show when={m().kind !== 'other'} fallback="Unsupported message type">
+                  <Linkified text={m().body ?? ''} />
+                </Show>
               </p>
               <span
                 class={`shrink-0 flex items-center gap-1 font-mono text-[11px] leading-[14px] ${
@@ -233,6 +414,56 @@ export default function GroupChatMessages(props: { chat: GroupChatRef }) {
     requestAnimationFrame(() => {
       if (scroller) scroller.scrollTop = scroller.scrollHeight - prevHeight + prevTop;
     });
+  };
+
+  const nextFrame = () => {
+    const { promise, resolve } = Promise.withResolvers<void>();
+    requestAnimationFrame(() => resolve());
+    return promise;
+  };
+  const [highlighted, setHighlighted] = createSignal<string | null>(null);
+  let highlightTimer: number | undefined;
+  let jumping = false;
+  /**
+   * Scrolls to a replied-to message and flashes it, paging back through the stored history
+   * until it is loaded.
+   */
+  const jumpTo = async (messageId: string) => {
+    if (jumping || !scroller) return;
+    jumping = true;
+    const find = () =>
+      scroller?.querySelector<HTMLElement>(`[data-message-id="${CSS.escape(messageId)}"]`);
+    try {
+      let row = find();
+      // At most 40 pages (2000 messages) back, so a reply to an unstored message stops.
+      for (let page = 0; !row && groupChatHasMore() && page < 40; page++) {
+        await loadOlder();
+        await nextFrame();
+        await nextFrame();
+        row = find();
+      }
+      if (!row) {
+        showToast("The original message isn't stored here yet.", 'info');
+        return;
+      }
+      atBottom = false;
+      const smooth = !window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      row.scrollIntoView({ block: 'center', behavior: smooth ? 'smooth' : 'auto' });
+      setHighlighted(messageId);
+      window.clearTimeout(highlightTimer);
+      highlightTimer = window.setTimeout(() => setHighlighted(null), 1800);
+    } finally {
+      jumping = false;
+    }
+  };
+
+  const [viewing, setViewing] = createSignal<ChatMessage | null>(null);
+  const actions: RowActions = {
+    get chat() {
+      return props.chat;
+    },
+    openMedia: setViewing,
+    jumpTo
   };
 
   const onScroll = () => {
@@ -425,7 +656,13 @@ export default function GroupChatMessages(props: { chat: GroupChatRef }) {
                           </span>
                         </div>
                       </Show>
-                      <MessageRow m={m} />
+                      <div data-message-id={m.message_id} class="flex flex-col scroll-my-16">
+                        <MessageRow
+                          m={m}
+                          actions={actions}
+                          highlighted={highlighted() === m.message_id}
+                        />
+                      </div>
                     </>
                   );
                 }}
@@ -434,6 +671,16 @@ export default function GroupChatMessages(props: { chat: GroupChatRef }) {
           </Show>
         </Show>
       </div>
+      <GroupChatMediaViewer
+        chat={props.chat}
+        message={viewing()}
+        sender={(() => {
+          const m = viewing();
+          if (!m) return '';
+          return m.from_me ? 'You' : senderName(m) || phoneText(phoneLabel(m.sender_phone || ''));
+        })()}
+        onClose={() => setViewing(null)}
+      />
     </div>
   );
 }

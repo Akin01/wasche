@@ -227,6 +227,18 @@ export interface ChatMessage {
   quoted_sender_name: string | null;
   quoted_body: string | null;
   origin: 'live' | 'history' | 'sent';
+  link: LinkPreview | null;
+}
+
+/** The preview card WhatsApp attached to a text message's link. */
+export interface LinkPreview {
+  url: string;
+  title: string | null;
+  description: string | null;
+  /** `data:image/jpeg;base64,…` when embedded. */
+  thumbnail: string | null;
+  /** The preview image is on WhatsApp's CDN: load it from the message's preview URL. */
+  remote_thumbnail: boolean;
 }
 
 /** The last on-demand history request of a group and the phone's answer to it. */

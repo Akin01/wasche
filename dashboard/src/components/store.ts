@@ -1363,6 +1363,12 @@ const groupChatApi = (ref: GroupChatRef) =>
   `/api/group-chats/${encodeURIComponent(ref.accountId)}/${encodeURIComponent(ref.jid)}`;
 
 export const groupChatAvatarUrl = (ref: GroupChatRef) => `${groupChatApi(ref)}/avatar-image`;
+/** A stored message's attachment (`media`) or preview picture (`preview`), downloaded once. */
+export const groupChatMediaUrl = (
+  ref: GroupChatRef,
+  messageId: string,
+  kind: 'media' | 'preview'
+) => `${groupChatApi(ref)}/messages/${encodeURIComponent(messageId)}/${kind}`;
 
 const MESSAGE_PAGE = 50;
 /** How long "waiting for phone" lasts before the sync request counts as unanswered. */

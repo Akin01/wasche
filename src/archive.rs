@@ -17,7 +17,7 @@ mod group_chats;
 pub use group_chats::{
     ChatMessage, ChatMessagePage, ChatMessageRow, GroupChat, GroupChatDetail, GroupChatHistoryInfo,
     GroupChatMetadata, GroupChatOverview, GroupChatParticipant, GroupChatParticipantRow,
-    GroupSendBlock, MessageAnchor, MessageOrigin,
+    GroupSendBlock, MessageAnchor, MessageOrigin, StoredMedia,
 };
 
 pub const SCHEMA: &str = "

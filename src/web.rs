@@ -2890,6 +2890,18 @@ impl WebDashboard {
                 Err(e) => group_chat_error_response(&e)
                     .unwrap_or_else(|| error_response("500 Internal Server Error", &e.to_string())),
             },
+            ("GET", ["messages", message_id, kind @ ("media" | "preview")]) => {
+                match self
+                    .account_manager
+                    .group_chat_media(account_id, jid, message_id, *kind == "preview")
+                    .await
+                {
+                    Ok((bytes, mime)) => ("200 OK", static_mime(&mime), bytes),
+                    Err(e) => group_chat_error_response(&e).unwrap_or_else(|| {
+                        error_response("500 Internal Server Error", &e.to_string())
+                    }),
+                }
+            }
             ("GET", ["messages"]) => {
                 let bound = |name: &str| match query_param(uri, &[name]) {
                     Some(raw) if !raw.trim().is_empty() => raw.trim().parse::<i64>().map(Some),
@@ -3320,6 +3332,27 @@ fn group_chat_error_response(err: &anyhow::Error) -> Option<ApiResponse> {
         GroupChatError::NotFound(_) => error_response("404 Not Found", &error),
         GroupChatError::FetchFailed(_) => error_response("502 Bad Gateway", &error),
     })
+}
+
+/// The `Content-Type` for a stored attachment's MIME type (responses need a static string).
+fn static_mime(mime: &str) -> &'static str {
+    match mime.split(';').next().unwrap_or("").trim() {
+        "image/jpeg" => "image/jpeg",
+        "image/png" => "image/png",
+        "image/webp" => "image/webp",
+        "image/gif" => "image/gif",
+        "video/mp4" => "video/mp4",
+        "video/3gpp" => "video/3gpp",
+        "video/quicktime" => "video/quicktime",
+        "video/webm" => "video/webm",
+        "audio/ogg" => "audio/ogg",
+        "audio/mpeg" => "audio/mpeg",
+        "audio/mp4" => "audio/mp4",
+        "application/pdf" => "application/pdf",
+        other if other.starts_with("image/") => "image/jpeg",
+        other if other.starts_with("video/") => "video/mp4",
+        _ => "application/octet-stream",
+    }
 }
 
 /// The JSON request body (everything after the header block), if it parses.

@@ -678,6 +678,22 @@ impl AccountManager {
         Ok(url)
     }
 
+    /// A stored group message's attachment or preview picture, through the account's engine
+    /// (cached downloads are served while it is offline). No running engine counts as offline.
+    pub async fn group_chat_media(
+        &self,
+        account_id: &str,
+        jid: &str,
+        message_id: &str,
+        preview: bool,
+    ) -> Result<(Vec<u8>, String)> {
+        let engine = self
+            .get_account(Some(account_id))
+            .await
+            .map_err(|_| GroupChatError::Offline)?;
+        engine.chat_media(jid, message_id, preview).await
+    }
+
     pub async fn shutdown_all(&self) {
         let mut lock = self.accounts.write().await;
         for (id, engine) in lock.drain() {

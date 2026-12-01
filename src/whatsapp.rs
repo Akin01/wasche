@@ -120,6 +120,12 @@ pub struct WhatsAppEngine {
     qr_info: Arc<RwLock<Option<QrInfo>>>,
     bot_handle: Arc<tokio::sync::Mutex<Option<BotHandle>>>,
     event_tx: mpsc::UnboundedSender<Arc<wa_events::Event>>,
+    /// Media cache files whose download failed this run (expired on the CDN): previews do not
+    /// ask again until a restart, or until a full-size open re-uploads and caches them.
+    media_misses: std::sync::Mutex<HashSet<PathBuf>>,
+    /// Bounds parallel media downloads: a scrolled chat requests many previews at once, and
+    /// each holds its file in memory until it is cached.
+    media_downloads: tokio::sync::Semaphore,
 }
 
 struct EngineEventHandler {
@@ -148,6 +154,8 @@ impl WhatsAppEngine {
             qr_info: Arc::new(RwLock::new(None)),
             bot_handle: Arc::new(tokio::sync::Mutex::new(None)),
             event_tx: tx,
+            media_misses: std::sync::Mutex::new(HashSet::new()),
+            media_downloads: tokio::sync::Semaphore::new(4),
         });
 
         (engine, rx)
@@ -912,6 +920,159 @@ impl WhatsAppEngine {
         )
     }
 
+    /// Bytes and MIME type of a stored group message's attachment, or with `preview` of its
+    /// preview picture: the embedded thumbnail, else the picture itself (images, stickers) or
+    /// a link's preview image. Downloads are cached in the account folder, so a file is
+    /// fetched from WhatsApp once; expired media is re-uploaded by the phone on request.
+    pub async fn chat_media(
+        &self,
+        group_jid: &str,
+        message_id: &str,
+        preview: bool,
+    ) -> Result<(Vec<u8>, String)> {
+        let jid = parse_group_jid(group_jid)?;
+        let chat = jid.to_string();
+        let not_found =
+            |what: &str| GroupChatError::NotFound(format!("This message has no {what}"));
+        let stored = self
+            .archive
+            .chat_message_media(&self.account_id(), &chat, message_id)?
+            .ok_or_else(|| GroupChatError::NotFound("The message is not stored".into()))?;
+        if preview && let Some(thumbnail) = stored.thumbnail.filter(|t| !t.is_empty()) {
+            return Ok((thumbnail, "image/jpeg".into()));
+        }
+        let message = stored
+            .raw
+            .as_deref()
+            .and_then(|raw| codec::message_decode(raw).ok())
+            .ok_or_else(|| not_found("attachment"))?;
+        let media = StoredMediaRef::of(message.get_base_message(), preview)
+            .ok_or_else(|| not_found(if preview { "preview" } else { "attachment" }))?;
+        let cache = self.media_cache_path(&chat, message_id, media.cache_name);
+        if let Ok(bytes) = tokio::fs::read(&cache).await {
+            return Ok((bytes, media.mime));
+        }
+        if preview && self.media_misses.lock().unwrap().contains(&cache) {
+            return Err(
+                GroupChatError::FetchFailed("WhatsApp no longer serves this file".into()).into(),
+            );
+        }
+        let client = self.connected_client().await?;
+        let _slot = self
+            .media_downloads
+            .acquire()
+            .await
+            .map_err(|e| anyhow!("{e}"))?;
+        // Another request may have cached it while this one waited for a slot.
+        if let Ok(bytes) = tokio::fs::read(&cache).await {
+            return Ok((bytes, media.mime));
+        }
+        let bytes = match media.download(&client, &media.direct_path).await {
+            Ok(bytes) => bytes,
+            // Only a full-size open asks the phone: previews of a long history would wake it
+            // for every expired picture scrolled past.
+            Err(first) if media.reuploadable && !preview => {
+                debug!(
+                    "Media download for {message_id} failed ({first}); asking the phone to re-upload"
+                );
+                let direct_path = self
+                    .reupload_media(
+                        &client,
+                        &jid,
+                        message_id,
+                        &stored.sender_jid,
+                        stored.from_me,
+                        &media,
+                    )
+                    .await
+                    .map_err(|e| GroupChatError::FetchFailed(format!("{first}; re-upload: {e}")))?;
+                media
+                    .download(&client, &direct_path)
+                    .await
+                    .map_err(|e| GroupChatError::FetchFailed(e.to_string()))?
+            }
+            Err(e) => {
+                if preview {
+                    self.media_misses.lock().unwrap().insert(cache);
+                }
+                return Err(GroupChatError::FetchFailed(e.to_string()).into());
+            }
+        };
+        if let Some(dir) = cache.parent() {
+            let _ = tokio::fs::create_dir_all(dir).await;
+        }
+        if let Err(e) = tokio::fs::write(&cache, &bytes).await {
+            warn!("Could not cache media {message_id}: {e}");
+        }
+        Ok((bytes, media.mime))
+    }
+
+    /// Asks the phone to upload expired media again; returns the new CDN path.
+    async fn reupload_media(
+        &self,
+        client: &Arc<Client>,
+        chat: &Jid,
+        message_id: &str,
+        sender_jid: &Option<String>,
+        from_me: bool,
+        media: &StoredMediaRef,
+    ) -> Result<String> {
+        use whatsapp_rust::{MediaRetryResult, MediaReuploadRequest, MessageId, MessageRef};
+        let media_key: &[u8; 32] = media
+            .media_key
+            .as_slice()
+            .try_into()
+            .map_err(|_| anyhow!("invalid media key"))?;
+        let sender = match sender_jid.as_deref().filter(|_| !from_me) {
+            Some(raw) => Some(Jid::from_str(raw).map_err(|e| anyhow!("invalid sender: {e}"))?),
+            None => None,
+        };
+        let target = MessageRef::new(
+            chat,
+            MessageId::new(message_id).map_err(|e| anyhow!("{e}"))?,
+            sender.as_ref(),
+            from_me,
+        )
+        .map_err(|e| anyhow!("{e}"))?;
+        let request = MediaReuploadRequest { target, media_key };
+        // The request times out on its own (30 s) when the phone is offline.
+        let result = client
+            .media_reupload()
+            .request(&request)
+            .await
+            .map_err(|e| anyhow!("{e}"))?;
+        match result {
+            MediaRetryResult::Success { direct_path } => Ok(direct_path),
+            MediaRetryResult::NotFound => Err(anyhow!("the phone no longer has this file")),
+            other => Err(anyhow!("the phone could not re-upload it ({other:?})")),
+        }
+    }
+
+    /// `<account folder>/media/<chat>_<message id>.<kind>`.
+    fn media_cache_path(&self, chat: &str, message_id: &str, kind: &str) -> PathBuf {
+        let safe = |s: &str| -> String {
+            s.chars()
+                .map(|c| {
+                    if c.is_ascii_alphanumeric() || c == '-' {
+                        c
+                    } else {
+                        '_'
+                    }
+                })
+                .collect()
+        };
+        let dir = self
+            .session_db_path
+            .parent()
+            .map(|p| p.join("media"))
+            .unwrap_or_else(|| PathBuf::from("media"));
+        dir.join(format!(
+            "{}_{}.{kind}",
+            safe(chat.split('@').next().unwrap_or(chat)),
+            safe(message_id)
+        ))
+    }
+
     /// Asks the primary phone for up to `count` messages older than the oldest stored one.
     /// Returns as soon as the request is sent; the answer arrives as a history sync.
     pub async fn request_group_history(
@@ -1287,6 +1448,99 @@ fn message_to_row(
     }
     row.raw = Some(codec::message_to_vec(message));
     Some(row)
+}
+
+/// The CDN reference of a stored message's attachment or preview picture.
+struct StoredMediaRef {
+    direct_path: String,
+    media_key: Vec<u8>,
+    sha256: Vec<u8>,
+    enc_sha256: Vec<u8>,
+    length: u64,
+    media_type: whatsapp_rust::download::MediaType,
+    mime: String,
+    /// Cache file extension: `media` or `preview`.
+    cache_name: &'static str,
+    /// The phone can re-upload it once the CDN copy expired (message attachments only).
+    reuploadable: bool,
+}
+
+impl StoredMediaRef {
+    /// The attachment of `message`, or with `preview` its preview picture: images and
+    /// stickers are their own preview, text messages the link preview image. Videos,
+    /// documents and audio have no downloadable preview beyond the embedded thumbnail.
+    fn of(message: &wa::Message, preview: bool) -> Option<Self> {
+        use whatsapp_rust::download::MediaType;
+        macro_rules! attachment {
+            ($m:expr, $media_type:expr, $default_mime:expr) => {{
+                let m = $m;
+                Some(Self {
+                    direct_path: m.direct_path.clone().filter(|p| !p.is_empty())?,
+                    media_key: m.media_key.clone()?,
+                    sha256: m.file_sha256.clone()?,
+                    enc_sha256: m.file_enc_sha256.clone()?,
+                    length: m.file_length.unwrap_or(0),
+                    media_type: $media_type,
+                    mime: m
+                        .mimetype
+                        .clone()
+                        .filter(|t| !t.is_empty())
+                        .unwrap_or_else(|| $default_mime.to_string()),
+                    cache_name: "media",
+                    reuploadable: true,
+                })
+            }};
+        }
+        if let Some(m) = message.image_message.as_option() {
+            return attachment!(m, MediaType::Image, "image/jpeg");
+        }
+        if let Some(m) = message.sticker_message.as_option() {
+            return attachment!(m, MediaType::Sticker, "image/webp");
+        }
+        if preview {
+            let ext = message.extended_text_message.as_option()?;
+            return Some(Self {
+                direct_path: ext
+                    .thumbnail_direct_path
+                    .clone()
+                    .filter(|p| !p.is_empty())?,
+                media_key: ext.media_key.clone()?,
+                sha256: ext.thumbnail_sha256.clone()?,
+                enc_sha256: ext.thumbnail_enc_sha256.clone()?,
+                length: 0,
+                media_type: MediaType::LinkThumbnail,
+                mime: "image/jpeg".into(),
+                cache_name: "preview",
+                reuploadable: false,
+            });
+        }
+        if let Some(m) = message.video_message.as_option() {
+            return attachment!(m, MediaType::Video, "video/mp4");
+        }
+        if let Some(m) = message.document_message.as_option() {
+            return attachment!(m, MediaType::Document, "application/octet-stream");
+        }
+        if let Some(m) = message.audio_message.as_option() {
+            return attachment!(m, MediaType::Audio, "audio/ogg");
+        }
+        None
+    }
+
+    async fn download(&self, client: &Client, direct_path: &str) -> Result<Vec<u8>> {
+        let params = whatsapp_rust::download::DownloadParams::encrypted(
+            direct_path,
+            &self.media_key,
+            &self.sha256,
+            &self.enc_sha256,
+            self.length,
+            self.media_type,
+        )
+        .map_err(|e| anyhow!("{e}"))?;
+        client
+            .download(&params, Default::default())
+            .await
+            .map_err(|e| anyhow!("{e}"))
+    }
 }
 
 /// A message carrying nothing but sender-key distribution / context metadata.
