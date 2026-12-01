@@ -111,42 +111,50 @@ function QuotedBlock(props: { m: ChatMessage; onJump: () => void }) {
   );
 }
 
-/** Photo, video or sticker preview; clicking a photo or video opens it full size. */
+/**
+ * Photo, video or sticker preview; clicking a photo or video opens it full size. The embedded
+ * thumbnail is a tiny placeholder that blurs when stretched, so the daemon serves the real
+ * picture (a frame for videos) and a neutral tile shows until it arrives.
+ */
 function VisualPreview(props: { m: ChatMessage; actions: RowActions }) {
   const m = () => props.m;
-  // History messages carry no embedded thumbnail: photos and stickers load themselves.
-  const src = () =>
-    m().thumbnail ??
-    (m().kind === 'image' || m().kind === 'sticker'
-      ? groupChatMediaUrl(props.actions.chat, m().message_id, 'preview')
-      : null);
-  const [failedSrc, setFailedSrc] = createSignal<string | null>(null);
+  const src = () => groupChatMediaUrl(props.actions.chat, m().message_id, 'preview');
+  const [state, setState] = createSignal<'loading' | 'loaded' | 'failed'>('loading');
   const sticker = () => m().kind === 'sticker';
   const label = () => (m().kind === 'video' ? 'Play video' : 'Open photo');
-  const placeholder = () => (
-    <span class="w-[260px] max-w-full h-[146px] rounded-lg border border-border-light bg-[#202c33] flex items-center justify-center text-text-muted">
-      <Show when={m().kind === 'video'} fallback={<ImageIcon size={22} />}>
-        <Video size={22} />
-      </Show>
-    </span>
-  );
+  const size = () =>
+    sticker()
+      ? 'w-28 h-28'
+      : 'w-[260px] max-w-full h-[146px] rounded-lg border border-border-light';
   const visual = () => (
-    <Show when={src() && failedSrc() !== src() ? src() : null} fallback={placeholder()}>
-      {(url) => (
+    <span class="relative block">
+      <Show when={state() !== 'loaded'}>
+        <span
+          class={`${size()} bg-[#202c33] flex items-center justify-center text-text-muted ${
+            state() === 'loading' ? 'animate-pulse' : ''
+          }`}
+        >
+          <Show when={m().kind === 'video'} fallback={<ImageIcon size={22} />}>
+            <Video size={22} />
+          </Show>
+        </span>
+      </Show>
+      <Show when={state() !== 'failed'}>
         <img
-          src={url()}
+          src={src()}
           alt={sticker() ? 'Sticker' : `${KIND_LABEL[m().kind] ?? 'Media'} preview`}
           loading="lazy"
           decoding="async"
-          class={
+          class={`${
             sticker()
               ? 'w-28 h-28 object-contain'
-              : 'w-[260px] max-w-full max-h-64 min-h-16 object-cover rounded-lg border border-border-light bg-[#202c33]'
-          }
-          onError={() => setFailedSrc(url())}
+              : 'w-[260px] max-w-full max-h-64 object-cover rounded-lg border border-border-light'
+          } ${state() === 'loaded' ? '' : 'absolute inset-0 opacity-0'}`}
+          onLoad={() => setState('loaded')}
+          onError={() => setState('failed')}
         />
-      )}
-    </Show>
+      </Show>
+    </span>
   );
   return (
     <Show when={!sticker()} fallback={<div class="self-start">{visual()}</div>}>
@@ -280,7 +288,85 @@ function LinkCard(props: { link: LinkPreview; m: ChatMessage; actions: RowAction
   );
 }
 
-function MessageRow(props: { m: ChatMessage; actions: RowActions; highlighted: boolean }) {
+/** One emoji under a message: how many reacted with it and who. */
+interface ReactionChip {
+  emoji: string;
+  names: string[];
+  mine: boolean;
+}
+
+/**
+ * Reactions per reacted-to message id, from the loaded rows (oldest first). Each sender keeps
+ * only their latest reaction, and an empty one takes it back, as on WhatsApp. The loaded rows
+ * run back from the newest, so every reaction to a loaded message is loaded too.
+ */
+function reactionsByMessage(messages: ChatMessage[]): Map<string, ReactionChip[]> {
+  const latest = new Map<string, Map<string, { emoji: string; name: string; mine: boolean }>>();
+  for (const m of messages) {
+    if (m.kind !== 'reaction' || !m.quoted_id) continue;
+    const bySender = latest.get(m.quoted_id) ?? new Map();
+    latest.set(m.quoted_id, bySender);
+    const sender = m.from_me ? 'me' : m.sender_jid || m.push_name || '';
+    if (!m.body) {
+      bySender.delete(sender);
+      continue;
+    }
+    bySender.set(sender, {
+      emoji: m.body,
+      name: m.from_me ? 'You' : senderName(m) || phoneText(phoneLabel(m.sender_phone || '')),
+      mine: m.from_me
+    });
+  }
+  const chips = new Map<string, ReactionChip[]>();
+  for (const [id, bySender] of latest) {
+    const byEmoji = new Map<string, ReactionChip>();
+    for (const r of bySender.values()) {
+      const chip = byEmoji.get(r.emoji) ?? { emoji: r.emoji, names: [], mine: false };
+      chip.names.push(r.name);
+      chip.mine ||= r.mine;
+      byEmoji.set(r.emoji, chip);
+    }
+    if (byEmoji.size > 0) {
+      chips.set(
+        id,
+        [...byEmoji.values()].sort((a, b) => b.names.length - a.names.length)
+      );
+    }
+  }
+  return chips;
+}
+
+function ReactionChips(props: { chips: ReactionChip[] }) {
+  return (
+    <ul class="flex flex-wrap gap-1 -mt-2 mx-2 relative" aria-label="Reactions">
+      <For each={props.chips}>
+        {(chip) => (
+          <li
+            title={chip.names.join(', ')}
+            aria-label={`${chip.emoji} from ${chip.names.join(', ')}`}
+            class={`h-6 px-1.5 inline-flex items-center gap-1 rounded-full bg-[#202c33] border text-sm leading-none shadow-sm ${
+              chip.mine ? 'border-accent/60' : 'border-border-light'
+            }`}
+          >
+            <span aria-hidden="true">{chip.emoji}</span>
+            <Show when={chip.names.length > 1}>
+              <span aria-hidden="true" class="text-[11px] font-mono text-text-muted">
+                {chip.names.length}
+              </span>
+            </Show>
+          </li>
+        )}
+      </For>
+    </ul>
+  );
+}
+
+function MessageRow(props: {
+  m: ChatMessage;
+  actions: RowActions;
+  highlighted: boolean;
+  reactions: ReactionChip[] | undefined;
+}) {
   const m = () => props.m;
   const hasMedia = () => m().kind in KIND_ICON;
   const name = () => senderName(m());
@@ -289,7 +375,7 @@ function MessageRow(props: { m: ChatMessage; actions: RowActions; highlighted: b
   return (
     <Switch
       fallback={
-        <div class={`flex ${m().from_me ? 'justify-end' : 'justify-start'}`}>
+        <div class={`flex flex-col ${m().from_me ? 'items-end' : 'items-start'}`}>
           <article
             class={`max-w-[min(560px,85%)] max-sm:max-w-[92%] min-w-0 flex flex-col gap-1 px-3 pt-2 pb-[7px] rounded-xl transition-shadow duration-300 ${
               m().from_me ? 'bg-wa-bubble' : 'bg-card border border-border'
@@ -352,20 +438,13 @@ function MessageRow(props: { m: ChatMessage; actions: RowActions; highlighted: b
               </span>
             </div>
           </article>
+          <Show when={props.reactions}>{(chips) => <ReactionChips chips={chips()} />}</Show>
         </div>
       }
     >
       <Match when={m().kind === 'system'}>
         <p class="self-center max-w-[85%] text-center text-[11px] leading-4 text-text-muted italic">
           {m().body || 'Group settings changed'}
-        </p>
-      </Match>
-      <Match when={m().kind === 'reaction'}>
-        <p
-          class={`text-[11px] leading-4 text-text-muted ${m().from_me ? 'text-right' : 'text-left'}`}
-        >
-          {m().from_me ? 'You' : name() || phoneText(phoneLabel(m().sender_phone || ''))} reacted{' '}
-          <span class="text-sm not-italic">{m().body}</span> · {formatTime(m().timestamp_ms)}
         </p>
       </Match>
     </Switch>
@@ -456,6 +535,12 @@ export default function GroupChatMessages(props: { chat: GroupChatRef }) {
       jumping = false;
     }
   };
+
+  /** Reactions show on the message they react to, not as rows of their own. */
+  const visibleMessages = createMemo(() =>
+    groupChatMessages().filter((m) => m.kind !== 'reaction')
+  );
+  const reactions = createMemo(() => reactionsByMessage(groupChatMessages()));
 
   const [viewing, setViewing] = createSignal<ChatMessage | null>(null);
   const actions: RowActions = {
@@ -637,10 +722,10 @@ export default function GroupChatMessages(props: { chat: GroupChatRef }) {
                 </p>
               </div>
 
-              <For each={groupChatMessages()}>
+              <For each={visibleMessages()}>
                 {(m, i) => {
                   const newDay = () => {
-                    const prev = groupChatMessages()[i() - 1];
+                    const prev = visibleMessages()[i() - 1];
                     return (
                       !prev ||
                       new Date(prev.timestamp_ms).toDateString() !==
@@ -661,6 +746,7 @@ export default function GroupChatMessages(props: { chat: GroupChatRef }) {
                           m={m}
                           actions={actions}
                           highlighted={highlighted() === m.message_id}
+                          reactions={reactions().get(m.message_id)}
                         />
                       </div>
                     </>

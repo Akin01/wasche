@@ -28,7 +28,7 @@ use whatsapp_rust::{
 
 use crate::archive::{
     Archive, ChatMessageRow, Contact, GroupChatHistoryInfo, GroupChatMetadata, GroupChatOverview,
-    GroupChatParticipantRow, GroupSendBlock, MessageAnchor, MessageOrigin,
+    GroupChatParticipantRow, GroupSendBlock, MessageAnchor, MessageOrigin, StoredMedia,
 };
 
 /// Group-chat failures that callers surface as distinct HTTP statuses / tool errors.
@@ -921,9 +921,10 @@ impl WhatsAppEngine {
     }
 
     /// Bytes and MIME type of a stored group message's attachment, or with `preview` of its
-    /// preview picture: the embedded thumbnail, else the picture itself (images, stickers) or
-    /// a link's preview image. Downloads are cached in the account folder, so a file is
-    /// fetched from WhatsApp once; expired media is re-uploaded by the phone on request.
+    /// preview picture: the picture itself for photos and stickers, a frame of a video, or a
+    /// link's preview image. The thumbnail embedded in the message is only a tiny placeholder,
+    /// so it is the fallback when the real picture cannot be fetched. Downloads are cached in
+    /// the account folder; expired media opened full size is re-uploaded by the phone.
     pub async fn chat_media(
         &self,
         group_jid: &str,
@@ -931,28 +932,73 @@ impl WhatsAppEngine {
         preview: bool,
     ) -> Result<(Vec<u8>, String)> {
         let jid = parse_group_jid(group_jid)?;
-        let chat = jid.to_string();
-        let not_found =
-            |what: &str| GroupChatError::NotFound(format!("This message has no {what}"));
         let stored = self
             .archive
-            .chat_message_media(&self.account_id(), &chat, message_id)?
+            .chat_message_media(&self.account_id(), &jid.to_string(), message_id)?
             .ok_or_else(|| GroupChatError::NotFound("The message is not stored".into()))?;
-        if preview && let Some(thumbnail) = stored.thumbnail.filter(|t| !t.is_empty()) {
-            return Ok((thumbnail, "image/jpeg".into()));
-        }
         let message = stored
             .raw
             .as_deref()
-            .and_then(|raw| codec::message_decode(raw).ok())
-            .ok_or_else(|| not_found("attachment"))?;
-        let media = StoredMediaRef::of(message.get_base_message(), preview)
-            .ok_or_else(|| not_found(if preview { "preview" } else { "attachment" }))?;
-        let cache = self.media_cache_path(&chat, message_id, media.cache_name);
-        if let Ok(bytes) = tokio::fs::read(&cache).await {
+            .and_then(|raw| codec::message_decode(raw).ok());
+        let base = message.as_ref().map(|m| m.get_base_message());
+        let not_found = |what: &str| -> anyhow::Error {
+            GroupChatError::NotFound(format!("This message has no {what}")).into()
+        };
+        if !preview {
+            let media = base
+                .and_then(StoredMediaRef::attachment)
+                .ok_or_else(|| not_found("attachment"))?;
+            let bytes = self
+                .fetch_media(&jid, message_id, &stored, &media, true)
+                .await?;
             return Ok((bytes, media.mime));
         }
-        if preview && self.media_misses.lock().unwrap().contains(&cache) {
+        let picture = match stored.kind.as_str() {
+            "image" | "sticker" => match base.and_then(StoredMediaRef::attachment) {
+                Some(media) => self
+                    .fetch_media(&jid, message_id, &stored, &media, false)
+                    .await
+                    .map(|bytes| (bytes, media.mime)),
+                None => Err(not_found("picture")),
+            },
+            "video" => match base.and_then(StoredMediaRef::attachment) {
+                Some(media) => self
+                    .video_frame(&jid, message_id, &stored, &media)
+                    .await
+                    .map(|bytes| (bytes, "image/jpeg".to_string())),
+                None => Err(not_found("video")),
+            },
+            _ => match base.and_then(StoredMediaRef::link_thumbnail) {
+                Some(media) => self
+                    .fetch_media(&jid, message_id, &stored, &media, false)
+                    .await
+                    .map(|bytes| (bytes, media.mime)),
+                None => Err(not_found("preview")),
+            },
+        };
+        match (picture, stored.thumbnail.filter(|t| !t.is_empty())) {
+            (Ok(picture), _) => Ok(picture),
+            (Err(_), Some(thumbnail)) => Ok((thumbnail, "image/jpeg".into())),
+            (Err(e), None) => Err(e),
+        }
+    }
+
+    /// `media`'s bytes from the cache, else from WhatsApp (then cached). With `reupload` an
+    /// expired file is re-uploaded by the phone; without it a failure is remembered for this
+    /// run, so previews of a long history do not wake the phone or retry the CDN.
+    async fn fetch_media(
+        &self,
+        jid: &Jid,
+        message_id: &str,
+        stored: &StoredMedia,
+        media: &StoredMediaRef,
+        reupload: bool,
+    ) -> Result<Vec<u8>> {
+        let cache = self.media_cache_path(&jid.to_string(), message_id, media.cache_name);
+        if let Ok(bytes) = tokio::fs::read(&cache).await {
+            return Ok(bytes);
+        }
+        if !reupload && self.media_misses.lock().unwrap().contains(&cache) {
             return Err(
                 GroupChatError::FetchFailed("WhatsApp no longer serves this file".into()).into(),
             );
@@ -965,24 +1011,22 @@ impl WhatsAppEngine {
             .map_err(|e| anyhow!("{e}"))?;
         // Another request may have cached it while this one waited for a slot.
         if let Ok(bytes) = tokio::fs::read(&cache).await {
-            return Ok((bytes, media.mime));
+            return Ok(bytes);
         }
         let bytes = match media.download(&client, &media.direct_path).await {
             Ok(bytes) => bytes,
-            // Only a full-size open asks the phone: previews of a long history would wake it
-            // for every expired picture scrolled past.
-            Err(first) if media.reuploadable && !preview => {
+            Err(first) if reupload && media.reuploadable => {
                 debug!(
                     "Media download for {message_id} failed ({first}); asking the phone to re-upload"
                 );
                 let direct_path = self
                     .reupload_media(
                         &client,
-                        &jid,
+                        jid,
                         message_id,
                         &stored.sender_jid,
                         stored.from_me,
-                        &media,
+                        media,
                     )
                     .await
                     .map_err(|e| GroupChatError::FetchFailed(format!("{first}; re-upload: {e}")))?;
@@ -992,7 +1036,7 @@ impl WhatsAppEngine {
                     .map_err(|e| GroupChatError::FetchFailed(e.to_string()))?
             }
             Err(e) => {
-                if preview {
+                if !reupload {
                     self.media_misses.lock().unwrap().insert(cache);
                 }
                 return Err(GroupChatError::FetchFailed(e.to_string()).into());
@@ -1004,7 +1048,40 @@ impl WhatsAppEngine {
         if let Err(e) = tokio::fs::write(&cache, &bytes).await {
             warn!("Could not cache media {message_id}: {e}");
         }
-        Ok((bytes, media.mime))
+        Ok(bytes)
+    }
+
+    /// A JPEG frame of a stored video, cut with ffmpeg from the cached video (downloaded for
+    /// it when needed; videos over [`VIDEO_PREVIEW_MAX_BYTES`] are not).
+    async fn video_frame(
+        &self,
+        jid: &Jid,
+        message_id: &str,
+        stored: &StoredMedia,
+        media: &StoredMediaRef,
+    ) -> Result<Vec<u8>> {
+        let chat = jid.to_string();
+        let frame = self.media_cache_path(&chat, message_id, "preview");
+        if let Ok(bytes) = tokio::fs::read(&frame).await {
+            return Ok(bytes);
+        }
+        if self.media_misses.lock().unwrap().contains(&frame) {
+            return Err(GroupChatError::FetchFailed("No preview frame".into()).into());
+        }
+        let result = async {
+            if media.length > VIDEO_PREVIEW_MAX_BYTES {
+                return Err(anyhow!("the video is too large to preview"));
+            }
+            self.fetch_media(jid, message_id, stored, media, false)
+                .await?;
+            let video = self.media_cache_path(&chat, message_id, media.cache_name);
+            extract_video_frame(&video, &frame).await
+        }
+        .await;
+        if result.is_err() {
+            self.media_misses.lock().unwrap().insert(frame);
+        }
+        result
     }
 
     /// Asks the phone to upload expired media again; returns the new CDN path.
@@ -1466,10 +1543,8 @@ struct StoredMediaRef {
 }
 
 impl StoredMediaRef {
-    /// The attachment of `message`, or with `preview` its preview picture: images and
-    /// stickers are their own preview, text messages the link preview image. Videos,
-    /// documents and audio have no downloadable preview beyond the embedded thumbnail.
-    fn of(message: &wa::Message, preview: bool) -> Option<Self> {
+    /// The photo, sticker, video, document or audio file of `message`.
+    fn attachment(message: &wa::Message) -> Option<Self> {
         use whatsapp_rust::download::MediaType;
         macro_rules! attachment {
             ($m:expr, $media_type:expr, $default_mime:expr) => {{
@@ -1497,23 +1572,6 @@ impl StoredMediaRef {
         if let Some(m) = message.sticker_message.as_option() {
             return attachment!(m, MediaType::Sticker, "image/webp");
         }
-        if preview {
-            let ext = message.extended_text_message.as_option()?;
-            return Some(Self {
-                direct_path: ext
-                    .thumbnail_direct_path
-                    .clone()
-                    .filter(|p| !p.is_empty())?,
-                media_key: ext.media_key.clone()?,
-                sha256: ext.thumbnail_sha256.clone()?,
-                enc_sha256: ext.thumbnail_enc_sha256.clone()?,
-                length: 0,
-                media_type: MediaType::LinkThumbnail,
-                mime: "image/jpeg".into(),
-                cache_name: "preview",
-                reuploadable: false,
-            });
-        }
         if let Some(m) = message.video_message.as_option() {
             return attachment!(m, MediaType::Video, "video/mp4");
         }
@@ -1524,6 +1582,25 @@ impl StoredMediaRef {
             return attachment!(m, MediaType::Audio, "audio/ogg");
         }
         None
+    }
+
+    /// The link preview image of a text message, when it is on the CDN.
+    fn link_thumbnail(message: &wa::Message) -> Option<Self> {
+        let ext = message.extended_text_message.as_option()?;
+        Some(Self {
+            direct_path: ext
+                .thumbnail_direct_path
+                .clone()
+                .filter(|p| !p.is_empty())?,
+            media_key: ext.media_key.clone()?,
+            sha256: ext.thumbnail_sha256.clone()?,
+            enc_sha256: ext.thumbnail_enc_sha256.clone()?,
+            length: 0,
+            media_type: whatsapp_rust::download::MediaType::LinkThumbnail,
+            mime: "image/jpeg".into(),
+            cache_name: "preview",
+            reuploadable: false,
+        })
     }
 
     async fn download(&self, client: &Client, direct_path: &str) -> Result<Vec<u8>> {
@@ -1541,6 +1618,45 @@ impl StoredMediaRef {
             .await
             .map_err(|e| anyhow!("{e}"))
     }
+}
+
+/// Videos up to this size are downloaded to cut a preview frame from them.
+const VIDEO_PREVIEW_MAX_BYTES: u64 = 32 * 1024 * 1024;
+
+/// Writes the first frame (half a second in, when the video is that long) of `video` to
+/// `frame` as a JPEG at most 640 px wide, and returns it. Needs `ffmpeg` on the PATH.
+async fn extract_video_frame(video: &Path, frame: &Path) -> Result<Vec<u8>> {
+    for seek in ["0.5", "0"] {
+        let mut cmd = tokio::process::Command::new("ffmpeg");
+        cmd.args(["-nostdin", "-y", "-loglevel", "error", "-ss", seek, "-i"])
+            .arg(video)
+            .args([
+                "-frames:v",
+                "1",
+                "-vf",
+                "scale='min(640,iw)':-2",
+                "-q:v",
+                "4",
+            ])
+            .args(["-f", "image2", "-c:v", "mjpeg", "-update", "1"])
+            .arg(frame)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .kill_on_drop(true);
+        let status = tokio::time::timeout(std::time::Duration::from_secs(15), cmd.status())
+            .await
+            .map_err(|_| anyhow!("ffmpeg timed out"))?
+            .map_err(|e| anyhow!("could not run ffmpeg: {e}"))?;
+        if status.success()
+            && let Ok(bytes) = tokio::fs::read(frame).await
+            && !bytes.is_empty()
+        {
+            return Ok(bytes);
+        }
+    }
+    let _ = tokio::fs::remove_file(frame).await;
+    Err(anyhow!("ffmpeg cut no frame"))
 }
 
 /// A message carrying nothing but sender-key distribution / context metadata.

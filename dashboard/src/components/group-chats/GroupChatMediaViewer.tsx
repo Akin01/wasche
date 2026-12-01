@@ -71,7 +71,11 @@ export default function GroupChatMediaViewer(props: {
                 <Match when={isVideo()}>
                   <video
                     src={src()}
-                    poster={props.message?.thumbnail ?? undefined}
+                    poster={
+                      props.message
+                        ? groupChatMediaUrl(props.chat, props.message.message_id, 'preview')
+                        : undefined
+                    }
                     controls
                     autoplay
                     playsinline
@@ -81,16 +85,6 @@ export default function GroupChatMediaViewer(props: {
                 </Match>
                 <Match when={true}>
                   <div class="relative max-w-full max-h-full flex items-center justify-center">
-                    <Show when={loaded() !== src() && props.message?.thumbnail}>
-                      {(thumb) => (
-                        <img
-                          src={thumb()}
-                          alt=""
-                          aria-hidden="true"
-                          class="absolute inset-0 w-full h-full object-contain blur-sm opacity-60"
-                        />
-                      )}
-                    </Show>
                     <Show when={loaded() !== src()}>
                       <span class="absolute inset-0 flex items-center justify-center text-text-muted">
                         <RefreshCw size={20} class="animate-spin" aria-label="Loading original" />
