@@ -24,7 +24,7 @@ import { sendBlockMessage } from './format';
 
 const TEXTAREA_ID = 'groupChatComposerInput';
 const TOOL_BTN =
-  'w-10 h-10 p-0! shrink-0 rounded-lg! flex items-center justify-center bg-[#202c33]! border! border-border-light! text-[#d1d7db]! hover:text-text-main! hover:bg-[#2a3942]! disabled:opacity-40 disabled:cursor-default cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-accent/70';
+  'w-10 h-10 p-0! shrink-0 rounded-lg! flex items-center justify-center bg-[#202c33]! border! border-border-light! text-[#d1d7db]! hover:text-text-main! hover:bg-[#2a3942]! disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-accent/70';
 
 const attachmentKind = (a: ModalAttachment) =>
   a.sendAs === 'document'
@@ -194,7 +194,7 @@ export default function GroupChatComposer(props: {
                         >
                           {att.fileName}
                         </p>
-                        <p class="max-sm:hidden font-mono text-[11px] text-text-muted truncate">
+                        <p class="max-sm:hidden tabular-nums text-[11px] text-text-muted truncate">
                           {attachmentKind(att)} · {formatBytes(att.fileSize)}
                         </p>
                       </div>
@@ -289,7 +289,7 @@ export default function GroupChatComposer(props: {
           />
           <button
             type="button"
-            class="btn-accent h-10! px-3.5! max-sm:w-10 max-sm:px-0! rounded-[10px]! text-xs! font-semibold! gap-1.5! shrink-0 cursor-pointer disabled:opacity-50 disabled:cursor-default outline-none focus-visible:ring-2 focus-visible:ring-accent/70"
+            class="btn-accent h-10! px-3.5! max-sm:w-10 max-sm:px-0! rounded-[10px]! text-xs! font-semibold! gap-1.5! shrink-0 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed outline-none focus-visible:ring-2 focus-visible:ring-accent/70"
             disabled={!canSend()}
             aria-label={sending() ? 'Sending' : `Send to ${props.title}`}
             onClick={send}

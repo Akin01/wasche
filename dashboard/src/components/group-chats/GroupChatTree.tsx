@@ -2,7 +2,6 @@ import { createMemo, createSignal, For, Show, type Component } from 'solid-js';
 import {
   Building2,
   ChevronDown,
-  ChevronsDownUp,
   Hash,
   Megaphone,
   PanelLeftClose,
@@ -71,7 +70,7 @@ const ROW_CLASS =
   'w-full flex items-center gap-2 h-10 min-[901px]:h-8 pr-2 rounded-lg text-[13px] min-[901px]:text-xs text-left cursor-pointer outline-none transition-colors focus-visible:ring-2 focus-visible:ring-accent/70';
 const INDENT = { 1: 'pl-2', 2: 'pl-6', 3: 'pl-11' } as const;
 const ICON_BTN =
-  'w-7 h-7 p-0! rounded-md! flex items-center justify-center border-none! bg-transparent! text-text-muted! hover:text-text-main! hover:bg-[#2a3942]! disabled:opacity-40 disabled:cursor-default disabled:hover:bg-transparent! cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-accent/70';
+  'w-7 h-7 p-0! rounded-md! flex items-center justify-center border-none! bg-transparent! text-text-muted! hover:text-text-main! hover:bg-[#2a3942]! disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-transparent! cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-accent/70';
 
 /**
  * Linked numbers and their WhatsApp group chats: number → group, with community sub-groups one
@@ -265,15 +264,6 @@ export default function GroupChatTree(props: {
     e.preventDefault();
   };
 
-  const collapseAll = () =>
-    setCollapsedPersisted(
-      new Set(
-        allRows()
-          .filter((r) => r.expandable)
-          .map((r) => r.key)
-      )
-    );
-
   const refresh = () => fetchGroupChats(true);
   const refreshTitle = () =>
     anyConnected() ? 'Refresh group chats from WhatsApp' : 'No linked number is connected';
@@ -299,8 +289,8 @@ export default function GroupChatTree(props: {
       class={`card p-2.5 flex flex-col min-h-0 max-[900px]:bg-transparent! max-[900px]:border-none! max-[900px]:p-0 ${props.class ?? ''}`}
     >
       <div class="max-[900px]:hidden flex items-center justify-between gap-2 pl-1.5 pb-2">
-        <h2 id="group-chat-tree-label" class="text-xs font-semibold text-text-main">
-          Linked Numbers &amp; Groups
+        <h2 id="group-chat-tree-label" class="text-xs font-semibold text-text-main truncate">
+          Groups by number
         </h2>
         <div class="flex items-center gap-0.5">
           <button
@@ -312,15 +302,6 @@ export default function GroupChatTree(props: {
             onClick={refresh}
           >
             <RefreshCw size={14} class={groupChatsRefreshing() ? 'animate-spin' : ''} />
-          </button>
-          <button
-            type="button"
-            class={ICON_BTN}
-            aria-label="Collapse all"
-            title="Collapse all"
-            onClick={collapseAll}
-          >
-            <ChevronsDownUp size={14} />
           </button>
           <Show when={props.onCollapse}>
             {(collapse) => (
@@ -343,7 +324,7 @@ export default function GroupChatTree(props: {
         {searchField}
         <button
           type="button"
-          class="min-[901px]:hidden! w-10 h-10 p-0! shrink-0 rounded-[10px]! flex items-center justify-center bg-card! border! border-border-light! text-text-muted! hover:text-text-main! disabled:opacity-40 cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-accent/70"
+          class="min-[901px]:hidden! w-10 h-10 p-0! shrink-0 rounded-[10px]! flex items-center justify-center bg-card! border! border-border-light! text-text-muted! hover:text-text-main! disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-accent/70"
           aria-label={refreshTitle()}
           title={refreshTitle()}
           disabled={!anyConnected() || groupChatsRefreshing()}
@@ -458,7 +439,7 @@ export default function GroupChatTree(props: {
                                     : a().id}
                               </span>
                               <span
-                                class="font-mono font-normal tabular-nums text-[11px] text-text-muted"
+                                class="font-normal tabular-nums text-[11px] text-text-muted"
                                 title={`${a().count} group chat${a().count === 1 ? '' : 's'}`}
                               >
                                 {a().count}
@@ -489,7 +470,7 @@ export default function GroupChatTree(props: {
                                 <span class="flex-1 min-w-0 truncate">{groupTitle(g())}</span>
                                 <Show when={g().participant_count !== null}>
                                   <span
-                                    class="font-mono font-normal tabular-nums text-[11px] text-text-muted"
+                                    class="font-normal tabular-nums text-[11px] text-text-muted"
                                     title={`${g().participant_count} members`}
                                   >
                                     {g().participant_count}

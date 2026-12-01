@@ -49,7 +49,8 @@ export const ROLE_BADGE: Record<GroupChatRole | 'you' | 'offline' | 'left', stri
   admin: `${BADGE} bg-accent-dim text-accent-hover`,
   member: `${BADGE} bg-[#202c33] text-[#d1d7db]`,
   you: `${BADGE} bg-info-dim text-info`,
-  offline: `${BADGE} bg-danger-dim text-danger`,
+  // Lighter than --color-danger, which is 4.14:1 on its own dim background; this is 5.35:1.
+  offline: `${BADGE} bg-danger-dim text-[#ff7a87]`,
   left: `${BADGE} bg-[#202c33] text-text-muted`
 };
 

@@ -4,15 +4,19 @@ import type { GroupChatDetail, GroupParticipant } from '../types';
 import { MaskedPhone } from '../MaskedPhone';
 import { initials, phoneLabel, ROLE_BADGE, ROLE_LABEL } from './format';
 
-/** Participants table: owner and admins first (server order), filterable by name or number. */
+/** Members table: owner and admins first (server order), filterable by name or number. */
 export default function GroupChatMembers(props: {
   detail: GroupChatDetail | null;
   filter: string;
 }) {
   const name = (p: GroupParticipant) =>
     p.is_self
-      ? `${props.detail?.account_id} (This Number)`
+      ? (props.detail?.account_id ?? null)
       : p.display_name || (p.phone_number ? null : p.jid.split('@')[0]);
+  /** The JID is the phone number with a domain: showing both says the same thing twice. */
+  const jidIsPhone = (p: GroupParticipant) =>
+    !!p.phone_number &&
+    p.jid.split('@')[0].replace(/\D/g, '') === p.phone_number.replace(/\D/g, '');
 
   const shown = createMemo(() => {
     const all = props.detail?.participants ?? [];
@@ -45,7 +49,7 @@ export default function GroupChatMembers(props: {
               <thead class="sticky top-0 z-10 bg-card max-[900px]:sr-only">
                 <tr>
                   <th class="px-5 py-2.5 text-[11px] font-bold uppercase tracking-wide text-text-muted border-b border-border">
-                    Participant
+                    Member
                   </th>
                   <th class="w-40 px-5 py-2.5 text-[11px] font-bold uppercase tracking-wide text-text-muted border-b border-border text-right">
                     Role
@@ -59,7 +63,7 @@ export default function GroupChatMembers(props: {
                     <tr>
                       <td colspan="2" class="px-5 py-10 text-center text-xs text-text-muted">
                         {detail().participants.length === 0
-                          ? 'No participants stored for this group yet.'
+                          ? 'No members stored for this group yet.'
                           : `No members match “${props.filter.trim()}”.`}
                       </td>
                     </tr>
@@ -67,6 +71,9 @@ export default function GroupChatMembers(props: {
                 >
                   {(p) => {
                     const label = name(p);
+                    const named = p.is_self || !!p.display_name;
+                    const phoneLine = named && !!p.phone_number;
+                    const jidLine = !jidIsPhone(p) && (named || !!p.phone_number);
                     return (
                       <tr class="border-b border-border hover:bg-white/[0.02]">
                         <td class="px-5 py-2.5 max-[900px]:px-3">
@@ -88,15 +95,21 @@ export default function GroupChatMembers(props: {
                                   {label}
                                 </Show>
                               </p>
-                              <p class="font-mono text-[11px] leading-[14px] text-text-muted truncate">
-                                <Show when={p.phone_number}>
-                                  {(phone) => <MaskedPhone value={phoneLabel(phone())} />}
-                                </Show>
-                                <span class={p.phone_number ? 'max-[900px]:hidden' : ''}>
-                                  <Show when={p.phone_number}>{' · '}</Show>
-                                  <MaskedPhone value={p.jid} />
-                                </span>
-                              </p>
+                              <Show when={phoneLine || jidLine}>
+                                <p class="text-[11px] leading-[14px] text-text-muted truncate tabular-nums">
+                                  <Show when={phoneLine}>
+                                    <MaskedPhone value={phoneLabel(p.phone_number!)} />
+                                  </Show>
+                                  <Show when={jidLine}>
+                                    <span class={phoneLine ? 'max-[900px]:hidden' : ''}>
+                                      <Show when={phoneLine}>{' · '}</Show>
+                                      <span class="font-mono">
+                                        <MaskedPhone value={p.jid} />
+                                      </span>
+                                    </span>
+                                  </Show>
+                                </p>
+                              </Show>
                             </div>
                           </div>
                         </td>
@@ -118,11 +131,12 @@ export default function GroupChatMembers(props: {
             </table>
           </div>
           <div class="max-[900px]:hidden flex items-center justify-between gap-3 px-5 py-3 border-t border-border text-[11px] text-text-muted">
-            <span>
-              Showing {shown().length} of {detail().participants.length} participants (admins sorted
-              first)
+            <span class="tabular-nums">
+              <Show when={props.filter.trim()}>
+                {shown().length} of {detail().participants.length} members
+              </Show>
             </span>
-            <span class="font-mono max-[1180px]:hidden">Click any masked phone to reveal</span>
+            <span class="max-[1180px]:hidden">Select a masked number to reveal it</span>
           </div>
         </>
       )}

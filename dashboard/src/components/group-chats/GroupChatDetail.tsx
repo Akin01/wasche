@@ -40,7 +40,7 @@ function GroupAvatar(props: { chat: GroupChatRef; name: string }) {
 }
 
 const HEADER_ICON_BTN =
-  'w-10 h-10 p-0! shrink-0 rounded-lg! flex items-center justify-center bg-[#202c33]! border! border-border-light! text-[#d1d7db]! hover:text-text-main! hover:bg-[#2a3942]! disabled:opacity-40 disabled:cursor-default cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-accent/70';
+  'w-10 h-10 p-0! shrink-0 rounded-lg! flex items-center justify-center bg-[#202c33]! border! border-border-light! text-[#d1d7db]! hover:text-text-main! hover:bg-[#2a3942]! disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-accent/70';
 
 /** The open group: header, Chat / Members / Info tabs and the composer. */
 export default function GroupChatDetail(props: { chat: GroupChatRef; class?: string }) {
@@ -134,7 +134,7 @@ export default function GroupChatDetail(props: { chat: GroupChatRef; class?: str
               <span class={`${ROLE_BADGE.offline} shrink-0`}>Offline</span>
             </Show>
           </div>
-          <p class="font-mono text-[11px] leading-[14px] text-text-muted truncate mt-[3px]">
+          <p class="text-[11px] leading-[14px] text-text-muted truncate mt-[3px] tabular-nums">
             {props.chat.accountId}
             <Show when={memberCount() !== null}>
               {' · '}
@@ -142,7 +142,7 @@ export default function GroupChatDetail(props: { chat: GroupChatRef; class?: str
             </Show>
             <span class="max-[900px]:hidden" title={props.chat.jid}>
               {' · '}
-              {props.chat.jid}
+              <span class="font-mono">{props.chat.jid}</span>
             </span>
           </p>
         </div>
@@ -182,33 +182,19 @@ export default function GroupChatDetail(props: { chat: GroupChatRef; class?: str
           onChange={setTab}
         />
         <Switch>
-          <Match when={tab() === 'chat'}>
-            <span
-              class="max-sm:hidden font-mono text-[11px] text-text-muted whitespace-nowrap max-[900px]:font-sans max-[900px]:font-bold max-[900px]:text-info"
-              title="Messages are stored as they arrive; older ones can be requested from the linked phone"
-            >
-              Local archive
-              <span class="max-[900px]:hidden"> · Live + on-demand PDO</span>
-            </span>
-          </Match>
           <Match when={tab() === 'members'}>
-            <div class="max-[900px]:hidden flex items-center gap-3 min-w-0">
-              <span class="text-[11px] text-text-muted whitespace-nowrap max-[1180px]:hidden">
-                Sorted: Admins first · {memberCount() ?? 0} participants
-              </span>
-              {memberSearch('w-56')}
-            </div>
+            <div class="max-[900px]:hidden min-w-0">{memberSearch('w-56')}</div>
           </Match>
           <Match when={tab() === 'info' && parent()}>
             {(p) => (
               <button
                 type="button"
-                class="max-sm:hidden! p-0! border-none! bg-transparent! text-[11px]! font-bold! text-info! hover:underline disabled:no-underline disabled:cursor-default truncate cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-accent/70 rounded"
+                class="max-sm:hidden! p-0! border-none! bg-transparent! text-[11px]! font-bold! text-info! hover:underline disabled:no-underline disabled:cursor-not-allowed truncate cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-accent/70 rounded"
                 disabled={!p().listed}
                 title={p().listed ? 'Open the community' : undefined}
                 onClick={() => selectGroupChat({ accountId: props.chat.accountId, jid: p().jid })}
               >
-                Parent: {p().name}
+                Community: {p().name}
               </button>
             )}
           </Match>
@@ -252,9 +238,6 @@ export default function GroupChatDetail(props: { chat: GroupChatRef; class?: str
           <div role="tabpanel" aria-label="Members" class="flex-1 min-h-0 flex flex-col">
             <div class="min-[901px]:hidden flex items-center gap-3 px-3 py-3 border-b border-border">
               {memberSearch('flex-1')}
-              <span class="font-mono text-[11px] text-text-muted whitespace-nowrap">
-                {memberCount() ?? 0} total
-              </span>
             </div>
             <GroupChatMembers detail={detail()} filter={memberFilter()} />
           </div>

@@ -31,14 +31,36 @@ const store = (key: string, value: string) => {
   } catch {}
 };
 
+export interface ResizablePanel {
+  min: number;
+  /** Current maximum width, after leaving `contentMin` for the content. */
+  max: () => number;
+  /** Panel width, clamped to the room available. */
+  width: () => number;
+  /** Width of the slot holding rail and panel: the rail, or the panel plus the handle. */
+  slotWidth: () => number;
+  collapsed: () => boolean;
+  setCollapsed: (collapsed: boolean) => void;
+  /** True while the slot animates between rail and panel; both layers render meanwhile. */
+  animating: () => boolean;
+  resizing: () => boolean;
+  /** True in the side-by-side layout (`wideQuery`). */
+  wide: () => boolean;
+  startResize: (e: PointerEvent) => void;
+  onResizeKey: (e: KeyboardEvent) => void;
+  containerRef: (el: HTMLElement) => void;
+  panelRef: (el: HTMLElement) => void;
+  railToggleRef: (el: HTMLElement) => void;
+}
+
 /**
  * A side panel beside the page content: drag or arrow-key resizable, collapsible to a rail, with
  * width and collapsed state persisted across reloads. Markup stays with the page; bind
  * `containerRef` to the element holding panel and content, `panelRef` / `railToggleRef` to the
- * panel and the rail's expand button, `startResize` / `onResizeKey` to the separator, and mark
- * the panel's collapse button with `data-panel-collapse` so focus returns to it on expand.
+ * panel and the rail's expand button, render `PanelResizeHandle` beside the panel, and mark the
+ * panel's collapse button with `data-panel-collapse` so focus returns to it on expand.
  */
-export function createResizablePanel(opts: ResizablePanelOptions) {
+export function createResizablePanel(opts: ResizablePanelOptions): ResizablePanel {
   let container: HTMLElement | undefined;
   let panel: HTMLElement | undefined;
   let railToggle: HTMLElement | undefined;
@@ -164,23 +186,18 @@ export function createResizablePanel(opts: ResizablePanelOptions) {
 
   return {
     min: opts.min,
-    /** Current maximum width, after leaving `contentMin` for the content. */
     max,
-    /** Panel width, clamped to the room available. */
     width,
-    /** Width of the slot holding rail and panel: the rail, or the panel plus the handle. */
     slotWidth: () => (collapsed() ? RAIL_SLOT : width() + 16),
     collapsed,
     setCollapsed,
-    /** True while the slot animates between rail and panel; both layers render meanwhile. */
     animating,
     resizing,
-    /** True in the side-by-side layout (`wideQuery`). */
     wide,
     startResize,
     onResizeKey,
-    containerRef: (el: HTMLElement) => (container = el),
-    panelRef: (el: HTMLElement) => (panel = el),
-    railToggleRef: (el: HTMLElement) => (railToggle = el)
+    containerRef: (el) => (container = el),
+    panelRef: (el) => (panel = el),
+    railToggleRef: (el) => (railToggle = el)
   };
 }

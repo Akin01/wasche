@@ -32,6 +32,7 @@ import { groupChipStyle, groupColor } from './groups';
 import GroupTree from './GroupTree';
 import DeviceTree, { type DeviceItem } from './DeviceTree';
 import { createResizablePanel } from './resizablePanel';
+import PanelResizeHandle from './PanelResizeHandle';
 import {
   Users,
   Search,
@@ -409,29 +410,12 @@ export default function ContactsView() {
                 </div>
               </aside>
 
-              {/* Resize handle: drag, or focus it and use arrow keys (Shift for bigger steps). */}
-              <div
-                role="separator"
-                tabindex="0"
-                aria-orientation="vertical"
-                aria-label="Resize groups panel"
-                aria-controls="contacts-group-panel"
-                aria-valuemin={panel.min}
-                aria-valuemax={panel.max()}
-                aria-valuenow={panel.width()}
-                title="Drag to resize, double-click to reset"
-                class="group/handle hidden lg:flex w-4 shrink-0 self-stretch justify-center cursor-col-resize outline-none touch-none"
-                onPointerDown={panel.startResize}
-                onKeyDown={panel.onResizeKey}
-              >
-                <span
-                  class={`w-0.5 h-full rounded-full transition-colors ${
-                    panel.resizing()
-                      ? 'bg-accent'
-                      : 'bg-transparent group-hover/handle:bg-border-light group-focus-visible/handle:bg-accent'
-                  }`}
-                />
-              </div>
+              <PanelResizeHandle
+                panel={panel}
+                label="Resize groups panel"
+                controls="contacts-group-panel"
+                class="hidden lg:flex"
+              />
             </div>
           </Show>
         </div>

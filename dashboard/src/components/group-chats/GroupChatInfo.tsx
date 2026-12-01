@@ -82,14 +82,7 @@ export default function GroupChatInfo(props: { detail: GroupChatDetail | null })
                     'Creator',
                     person(d().creator_name, d().creator_phone, d().creator) ?? 'Unknown'
                   ],
-                  [
-                    'Created At',
-                    d().creation_time ? formatDateTime(d().creation_time!) : 'Unknown'
-                  ],
-                  [
-                    'Members',
-                    `${d().participants.length || (d().participant_count ?? 0)} participants`
-                  ]
+                  ['Created', d().creation_time ? formatDateTime(d().creation_time!) : 'Unknown']
                 ]}
               />
             </section>
@@ -100,9 +93,9 @@ export default function GroupChatInfo(props: { detail: GroupChatDetail | null })
               </h3>
               <Rows
                 rows={[
-                  ['Announcement', d().is_announcement ? 'On (Admins only)' : 'Off (All members)'],
-                  ['Locked info', d().is_locked ? 'Enabled (Admins)' : 'Off (All members)'],
-                  ['Disappearing', formatDisappearing(d().ephemeral_secs)],
+                  ['Who can send messages', d().is_announcement ? 'Only admins' : 'Everyone'],
+                  ['Who can edit group info', d().is_locked ? 'Only admins' : 'Everyone'],
+                  ['Disappearing messages', formatDisappearing(d().ephemeral_secs)],
                   [
                     'Your role',
                     d().left_at

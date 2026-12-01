@@ -114,7 +114,8 @@ function QuotedBlock(props: { m: ChatMessage; onJump: () => void }) {
 /**
  * Photo, video or sticker preview; clicking a photo or video opens it full size. The embedded
  * thumbnail is a tiny placeholder that blurs when stretched, so the daemon serves the real
- * picture (a frame for videos) and a neutral tile shows until it arrives.
+ * picture (a frame for videos). One fixed box holds the loading tile, the picture and the
+ * failed tile, so a preview that finishes loading never moves the messages around it.
  */
 function VisualPreview(props: { m: ChatMessage; actions: RowActions }) {
   const m = () => props.m;
@@ -122,15 +123,15 @@ function VisualPreview(props: { m: ChatMessage; actions: RowActions }) {
   const [state, setState] = createSignal<'loading' | 'loaded' | 'failed'>('loading');
   const sticker = () => m().kind === 'sticker';
   const label = () => (m().kind === 'video' ? 'Play video' : 'Open photo');
-  const size = () =>
+  const box = () =>
     sticker()
       ? 'w-28 h-28'
-      : 'w-[260px] max-w-full h-[146px] rounded-lg border border-border-light';
+      : 'w-[260px] max-w-full aspect-[4/3] rounded-lg border border-border-light overflow-hidden bg-[#202c33]';
   const visual = () => (
-    <span class="relative block">
+    <span class={`relative block ${box()}`}>
       <Show when={state() !== 'loaded'}>
         <span
-          class={`${size()} bg-[#202c33] flex items-center justify-center text-text-muted ${
+          class={`absolute inset-0 flex items-center justify-center text-text-muted ${
             state() === 'loading' ? 'animate-pulse' : ''
           }`}
         >
@@ -145,11 +146,9 @@ function VisualPreview(props: { m: ChatMessage; actions: RowActions }) {
           alt={sticker() ? 'Sticker' : `${KIND_LABEL[m().kind] ?? 'Media'} preview`}
           loading="lazy"
           decoding="async"
-          class={`${
-            sticker()
-              ? 'w-28 h-28 object-contain'
-              : 'w-[260px] max-w-full max-h-64 object-cover rounded-lg border border-border-light'
-          } ${state() === 'loaded' ? '' : 'absolute inset-0 opacity-0'}`}
+          class={`absolute inset-0 w-full h-full transition-opacity duration-150 ${
+            sticker() ? 'object-contain' : 'object-cover'
+          } ${state() === 'loaded' ? 'opacity-100' : 'opacity-0'}`}
           onLoad={() => setState('loaded')}
           onError={() => setState('failed')}
         />
@@ -215,7 +214,7 @@ function MediaBlock(props: { m: ChatMessage; actions: RowActions }) {
               src={src()}
               alt="Document preview"
               loading="lazy"
-              class="w-[260px] max-w-full max-h-64 object-cover rounded-lg border border-border-light"
+              class="w-[260px] max-w-full aspect-[4/3] object-cover object-top rounded-lg border border-border-light"
             />
           )}
         </Show>
@@ -226,9 +225,6 @@ function MediaBlock(props: { m: ChatMessage; actions: RowActions }) {
         <audio src={mediaUrl()} controls preload="none" class="w-[260px] max-w-full h-9" />
       </Match>
       <Match when={true}>
-        <Show when={props.m.kind !== 'sticker'}>
-          <span class={chipClass}>{chip}</span>
-        </Show>
         <VisualPreview m={props.m} actions={props.actions} />
       </Match>
     </Switch>
@@ -350,7 +346,7 @@ function ReactionChips(props: { chips: ReactionChip[] }) {
           >
             <span aria-hidden="true">{chip.emoji}</span>
             <Show when={chip.names.length > 1}>
-              <span aria-hidden="true" class="text-[11px] font-mono text-text-muted">
+              <span aria-hidden="true" class="text-[11px] tabular-nums text-text-muted">
                 {chip.names.length}
               </span>
             </Show>
@@ -386,7 +382,9 @@ function MessageRow(props: {
                 <Show
                   when={name()}
                   fallback={
-                    <span class={`font-semibold font-mono text-[11px] ${senderColor(colorKey())}`}>
+                    <span
+                      class={`font-semibold tabular-nums text-[11px] ${senderColor(colorKey())}`}
+                    >
                       <MaskedPhone value={phoneLabel(m().sender_phone || '')} />
                     </span>
                   }
@@ -394,7 +392,7 @@ function MessageRow(props: {
                   <span class={`font-semibold truncate ${senderColor(colorKey())}`}>{name()}</span>
                   <Show when={m().sender_phone}>
                     {(phone) => (
-                      <span class="font-mono text-[11px] leading-[14px] text-text-muted whitespace-nowrap">
+                      <span class="tabular-nums text-[11px] leading-[14px] text-text-muted whitespace-nowrap">
                         <MaskedPhone value={phoneLabel(phone())} />
                       </span>
                     )}
@@ -414,15 +412,18 @@ function MessageRow(props: {
             <div class="flex items-end gap-3 min-w-0">
               <p
                 class={`flex-1 min-w-0 text-[13px] leading-[18px] whitespace-pre-wrap break-words ${
-                  m().kind === 'other' ? 'italic text-text-muted' : 'text-text-main'
+                  m().kind === 'other' && !m().body ? 'italic text-text-muted' : 'text-text-main'
                 }`}
               >
-                <Show when={m().kind !== 'other'} fallback="Unsupported message type">
-                  <Linkified text={m().body ?? ''} />
+                <Show when={m().kind === 'other'} fallback={<Linkified text={m().body ?? ''} />}>
+                  {m().body ?? "This type of message can't be shown here."}
+                  <span class="block mt-0.5 text-[11px] italic text-text-muted">
+                    Open it in WhatsApp on the phone.
+                  </span>
                 </Show>
               </p>
               <span
-                class={`shrink-0 flex items-center gap-1 font-mono text-[11px] leading-[14px] ${
+                class={`shrink-0 flex items-center gap-1 tabular-nums text-[11px] leading-[14px] ${
                   m().from_me ? 'text-[#d1d7db]' : 'text-text-muted'
                 }`}
               >
@@ -630,7 +631,7 @@ export default function GroupChatMessages(props: { chat: GroupChatRef }) {
         return s.reason === 'complete'
           ? 'This is the start of the group history.'
           : s.reason === 'no_access'
-            ? 'Your phone keeps the older messages of this group to itself.'
+            ? "Your phone didn't share older messages for this group."
             : 'The phone sent no older messages this time. Try again later.';
       case 'error':
         return `Could not request history: ${s.message}`;
@@ -678,7 +679,7 @@ export default function GroupChatMessages(props: { chat: GroupChatRef }) {
                 <div class="flex items-center gap-1 px-2.5 py-1 rounded-full bg-card border border-border">
                   <button
                     type="button"
-                    class="h-6 px-1.5! gap-1! border-none! bg-transparent! text-[11px]! font-bold! text-[#d1d7db]! hover:text-text-main! disabled:opacity-50 disabled:cursor-default cursor-pointer rounded-md! outline-none focus-visible:ring-2 focus-visible:ring-accent/70"
+                    class="h-6 px-1.5! gap-1! border-none! bg-transparent! text-[11px]! font-bold! text-[#d1d7db]! hover:text-text-main! disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer rounded-md! outline-none focus-visible:ring-2 focus-visible:ring-accent/70"
                     disabled={!groupChatHasMore() || groupChatOlderLoading()}
                     title={
                       groupChatHasMore()
@@ -697,7 +698,7 @@ export default function GroupChatMessages(props: { chat: GroupChatRef }) {
                   </span>
                   <button
                     type="button"
-                    class="h-6 px-1.5! gap-1! border-none! bg-transparent! text-[11px]! font-bold! text-info! hover:text-[#7fd0f2]! disabled:opacity-70 disabled:cursor-default cursor-pointer rounded-md! outline-none focus-visible:ring-2 focus-visible:ring-accent/70"
+                    class="h-6 px-1.5! gap-1! border-none! bg-transparent! text-[11px]! font-bold! text-info! hover:text-[#7fd0f2]! disabled:opacity-70 disabled:cursor-not-allowed cursor-pointer rounded-md! outline-none focus-visible:ring-2 focus-visible:ring-accent/70"
                     disabled={syncBusy() || !accountOnline()}
                     title="Ask the linked phone for older messages of this group"
                     onClick={requestGroupChatHistorySync}

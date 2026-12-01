@@ -11,6 +11,7 @@ import {
 } from '../store';
 import { getAccountStatusState } from '../types';
 import { createResizablePanel } from '../resizablePanel';
+import PanelResizeHandle from '../PanelResizeHandle';
 import { groupTitle } from './format';
 import GroupChatTree from './GroupChatTree';
 import GroupChatDetail from './GroupChatDetail';
@@ -96,29 +97,12 @@ export default function GroupChatsView() {
               onCollapse={() => panel.setCollapsed(true)}
             />
 
-            {/* Resize handle: drag, or focus it and use arrow keys (Shift for bigger steps). */}
-            <div
-              role="separator"
-              tabindex="0"
-              aria-orientation="vertical"
-              aria-label="Resize group list"
-              aria-controls="group-chat-panel"
-              aria-valuemin={panel.min}
-              aria-valuemax={panel.max()}
-              aria-valuenow={panel.width()}
-              title="Drag to resize, double-click to reset"
-              class="group/handle hidden min-[901px]:flex w-4 shrink-0 self-stretch justify-center cursor-col-resize outline-none touch-none"
-              onPointerDown={panel.startResize}
-              onKeyDown={panel.onResizeKey}
-            >
-              <span
-                class={`w-0.5 h-full rounded-full transition-colors ${
-                  panel.resizing()
-                    ? 'bg-accent'
-                    : 'bg-transparent group-hover/handle:bg-border-light group-focus-visible/handle:bg-accent'
-                }`}
-              />
-            </div>
+            <PanelResizeHandle
+              panel={panel}
+              label="Resize group list"
+              controls="group-chat-panel"
+              class="hidden min-[901px]:flex"
+            />
           </div>
         </Show>
       </div>
@@ -161,7 +145,7 @@ export default function GroupChatsView() {
                       </p>
                       <button
                         type="button"
-                        class="btn-secondary h-8 px-3 text-xs font-medium rounded-lg cursor-pointer inline-flex items-center gap-1.5 disabled:opacity-50 disabled:cursor-default"
+                        class="btn-secondary h-8 px-3 text-xs font-medium rounded-lg cursor-pointer inline-flex items-center gap-1.5 disabled:opacity-50 disabled:cursor-not-allowed"
                         disabled={!anyConnected() || groupChatsRefreshing()}
                         onClick={() => fetchGroupChats(true)}
                       >

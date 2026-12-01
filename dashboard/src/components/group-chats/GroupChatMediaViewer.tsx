@@ -32,19 +32,21 @@ export default function GroupChatMediaViewer(props: {
                 <Dialog.Title class="m-0 text-sm font-semibold text-text-main truncate">
                   {props.sender}
                 </Dialog.Title>
-                <Dialog.Description class="m-0 text-xs text-text-muted font-mono">
+                <Dialog.Description class="m-0 text-xs text-text-muted tabular-nums">
                   <Show when={props.message}>{(m) => formatTime(m().timestamp_ms)}</Show>
                 </Dialog.Description>
               </div>
-              <a
-                href={src()}
-                download
-                aria-label="Download original"
-                title="Download original"
-                class="focus-ring w-9 h-9 shrink-0 rounded-full flex items-center justify-center text-[#d1d7db] hover:text-text-main hover:bg-white/10 transition-colors"
-              >
-                <Download size={18} />
-              </a>
+              <Show when={failed() !== src()}>
+                <a
+                  href={src()}
+                  download
+                  aria-label="Download original"
+                  title="Download original"
+                  class="focus-ring w-9 h-9 shrink-0 rounded-full flex items-center justify-center text-[#d1d7db] hover:text-text-main hover:bg-white/10 transition-colors"
+                >
+                  <Download size={18} />
+                </a>
+              </Show>
               <Dialog.CloseButton
                 aria-label="Close preview"
                 class="focus-ring w-9 h-9 shrink-0 rounded-full flex items-center justify-center text-[#d1d7db] hover:text-text-main hover:bg-white/10 transition-colors cursor-pointer border-none! bg-transparent! p-0!"
@@ -61,10 +63,11 @@ export default function GroupChatMediaViewer(props: {
                 <Match when={failed() === src()}>
                   <div role="alert" class="max-w-xs text-center space-y-2 px-4">
                     <AlertTriangle size={22} class="mx-auto text-warning" />
-                    <p class="text-sm text-text-main">Couldn't load the original.</p>
+                    <p class="text-sm text-text-main">This file isn't available here.</p>
                     <p class="text-xs text-text-muted leading-relaxed">
-                      WhatsApp may have removed it from its servers and the phone didn't upload it
-                      again. Keep the phone online and try later.
+                      WhatsApp no longer has it on its servers, and the phone didn't send it again.
+                      If the phone was offline, try again once it is online; otherwise open it in
+                      WhatsApp on the phone.
                     </p>
                   </div>
                 </Match>
