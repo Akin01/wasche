@@ -1,6 +1,6 @@
 # MCP Tools Reference
 
-Wasche exposes **48 [Model Context Protocol](https://modelcontextprotocol.io) tools** across 8 categories. The `wasche` MCP process is a bridge: it forwards every call to the background daemon's REST API (starting the daemon when none runs), so all agents and sessions share one daemon, its SQLite archive and its WhatsApp engines.
+Wasche exposes **52 [Model Context Protocol](https://modelcontextprotocol.io) tools** across 9 categories. The `wasche` MCP process is a bridge: it forwards every call to the background daemon's REST API (starting the daemon when none runs), so all agents and sessions share one daemon, its SQLite archive and its WhatsApp engines.
 
 The tools are defined in [`src/mcp.rs`](../src/mcp.rs), and their parameter descriptions come from the schemas there.
 
@@ -20,6 +20,7 @@ Parameter notation:
 6. [Execution Runs & Delivery Logs](#6-execution-runs--delivery-logs-3-tools) (3)
 7. [Dashboard & Monitoring](#7-dashboard--monitoring-1-tool) (1)
 8. [Contact Groups & Spreadsheet Import](#8-contact-groups--spreadsheet-import-9-tools) (9)
+9. [WhatsApp Group Chats](#9-whatsapp-group-chats-4-tools) (4)
 
 ## 1. Account & Connection Lifecycle (9 Tools)
 
@@ -39,9 +40,11 @@ Parameter notation:
 
 | Tool Name | Parameters | Description |
 | :--- | :--- | :--- |
-| `whatsapp_send_direct` | `recipient`, `message?`, `attachment_path?`, `send_as?`, `account_id?` | Sends an immediate 1:1 message, inline media, or document attachment to a phone number or WhatsApp JID. |
-| `whatsapp_send_media` | `recipient`, `file_path`, `caption?`, `account_id?` | Sends an inline photo, video, or audio file (compressed by WhatsApp, max 16MB) with optional caption. |
-| `whatsapp_send_document` | `recipient`, `file_path`, `caption?`, `file_name?`, `account_id?` | Sends an uncompressed document or raw file (PDF, spreadsheet, raw 4K video/photo up to 100MB) with optional caption. |
+| `whatsapp_send_direct` | `recipient`, `message?`, `attachment_path?`, `send_as?`, `account_id?` | Sends an immediate message, inline media, or document attachment to a phone number, WhatsApp JID, or group chat JID (`…@g.us`) from `whatsapp_list_group_chats`. |
+| `whatsapp_send_media` | `recipient`, `file_path`, `caption?`, `account_id?` | Sends an inline photo, video, or audio file (compressed by WhatsApp, max 16MB) with optional caption. `recipient` accepts a group chat JID. |
+| `whatsapp_send_document` | `recipient`, `file_path`, `caption?`, `file_name?`, `account_id?` | Sends an uncompressed document or raw file (PDF, spreadsheet, raw 4K video/photo up to 100MB) with optional caption. `recipient` accepts a group chat JID. |
+
+Sending to a group chat is refused when the account is offline, has left the group, is not a participant, or is a plain member of an announcement-only group. A sent group message is stored in the group's local chat history right away.
 
 ## 3. Contacts & Address Book (5 Tools)
 
@@ -108,3 +111,14 @@ Parameter notation:
 | `whatsapp_delete_contacts` | `contacts` | Deletes contacts (JIDs, contact IDs, or phone numbers) from the contacts archive with their account links and group memberships. Queued campaign recipients are kept. |
 | `whatsapp_import_contacts` | `file_path?` \| `contacts?`, `phone_column?`, `name_column?`, `default_country_code?`, `account_id?`, `group_id?` \| `group_name?` \| `new_group_name?` | Imports contacts from a `.csv` / `.xlsx` / `.xls` file or an inline list, optionally linking them to an account and adding them to an existing or new group. |
 | `whatsapp_import_campaign_recipients` | `campaign_id`, `file_path`, `phone_column?`, `name_column?`, `default_country_code?` | Imports campaign recipients from a spreadsheet. Extra columns become template variables using their snake_case header (`Invoice No` → `{invoice_no}`). |
+
+## 9. WhatsApp Group Chats (4 Tools)
+
+WhatsApp group chats (`…@g.us`) per linked number. These are not the Contact Groups of section 8, which are your own contact segments. The group list, metadata, members, and message history are cached in the local archive; history covers messages received while Wasche is linked, plus older messages synced from the phone on demand.
+
+| Tool Name | Parameters | Description |
+| :--- | :--- | :--- |
+| `whatsapp_list_group_chats` | `account_id?`, `query?`, `refresh?` | Lists the group chats of one account (or every account when omitted): `jid`, subject, member count, community parent / sub-group, own role, `left_at`, last message time, and stored message count. `refresh` lists the groups from WhatsApp first (connected accounts only). |
+| `whatsapp_get_group_chat` | `account_id?`, `group_jid`, `refresh?` | Returns a group chat's metadata (description with owner and date, creator, creation time, announcement / locked / disappearing-message settings, parent community) and members with roles and contact names, plus whether this number can send to it. Fetched from WhatsApp when the cache is missing or older than 10 minutes; served from the cache while the account is offline. |
+| `whatsapp_get_group_messages` | `account_id?`, `group_jid`, `before_ms?`, `limit?` | Reads the stored chat history, newest first (`limit` 1–200, default 50). Page backwards with `before_ms` set to the oldest `timestamp_ms` of the previous page while `has_more` is true. |
+| `whatsapp_sync_group_history` | `account_id?`, `group_jid`, `count?` | Asks the primary phone for up to `count` (1–200, default 50) messages older than the oldest stored one. The messages arrive asynchronously; read them with `whatsapp_get_group_messages`. Needs a connected account and at least one stored message of the group: history becomes syncable after the first new message arrives. |

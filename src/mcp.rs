@@ -281,7 +281,9 @@ pub struct RenameAccountParams {
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub struct SendDirectParams {
-    #[schemars(description = "Target phone number (e.g. +628123456789 or 628123456789) or JID")]
+    #[schemars(
+        description = "Target phone number (e.g. +628123456789 or 628123456789) or JID; a group chat JID (…@g.us) from whatsapp_list_group_chats sends to that group"
+    )]
     pub recipient: String,
     #[schemars(
         description = "Optional text content of the message, or caption when sending an attachment"
@@ -301,7 +303,9 @@ pub struct SendDirectParams {
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub struct SendMediaParams {
-    #[schemars(description = "Target phone number (e.g. +628123456789 or 628123456789) or JID")]
+    #[schemars(
+        description = "Target phone number (e.g. +628123456789 or 628123456789) or JID; a group chat JID (…@g.us) from whatsapp_list_group_chats sends to that group"
+    )]
     pub recipient: String,
     #[schemars(
         description = "Local file path to photo, video, or audio file to send (e.g. 'photo.jpg', 'video.mp4')"
@@ -315,7 +319,9 @@ pub struct SendMediaParams {
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub struct SendDocumentParams {
-    #[schemars(description = "Target phone number (e.g. +628123456789 or 628123456789) or JID")]
+    #[schemars(
+        description = "Target phone number (e.g. +628123456789 or 628123456789) or JID; a group chat JID (…@g.us) from whatsapp_list_group_chats sends to that group"
+    )]
     pub recipient: String,
     #[schemars(
         description = "Local file path to document or raw uncompressed file (e.g. 'invoice.pdf', 'raw_video.mp4')"
@@ -775,6 +781,66 @@ pub struct ImportCampaignRecipientsParams {
     pub default_country_code: Option<String>,
 }
 
+#[derive(Debug, Deserialize, schemars::JsonSchema, Default)]
+pub struct ListGroupChatsParams {
+    #[schemars(
+        description = "Optional account ID; omit (or 'all') to list the group chats of every account"
+    )]
+    #[serde(default)]
+    pub account_id: Option<String>,
+    #[schemars(description = "Optional search text matched against group subjects and JIDs")]
+    #[serde(default)]
+    pub query: Option<String>,
+    #[schemars(
+        description = "Refresh the list from WhatsApp first (connected accounts only; others are served from the local cache)"
+    )]
+    #[serde(default)]
+    pub refresh: Option<bool>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct GetGroupChatParams {
+    #[schemars(description = "Optional account ID. Defaults to the active account.")]
+    #[serde(default)]
+    pub account_id: Option<String>,
+    #[schemars(description = "Group chat JID (…@g.us) from whatsapp_list_group_chats")]
+    pub group_jid: String,
+    #[schemars(
+        description = "Fetch the metadata from WhatsApp even when the cached copy is younger than 10 minutes"
+    )]
+    #[serde(default)]
+    pub refresh: Option<bool>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct GetGroupMessagesParams {
+    #[schemars(description = "Optional account ID. Defaults to the active account.")]
+    #[serde(default)]
+    pub account_id: Option<String>,
+    #[schemars(description = "Group chat JID (…@g.us) from whatsapp_list_group_chats")]
+    pub group_jid: String,
+    #[schemars(
+        description = "Optional unix-millisecond timestamp; only messages older than it are returned (page with the oldest timestamp_ms of the previous page)"
+    )]
+    #[serde(default)]
+    pub before_ms: Option<i64>,
+    #[schemars(description = "Optional page size, 1-200 (default 50)")]
+    #[serde(default)]
+    pub limit: Option<usize>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct SyncGroupHistoryParams {
+    #[schemars(description = "Optional account ID. Defaults to the active account.")]
+    #[serde(default)]
+    pub account_id: Option<String>,
+    #[schemars(description = "Group chat JID (…@g.us) from whatsapp_list_group_chats")]
+    pub group_jid: String,
+    #[schemars(description = "Optional number of older messages to request, 1-200 (default 50)")]
+    #[serde(default)]
+    pub count: Option<i64>,
+}
+
 #[tool_router(server_handler)]
 impl WascheMcpServer {
     #[tool(
@@ -1009,7 +1075,7 @@ impl WascheMcpServer {
     }
 
     #[tool(
-        description = "Send an immediate direct message, media (photo/video), or document attachment to a phone number or WhatsApp JID from a specific account."
+        description = "Send an immediate direct message, media (photo/video), or document attachment to a phone number or WhatsApp JID from a specific account. The recipient may be a group chat JID from whatsapp_list_group_chats; sending is refused when the number has left the group, is not a participant, or is a plain member of an announcement-only group."
     )]
     pub async fn whatsapp_send_direct(
         &self,
@@ -1126,7 +1192,7 @@ impl WascheMcpServer {
     }
 
     #[tool(
-        description = "Send an immediate photo, video, or audio file directly to a recipient with an optional caption. Delivered as inline media (compressed by WhatsApp, max 16MB)."
+        description = "Send an immediate photo, video, or audio file directly to a recipient (phone number, JID, or a group chat JID from whatsapp_list_group_chats) with an optional caption. Delivered as inline media (compressed by WhatsApp, max 16MB). Group chat sends follow the same participation and announcement-only rules as whatsapp_send_direct."
     )]
     pub async fn whatsapp_send_media(
         &self,
@@ -1217,7 +1283,7 @@ impl WascheMcpServer {
     }
 
     #[tool(
-        description = "Send an immediate document or raw uncompressed file attachment (PDF, spreadsheet, or raw 4K video/photo up to 100MB) directly to a recipient with an optional caption."
+        description = "Send an immediate document or raw uncompressed file attachment (PDF, spreadsheet, or raw 4K video/photo up to 100MB) directly to a recipient (phone number, JID, or a group chat JID from whatsapp_list_group_chats) with an optional caption. Group chat sends follow the same participation and announcement-only rules as whatsapp_send_direct."
     )]
     pub async fn whatsapp_send_document(
         &self,
@@ -2776,9 +2842,178 @@ impl WascheMcpServer {
         }
         Ok(summary)
     }
+
+    #[tool(
+        description = "List the WhatsApp group chats each account participates in (subject, member count, community parent/sub-group, own role, last message time, stored message count). Groups the number left are included with `left_at` set. Use the returned `jid` with the other group chat tools or as `recipient` of whatsapp_send_direct."
+    )]
+    pub async fn whatsapp_list_group_chats(
+        &self,
+        Parameters(params): Parameters<ListGroupChatsParams>,
+    ) -> Result<String, String> {
+        let refresh = params.refresh.unwrap_or(false);
+        if self.bridge_port.is_some() {
+            let mut path = format!(
+                "/api/group-chats?account_id={}&query={}",
+                crate::web::percent_encode_str(params.account_id.as_deref().unwrap_or("")),
+                crate::web::percent_encode_str(params.query.as_deref().unwrap_or(""))
+            );
+            if refresh {
+                path.push_str("&refresh=1");
+            }
+            return self.bridge_get(&path);
+        }
+        let list = self
+            .account_manager
+            .as_ref()
+            .unwrap()
+            .list_group_chats(
+                params.account_id.as_deref(),
+                params.query.as_deref(),
+                refresh,
+            )
+            .await
+            .map_err(|e| e.to_string())?;
+        serde_json::to_string_pretty(&list).map_err(|e| e.to_string())
+    }
+
+    #[tool(
+        description = "Get a WhatsApp group chat's metadata (subject, description, creator, creation time, announcement/locked/disappearing settings, parent community) and its members with roles and contact names. Fetched from WhatsApp when the cache is missing or older than 10 minutes and the account is connected; otherwise served from the local cache."
+    )]
+    pub async fn whatsapp_get_group_chat(
+        &self,
+        Parameters(params): Parameters<GetGroupChatParams>,
+    ) -> Result<String, String> {
+        let account_id = self
+            .group_chat_account(params.account_id.as_deref())
+            .await?;
+        let refresh = params.refresh.unwrap_or(false);
+        if self.bridge_port.is_some() {
+            return self.bridge_get(&format!(
+                "{}{}",
+                group_chat_path(&account_id, &params.group_jid),
+                if refresh { "?refresh=1" } else { "" }
+            ));
+        }
+        let detail = self
+            .account_manager
+            .as_ref()
+            .unwrap()
+            .group_chat_detail(&account_id, params.group_jid.trim(), refresh)
+            .await
+            .map_err(|e| e.to_string())?;
+        serde_json::to_string_pretty(&detail).map_err(|e| e.to_string())
+    }
+
+    #[tool(
+        description = "Read the locally stored chat history of a WhatsApp group chat, newest first. Page backwards with before_ms set to the oldest timestamp_ms of the previous page while `has_more` is true; use whatsapp_sync_group_history to fetch older messages from the phone."
+    )]
+    pub async fn whatsapp_get_group_messages(
+        &self,
+        Parameters(params): Parameters<GetGroupMessagesParams>,
+    ) -> Result<String, String> {
+        let account_id = self
+            .group_chat_account(params.account_id.as_deref())
+            .await?;
+        let limit = params.limit.unwrap_or(50).clamp(1, 200);
+        if self.bridge_port.is_some() {
+            let mut path = format!(
+                "{}/messages?limit={limit}",
+                group_chat_path(&account_id, &params.group_jid)
+            );
+            if let Some(before) = params.before_ms {
+                path.push_str(&format!("&before={before}"));
+            }
+            return self.bridge_get(&path);
+        }
+        let page = self
+            .sidecar
+            .as_ref()
+            .unwrap()
+            .archive()
+            .list_chat_messages(
+                &account_id,
+                params.group_jid.trim(),
+                params.before_ms,
+                None,
+                limit,
+            )
+            .map_err(|e| format!("Database error reading group chat messages: {}", e))?;
+        serde_json::to_string_pretty(&page).map_err(|e| e.to_string())
+    }
+
+    #[tool(
+        description = "Ask the account's primary phone for older messages of a WhatsApp group chat, anchored on the oldest stored message. Returns once the request is sent; the messages arrive asynchronously, so read them later with whatsapp_get_group_messages. Needs the account to be connected and at least one stored message of that group (history becomes syncable after the first new message arrives)."
+    )]
+    pub async fn whatsapp_sync_group_history(
+        &self,
+        Parameters(params): Parameters<SyncGroupHistoryParams>,
+    ) -> Result<String, String> {
+        let account_id = self
+            .group_chat_account(params.account_id.as_deref())
+            .await?;
+        let count = params.count.unwrap_or(50);
+        if !(1..=200).contains(&count) {
+            return Err("count must be between 1 and 200".to_string());
+        }
+        if self.bridge_port.is_some() {
+            return self.bridge_post_json(
+                &format!(
+                    "{}/history/sync",
+                    group_chat_path(&account_id, &params.group_jid)
+                ),
+                &serde_json::json!({ "count": count }),
+            );
+        }
+        let anchor = self
+            .account_manager
+            .as_ref()
+            .unwrap()
+            .request_group_history(&account_id, params.group_jid.trim(), count as i32)
+            .await
+            .map_err(|e| e.to_string())?;
+        serde_json::to_string_pretty(&serde_json::json!({
+            "requested": true,
+            "anchor_message_id": anchor.message_id,
+            "anchor_timestamp_ms": anchor.timestamp_ms,
+        }))
+        .map_err(|e| e.to_string())
+    }
+}
+
+/// `/api/group-chats/{account_id}/{jid}` with both segments percent-encoded.
+fn group_chat_path(account_id: &str, group_jid: &str) -> String {
+    format!(
+        "/api/group-chats/{}/{}",
+        crate::web::percent_encode_str(account_id),
+        crate::web::percent_encode_str(group_jid.trim())
+    )
 }
 
 impl WascheMcpServer {
+    /// The given account, else the active one (asked from the daemon in bridge mode).
+    async fn group_chat_account(&self, account_id: Option<&str>) -> Result<String, String> {
+        if let Some(id) = account_id.map(str::trim).filter(|a| !a.is_empty()) {
+            return Ok(id.to_string());
+        }
+        if self.bridge_port.is_some() {
+            let json = self.bridge_get("/api/accounts")?;
+            let accounts: Vec<crate::account::AccountSummary> =
+                serde_json::from_str(&json).map_err(|e| e.to_string())?;
+            return accounts
+                .iter()
+                .find(|a| a.is_active)
+                .or_else(|| accounts.first())
+                .map(|a| a.account_id.clone())
+                .ok_or_else(|| "No WhatsApp account is configured".to_string());
+        }
+        Ok(self
+            .account_manager
+            .as_ref()
+            .unwrap()
+            .get_active_account_id()
+            .await)
+    }
+
     fn change_group_members(
         &self,
         params: ContactGroupMembersParams,

@@ -263,7 +263,8 @@ impl WebDashboard {
                 || clean_path == "/index.html"
                 || clean_path == "/campaign"
                 || clean_path == "/devices"
-                || clean_path == "/contacts")
+                || clean_path == "/contacts"
+                || clean_path == "/group-chats")
         {
             let index_file = self.dist_dir.join("index.html");
             if index_file.exists() {
@@ -573,6 +574,8 @@ impl WebDashboard {
                     format!(r#"{{"error":"{}"}}"#, e).into_bytes(),
                 ),
             }
+        } else if path == "/api/group-chats" || path.starts_with("/api/group-chats/") {
+            self.route_group_chats(method, uri, path, request_str).await
         } else if path == "/api/contact-groups" || path.starts_with("/api/contact-groups/") {
             self.route_contact_groups(method, path, request_str)
         } else if method == "POST" && path == "/api/contacts/import" {
@@ -945,6 +948,9 @@ impl WebDashboard {
                                             last_msg_id = msg_id;
                                         }
                                         Err(e) => {
+                                            if let Some(resp) = group_chat_error_response(&e) {
+                                                return resp;
+                                            }
                                             return (
                                                 "500 Internal Error",
                                                 "application/json",
@@ -983,14 +989,16 @@ impl WebDashboard {
                                         serde_json::to_vec(&res).unwrap(),
                                     )
                                 }
-                                Err(e) => (
-                                    "500 Internal Error",
-                                    "application/json",
-                                    serde_json::to_vec(
-                                        &serde_json::json!({ "error": e.to_string() }),
+                                Err(e) => group_chat_error_response(&e).unwrap_or_else(|| {
+                                    (
+                                        "500 Internal Error",
+                                        "application/json",
+                                        serde_json::to_vec(
+                                            &serde_json::json!({ "error": e.to_string() }),
+                                        )
+                                        .unwrap_or_default(),
                                     )
-                                    .unwrap_or_default(),
-                                ),
+                                }),
                             }
                         }
                         Err(e) => (
@@ -2829,6 +2837,145 @@ impl WebDashboard {
 type ApiResponse = (&'static str, &'static str, Vec<u8>);
 
 impl WebDashboard {
+    /// `/api/group-chats[/:account_id/:jid[/messages | /history/sync | /avatar | /avatar-image]]`
+    async fn route_group_chats(
+        &self,
+        method: &str,
+        uri: &str,
+        path: &str,
+        request_str: &str,
+    ) -> ApiResponse {
+        let rest = path
+            .trim_start_matches("/api/group-chats")
+            .trim_matches('/');
+        let segments: Vec<String> = rest
+            .split('/')
+            .filter(|s| !s.is_empty())
+            .map(percent_decode_str)
+            .collect();
+        let refresh = query_param(uri, &["refresh"])
+            .is_some_and(|v| v == "1" || v.eq_ignore_ascii_case("true"));
+        let [account_id, jid, tail @ ..] = segments.as_slice() else {
+            if !segments.is_empty() {
+                return error_response("404 Not Found", "Not Found");
+            }
+            if method != "GET" {
+                return error_response("405 Method Not Allowed", "Method not allowed");
+            }
+            let account_id = query_param(uri, &["account_id", "account"]);
+            let query = query_param(uri, &["query", "q"]);
+            return match self
+                .account_manager
+                .list_group_chats(account_id.as_deref(), query.as_deref(), refresh)
+                .await
+            {
+                Ok(list) => json_response("200 OK", &serde_json::json!(list)),
+                Err(e) => error_response("500 Internal Server Error", &e.to_string()),
+            };
+        };
+        if !jid.ends_with("@g.us") {
+            return error_response(
+                "400 Bad Request",
+                "Invalid group chat JID (expected …@g.us)",
+            );
+        }
+        let tail: Vec<&str> = tail.iter().map(String::as_str).collect();
+        match (method, tail.as_slice()) {
+            ("GET", []) => match self
+                .account_manager
+                .group_chat_detail(account_id, jid, refresh)
+                .await
+            {
+                Ok(detail) => json_response("200 OK", &serde_json::json!(detail)),
+                Err(e) => group_chat_error_response(&e)
+                    .unwrap_or_else(|| error_response("500 Internal Server Error", &e.to_string())),
+            },
+            ("GET", ["messages"]) => {
+                let bound = |name: &str| match query_param(uri, &[name]) {
+                    Some(raw) if !raw.trim().is_empty() => raw.trim().parse::<i64>().map(Some),
+                    _ => Ok(None),
+                };
+                let (Ok(before), Ok(after)) = (bound("before"), bound("after")) else {
+                    return error_response("400 Bad Request", "Invalid before/after timestamp");
+                };
+                let limit = match query_param(uri, &["limit"]) {
+                    Some(raw) if !raw.trim().is_empty() => match raw.trim().parse::<usize>() {
+                        Ok(limit) => limit.clamp(1, 200),
+                        Err(_) => return error_response("400 Bad Request", "Invalid limit"),
+                    },
+                    _ => 50,
+                };
+                match self
+                    .sidecar
+                    .archive()
+                    .list_chat_messages(account_id, jid, before, after, limit)
+                {
+                    Ok(page) => json_response("200 OK", &serde_json::json!(page)),
+                    Err(e) => archive_error_response(e),
+                }
+            }
+            ("POST", ["history", "sync"]) => {
+                let body = request_json(request_str).unwrap_or_default();
+                let count = match body.get("count") {
+                    None | Some(serde_json::Value::Null) => 50,
+                    Some(value) => match json_i64(value) {
+                        Some(count) if (1..=200).contains(&count) => count as i32,
+                        _ => {
+                            return error_response(
+                                "400 Bad Request",
+                                "count must be between 1 and 200",
+                            );
+                        }
+                    },
+                };
+                match self
+                    .account_manager
+                    .request_group_history(account_id, jid, count)
+                    .await
+                {
+                    Ok(anchor) => json_response(
+                        "202 Accepted",
+                        &serde_json::json!({
+                            "requested": true,
+                            "anchor_message_id": anchor.message_id,
+                            "anchor_timestamp_ms": anchor.timestamp_ms,
+                        }),
+                    ),
+                    Err(e) => group_chat_error_response(&e)
+                        .unwrap_or_else(|| error_response("502 Bad Gateway", &e.to_string())),
+                }
+            }
+            ("GET", ["avatar"]) => {
+                let avatar = self
+                    .account_manager
+                    .group_chat_avatar_url(account_id, jid)
+                    .await
+                    .unwrap_or(None);
+                json_response(
+                    "200 OK",
+                    &serde_json::json!({ "jid": jid, "avatar_url": avatar }),
+                )
+            }
+            ("GET", ["avatar-image"]) => {
+                let avatar = self
+                    .account_manager
+                    .group_chat_avatar_url(account_id, jid)
+                    .await
+                    .unwrap_or(None);
+                if let Some(url) = avatar
+                    && let Ok(mut resp) = ureq::get(&url).call()
+                {
+                    let mut bytes = Vec::new();
+                    if resp.body_mut().as_reader().read_to_end(&mut bytes).is_ok() {
+                        return ("200 OK", "image/jpeg", bytes);
+                    }
+                }
+                ("404 Not Found", "text/plain", b"Avatar not found".to_vec())
+            }
+            _ => error_response("404 Not Found", "Not Found"),
+        }
+    }
+
     /// `/api/contact-groups[/:id[/members[/delete]]]`
     fn route_contact_groups(&self, method: &str, path: &str, request_str: &str) -> ApiResponse {
         let archive = self.sidecar.archive();
@@ -3139,6 +3286,31 @@ impl WebDashboard {
             Err(e) => error_response("400 Bad Request", &e.to_string()),
         }
     }
+}
+
+/// Maps typed group chat errors: offline 409, no anchor 422, send blocked 403 (with `reason`),
+/// not found 404, fetch failed 502. `None` for any other error.
+fn group_chat_error_response(err: &anyhow::Error) -> Option<ApiResponse> {
+    use crate::whatsapp::GroupChatError;
+    let group_err = err.downcast_ref::<GroupChatError>()?;
+    let error = group_err.to_string();
+    let code = group_err.code();
+    Some(match group_err {
+        GroupChatError::Offline => json_response(
+            "409 Conflict",
+            &serde_json::json!({ "error": error, "code": code }),
+        ),
+        GroupChatError::NoAnchor => json_response(
+            "422 Unprocessable Entity",
+            &serde_json::json!({ "error": error, "code": code }),
+        ),
+        GroupChatError::SendBlocked(reason) => json_response(
+            "403 Forbidden",
+            &serde_json::json!({ "error": error, "code": code, "reason": reason.as_str() }),
+        ),
+        GroupChatError::NotFound(_) => error_response("404 Not Found", &error),
+        GroupChatError::FetchFailed(_) => error_response("502 Bad Gateway", &error),
+    })
 }
 
 /// The JSON request body (everything after the header block), if it parses.
@@ -3619,5 +3791,157 @@ mod tests {
         )
         .await;
         assert_eq!(status, "400 Bad Request");
+    }
+
+    #[tokio::test]
+    async fn test_group_chat_routes() {
+        use crate::archive::{
+            ChatMessageRow, Contact, GroupChatMetadata, GroupChatOverview, GroupChatParticipantRow,
+            MessageOrigin,
+        };
+
+        let (web, archive, _dir) = dashboard().await;
+        // A managed account without a running engine: disconnected, served from the cache.
+        archive.add_managed_account("work", 1).unwrap();
+        let jid = "120363000000000001@g.us";
+        let meta = GroupChatMetadata {
+            overview: GroupChatOverview {
+                jid: jid.to_string(),
+                subject: Some("Family".to_string()),
+                participant_count: Some(2),
+                ..Default::default()
+            },
+            description: Some("Weekend plans".to_string()),
+            creator: Some("628111@s.whatsapp.net".to_string()),
+            self_role: Some("member"),
+            ..Default::default()
+        };
+        let participant = |jid: &str, phone: &str, role| GroupChatParticipantRow {
+            jid: jid.to_string(),
+            phone_number: Some(phone.to_string()),
+            role,
+        };
+        archive
+            .replace_group_chat_metadata(
+                "work",
+                &meta,
+                &[
+                    participant("628222@s.whatsapp.net", "+628222", "member"),
+                    participant("628111@s.whatsapp.net", "+628111", "superadmin"),
+                ],
+                now_secs(),
+            )
+            .unwrap();
+        archive
+            .upsert_contact(&Contact {
+                id: "628111@s.whatsapp.net".to_string(),
+                full_name: Some("Budi".to_string()),
+                first_name: None,
+                push_name: None,
+                phone_number: Some("+628111".to_string()),
+                avatar_url: None,
+                updated_at: 1,
+                groups: Vec::new(),
+            })
+            .unwrap();
+        let message = |id: &str, ts: i64, thumbnail: Option<Vec<u8>>| ChatMessageRow {
+            chat_jid: jid.to_string(),
+            message_id: id.to_string(),
+            sender_jid: Some("628111@s.whatsapp.net".to_string()),
+            push_name: Some("budi".to_string()),
+            from_me: false,
+            timestamp_ms: ts,
+            kind: if thumbnail.is_some() { "image" } else { "text" },
+            body: Some(format!("hello {id}")),
+            file_name: None,
+            mime_type: None,
+            thumbnail,
+            quoted_id: None,
+            quoted_sender: None,
+            quoted_body: None,
+            raw: None,
+            origin: MessageOrigin::Live,
+        };
+        archive
+            .insert_chat_messages(
+                "work",
+                &[
+                    message("m1", 1_000, None),
+                    message("m2", 2_000, Some(vec![1, 2, 3])),
+                ],
+            )
+            .unwrap();
+
+        let (status, list) = call(&web, "GET", "/api/group-chats?refresh=1", None).await;
+        assert_eq!(status, "200 OK");
+        assert_eq!(list["total"], 1);
+        assert_eq!(list["refresh_errors"], json!([]));
+        let group = &list["groups"][0];
+        assert_eq!(group["account_id"], "work");
+        assert_eq!(group["subject"], "Family");
+        assert_eq!(group["self_role"], "member");
+        assert_eq!(group["message_count"], 2);
+        assert_eq!(group["last_message_at"], 2_000);
+        assert_eq!(group["left_at"], Value::Null);
+        let (_, other) = call(&web, "GET", "/api/group-chats?account_id=sales", None).await;
+        assert_eq!(other["total"], 0);
+
+        let base = format!("/api/group-chats/work/{}", percent_encode_str(jid));
+        let (status, detail) = call(&web, "GET", &base, None).await;
+        assert_eq!(status, "200 OK", "{detail}");
+        assert_eq!(detail["jid"], jid);
+        assert_eq!(detail["connected"], false);
+        assert_eq!(detail["send_block_reason"], "offline");
+        assert_eq!(detail["fetch_error"], Value::Null);
+        assert_eq!(detail["description"], "Weekend plans");
+        assert_eq!(detail["creator_name"], "Budi");
+        assert_eq!(detail["creator_phone"], "+628111");
+        assert!(detail["metadata_fetched_at"].is_i64());
+        let participants = detail["participants"].as_array().unwrap();
+        assert_eq!(participants.len(), 2);
+        assert_eq!(participants[0]["role"], "superadmin");
+        assert_eq!(participants[0]["display_name"], "Budi");
+        assert_eq!(participants[1]["display_name"], Value::Null);
+        let (status, _) = call(
+            &web,
+            "GET",
+            "/api/group-chats/work/120363999999999999%40g.us",
+            None,
+        )
+        .await;
+        assert_eq!(status, "404 Not Found");
+        let (status, _) = call(&web, "GET", "/api/group-chats/work/628111", None).await;
+        assert_eq!(status, "400 Bad Request");
+
+        let (status, page) = call(&web, "GET", &format!("{base}/messages?limit=1"), None).await;
+        assert_eq!(status, "200 OK");
+        assert_eq!(page["has_more"], true);
+        let newest = &page["messages"][0];
+        assert_eq!(newest["message_id"], "m2");
+        assert_eq!(newest["kind"], "image");
+        assert_eq!(newest["thumbnail"], "data:image/jpeg;base64,AQID");
+        assert_eq!(newest["sender_name"], "Budi");
+        assert_eq!(newest["sender_phone"], "+628111");
+        assert_eq!(newest["origin"], "live");
+        let (_, older) = call(&web, "GET", &format!("{base}/messages?before=2000"), None).await;
+        assert_eq!(older["messages"][0]["message_id"], "m1");
+        assert_eq!(older["has_more"], false);
+        let (_, newer) = call(&web, "GET", &format!("{base}/messages?after=1000"), None).await;
+        assert_eq!(newer["messages"].as_array().unwrap().len(), 1);
+        let (status, _) = call(&web, "GET", &format!("{base}/messages?limit=x"), None).await;
+        assert_eq!(status, "400 Bad Request");
+
+        let sync = format!("{base}/history/sync");
+        let (status, res) = call(&web, "POST", &sync, Some(json!({ "count": 10 }))).await;
+        assert_eq!(status, "409 Conflict");
+        assert_eq!(res["code"], "offline");
+        let (status, _) = call(&web, "POST", &sync, Some(json!({ "count": 500 }))).await;
+        assert_eq!(status, "400 Bad Request");
+        let ghost = format!(
+            "/api/group-chats/ghost/{}/history/sync",
+            percent_encode_str(jid)
+        );
+        let (status, _) = call(&web, "POST", &ghost, None).await;
+        assert_eq!(status, "404 Not Found");
     }
 }
