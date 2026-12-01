@@ -24,6 +24,14 @@ export interface ModalAttachment {
   sendAs: 'media' | 'document';
   fileSize: number;
   blobUrl?: string;
+  /** Small copy of a photo for on-screen previews (never sent); see `imagePreviewUrl`. */
+  previewUrl?: string;
+}
+
+/** Frees an attachment's object URLs once it is removed or sent. */
+export function releaseAttachment(att: ModalAttachment) {
+  if (att.blobUrl?.startsWith('blob:')) URL.revokeObjectURL(att.blobUrl);
+  if (att.previewUrl) URL.revokeObjectURL(att.previewUrl);
 }
 
 export const EMOJIS = [
@@ -199,6 +207,42 @@ function readBase64(file: File): Promise<string> {
   return promise;
 }
 
+/** Short and long side limits of an on-screen photo preview, in pixels. */
+const PREVIEW_SHORT_SIDE = 480;
+const PREVIEW_LONG_SIDE = 4096;
+
+/**
+ * A small copy of a photo, decoded and scaled off the main thread. Showing the original instead
+ * makes the browser decode the full image on the page (hundreds of ms for a large photo), and an
+ * image past the GPU texture size can be decoded again whenever its tile repaints, e.g. on hover.
+ * `undefined` when the browser cannot decode the file.
+ */
+async function imagePreviewUrl(image: Blob): Promise<string | undefined> {
+  try {
+    const full = await createImageBitmap(image);
+    const scale = Math.min(
+      1,
+      PREVIEW_SHORT_SIDE / Math.min(full.width, full.height),
+      PREVIEW_LONG_SIDE / Math.max(full.width, full.height)
+    );
+    const width = Math.max(1, Math.round(full.width * scale));
+    const height = Math.max(1, Math.round(full.height * scale));
+    const small = await createImageBitmap(full, {
+      resizeWidth: width,
+      resizeHeight: height,
+      resizeQuality: 'medium'
+    });
+    full.close();
+    const canvas = new OffscreenCanvas(width, height);
+    canvas.getContext('2d')!.drawImage(small, 0, 0);
+    small.close();
+    // WebP keeps transparency; browsers that cannot encode it return PNG.
+    return URL.createObjectURL(await canvas.convertToBlob({ type: 'image/webp', quality: 0.85 }));
+  } catch {
+    return undefined;
+  }
+}
+
 export async function processAttachmentFile(
   file: File,
   forcedMode: 'media' | 'document'
@@ -206,6 +250,7 @@ export async function processAttachmentFile(
   const fileName = file.name;
   const mimeType = file.type || 'application/octet-stream';
   const isVideo = mimeType.startsWith('video/');
+  const previewUrl = mimeType.startsWith('image/') ? await imagePreviewUrl(file) : undefined;
 
   const base64Data = await readBase64(file);
   const blobUrl = URL.createObjectURL(file);
@@ -241,7 +286,8 @@ export async function processAttachmentFile(
     thumbnailB64,
     sendAs: forcedMode,
     fileSize: file.size,
-    blobUrl
+    blobUrl,
+    previewUrl
   };
 }
 
@@ -271,20 +317,22 @@ export interface TrimSelection {
 }
 
 /** A staged photo replaced by its Photo Studio edit, which is always a JPEG. */
-export function withEditedPhoto(
+export async function withEditedPhoto(
   att: ModalAttachment,
   editedDataUrl: string,
   thumbnailB64?: string
-): ModalAttachment {
+): Promise<ModalAttachment> {
   const fileDataB64 = editedDataUrl.split(',')[1] ?? '';
+  const edited = await (await fetch(editedDataUrl)).blob();
   return {
     ...att,
     fileName: `${att.fileName.replace(/\.[^.]*$/, '')}.jpg`,
     fileDataB64,
     mimeType: 'image/jpeg',
-    blobUrl: editedDataUrl,
+    blobUrl: URL.createObjectURL(edited),
+    previewUrl: await imagePreviewUrl(edited),
     thumbnailB64: thumbnailB64 || att.thumbnailB64,
-    fileSize: Math.round((fileDataB64.length * 3) / 4)
+    fileSize: edited.size
   };
 }
 

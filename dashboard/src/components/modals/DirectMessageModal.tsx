@@ -376,17 +376,17 @@ export default function DirectMessageModal(props: {
                                 setActiveModal({
                                   type: 'edit_photo',
                                   fileName: att.fileName,
-                                  imageUrl: att.fileDataB64
-                                    ? `data:${att.mimeType};base64,${att.fileDataB64}`
-                                    : att.blobUrl || '',
+                                  imageUrl:
+                                    att.blobUrl || `data:${att.mimeType};base64,${att.fileDataB64}`,
                                   returnToDirectMessage: true,
-                                  onSave: (editedDataUrl, thumbnailB64) => {
+                                  onSave: async (editedDataUrl, thumbnailB64) => {
+                                    const edited = await withEditedPhoto(
+                                      att,
+                                      editedDataUrl,
+                                      thumbnailB64
+                                    );
                                     setDmAttachmentsList((prev) =>
-                                      prev.map((item, i) =>
-                                        i === idx()
-                                          ? withEditedPhoto(item, editedDataUrl, thumbnailB64)
-                                          : item
-                                      )
+                                      prev.map((item, i) => (i === idx() ? edited : item))
                                     );
                                     showToast('Photo updated', 'success');
                                     setActiveModal({
@@ -654,11 +654,7 @@ export default function DirectMessageModal(props: {
                           {(att) => (
                             <div class="relative overflow-hidden aspect-square flex items-center justify-center bg-black/20">
                               <img
-                                src={
-                                  att.fileDataB64
-                                    ? `data:${att.mimeType};base64,${att.fileDataB64}`
-                                    : att.blobUrl || ''
-                                }
+                                src={att.previewUrl ?? att.blobUrl}
                                 alt="Attached photo"
                                 class="w-full h-full object-cover"
                               />
@@ -677,11 +673,7 @@ export default function DirectMessageModal(props: {
                       {(att) => (
                         <div class="relative rounded-xl overflow-hidden max-h-52 bg-black flex items-center justify-center border border-black/20 mb-1 shadow-md">
                           <video
-                            src={
-                              att.fileDataB64
-                                ? `data:${att.mimeType};base64,${att.fileDataB64}`
-                                : att.blobUrl || ''
-                            }
+                            src={att.blobUrl}
                             poster={
                               att.thumbnailB64
                                 ? `data:image/jpeg;base64,${att.thumbnailB64}`

@@ -19,6 +19,7 @@ import {
   formatBytes,
   insertToken,
   readAttachmentFiles,
+  releaseAttachment,
   toSendAttachments,
   trimStagedVideo,
   withEditedPhoto,
@@ -67,7 +68,7 @@ export default function GroupChatComposer(props: {
   let emojiWrap: HTMLDivElement | undefined;
 
   const revoke = (list: ModalAttachment[]) => {
-    for (const a of list) if (a.blobUrl) URL.revokeObjectURL(a.blobUrl);
+    for (const a of list) releaseAttachment(a);
   };
 
   onSettled(() => {
@@ -119,7 +120,10 @@ export default function GroupChatComposer(props: {
   };
 
   const replace = (att: ModalAttachment, next: ModalAttachment) => {
-    if (att.blobUrl !== next.blobUrl) revoke([att]);
+    // Edits and trims make new URLs; free only the ones the replacement no longer uses.
+    if (att.blobUrl !== next.blobUrl && att.blobUrl?.startsWith('blob:'))
+      URL.revokeObjectURL(att.blobUrl);
+    if (att.previewUrl && att.previewUrl !== next.previewUrl) URL.revokeObjectURL(att.previewUrl);
     setStaged((prev) => prev.map((a) => (a === att ? next : a)));
   };
 
@@ -131,8 +135,8 @@ export default function GroupChatComposer(props: {
       type: 'edit_photo',
       fileName: att.fileName,
       imageUrl: sourceUrl(att),
-      onSave: (editedDataUrl, thumbnailB64) =>
-        replace(att, withEditedPhoto(att, editedDataUrl, thumbnailB64))
+      onSave: async (editedDataUrl, thumbnailB64) =>
+        replace(att, await withEditedPhoto(att, editedDataUrl, thumbnailB64))
     });
 
   const trimVideo = (att: ModalAttachment) =>
@@ -231,10 +235,14 @@ export default function GroupChatComposer(props: {
             <ul class="flex gap-2 overflow-x-auto pb-0.5" aria-label="Staged attachments">
               <For each={staged()}>
                 {(att) => {
-                  const thumb = att.thumbnailB64
-                    ? `data:image/jpeg;base64,${att.thumbnailB64}`
-                    : att.sendAs === 'media' && att.mimeType.startsWith('image/')
-                      ? att.blobUrl
+                  // Photos show their scaled preview; `thumbnailB64` is a video frame (or Photo
+                  // Studio's square thumbnail, which distorts non-square photos).
+                  const thumb = att.mimeType.startsWith('image/')
+                    ? att.sendAs === 'media'
+                      ? att.previewUrl
+                      : undefined
+                    : att.thumbnailB64
+                      ? `data:image/jpeg;base64,${att.thumbnailB64}`
                       : undefined;
                   return (
                     <li class="shrink-0 w-[232px] max-sm:w-[196px] flex items-center gap-2 p-1.5 pr-1 rounded-lg border border-border-light bg-sidebar min-w-0">
