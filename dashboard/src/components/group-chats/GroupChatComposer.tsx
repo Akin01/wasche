@@ -240,7 +240,12 @@ export default function GroupChatComposer(props: {
                     <li class="shrink-0 w-[232px] max-sm:w-[196px] flex items-center gap-2 p-1.5 pr-1 rounded-lg border border-border-light bg-sidebar min-w-0">
                       <div class="relative w-9 h-9 shrink-0 rounded-md overflow-hidden bg-[#202c33] flex items-center justify-center">
                         <Show when={thumb} fallback={<FileText size={16} class="text-info" />}>
-                          <img src={thumb} alt="" class="w-full h-full object-cover" />
+                          <img
+                            src={thumb}
+                            alt=""
+                            decoding="async"
+                            class="w-full h-full object-cover"
+                          />
                           <Show when={att.mimeType.startsWith('video/')}>
                             <span class="absolute inset-0 bg-black/40 flex items-center justify-center">
                               <Play size={10} fill="currentColor" class="text-white ml-0.5" />

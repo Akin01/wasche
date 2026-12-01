@@ -186,6 +186,19 @@ export function insertToken(
   }, 10);
 }
 
+/** The file as base64, encoded natively off the main thread (a JS byte loop froze the page ~1.5 s per 12 MB). */
+function readBase64(file: File): Promise<string> {
+  const { promise, resolve, reject } = Promise.withResolvers<string>();
+  const reader = new FileReader();
+  reader.onload = () => {
+    const url = reader.result as string;
+    resolve(url.slice(url.indexOf(',') + 1));
+  };
+  reader.onerror = () => reject(reader.error);
+  reader.readAsDataURL(file);
+  return promise;
+}
+
 export async function processAttachmentFile(
   file: File,
   forcedMode: 'media' | 'document'
@@ -194,19 +207,14 @@ export async function processAttachmentFile(
   const mimeType = file.type || 'application/octet-stream';
   const isVideo = mimeType.startsWith('video/');
 
-  const arrayBuffer = await file.arrayBuffer();
-  const bytes = new Uint8Array(arrayBuffer);
-  let binary = '';
-  for (let i = 0; i < bytes.byteLength; i++) {
-    binary += String.fromCharCode(bytes[i]);
-  }
-  const base64Data = btoa(binary);
+  const base64Data = await readBase64(file);
+  const blobUrl = URL.createObjectURL(file);
 
   let thumbnailB64: string | undefined;
   if (isVideo) {
     try {
       const vid = document.createElement('video');
-      vid.src = URL.createObjectURL(file);
+      vid.src = blobUrl;
       const { promise: pLoaded, resolve: rLoaded } = Promise.withResolvers<void>();
       vid.onloadeddata = () => rLoaded();
       setTimeout(rLoaded, 600);
@@ -226,7 +234,6 @@ export async function processAttachmentFile(
     } catch {}
   }
 
-  const blobUrl = URL.createObjectURL(file);
   return {
     fileName,
     fileDataB64: base64Data,

@@ -641,10 +641,12 @@ export default function GroupChatMessages(props: { chat: GroupChatRef }) {
   };
 
   return (
+    // `isolate` lets Chrome reuse this list's paint while a hover transition elsewhere (composer
+    // buttons) repaints; without it every frame of that transition re-records every message.
     <div
       ref={scroller}
       onScroll={onScroll}
-      class="flex-1 min-h-0 overflow-y-auto bg-bg px-6 py-2.5 max-[900px]:px-3"
+      class="isolate flex-1 min-h-0 overflow-y-auto bg-bg px-6 py-2.5 max-[900px]:px-3"
       aria-busy={groupChatMessagesLoaded() ? 'false' : 'true'}
     >
       <div ref={content} class="min-h-full flex flex-col">

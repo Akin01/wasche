@@ -334,7 +334,8 @@ export default function GroupChatTree(props: {
         </button>
       </div>
 
-      <div class="flex-1 min-h-0 overflow-y-auto -mx-1 px-1">
+      {/* `isolate`: keeps hover transitions elsewhere from re-recording every row's paint. */}
+      <div class="isolate flex-1 min-h-0 overflow-y-auto -mx-1 px-1">
         <Show
           when={groupChatsLoaded() || accounts().length > 0}
           fallback={<p class="px-2 py-3 text-xs text-text-muted">Loading group chats…</p>}

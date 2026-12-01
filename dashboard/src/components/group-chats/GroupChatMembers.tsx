@@ -44,7 +44,8 @@ export default function GroupChatMembers(props: {
     >
       {(detail) => (
         <>
-          <div class="flex-1 min-h-0 overflow-y-auto">
+          {/* `isolate`: keeps hover transitions elsewhere from re-recording every row's paint. */}
+          <div class="isolate flex-1 min-h-0 overflow-y-auto">
             <table class="w-full table-fixed text-left border-collapse">
               <thead class="sticky top-0 z-10 bg-card max-[900px]:sr-only">
                 <tr>
