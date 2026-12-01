@@ -20,6 +20,7 @@ export default function Header() {
     () => {
       const v = view();
       if (v === 'campaign-detail') return selectedCampaignDetails()?.campaign.name ?? 'Campaign';
+      if (v === 'group-chats') return 'Group Chats';
       return v === 'devices' ? 'Devices' : v === 'contacts' ? 'Contacts' : 'Campaigns';
     },
     (page) => {
@@ -61,7 +62,9 @@ export default function Header() {
                   ? 'Campaigns'
                   : view() === 'devices'
                     ? 'WhatsApp accounts'
-                    : 'Contacts'}
+                    : view() === 'group-chats'
+                      ? 'Group Chats'
+                      : 'Contacts'}
               </h1>
             }
           >

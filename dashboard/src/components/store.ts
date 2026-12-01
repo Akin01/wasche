@@ -1,22 +1,31 @@
 import { createSignal } from 'solid-js';
 import { phoneText } from './MaskedPhone';
+import { sendBlockMessage } from './group-chats/format';
 import type {
   Account,
   Campaign,
   CampaignDetails,
+  ChatMessage,
   Contact,
   ContactGroup,
+  GroupChat,
+  GroupChatDetail,
+  GroupSendBlockReason,
   ImportInvalidRow,
   ToastItem,
   ActiveModal,
   AttachmentInfo
 } from './types';
+import { getAccountStatusState } from './types';
 
-const getInitialView = (): 'campaigns' | 'campaign-detail' | 'devices' | 'contacts' => {
+export type View = 'campaigns' | 'campaign-detail' | 'devices' | 'contacts' | 'group-chats';
+
+const getInitialView = (): View => {
   if (typeof window === 'undefined') return 'campaigns';
   const path = window.location.pathname;
   if (path.startsWith('/devices')) return 'devices';
   if (path.startsWith('/contacts')) return 'contacts';
+  if (path.startsWith('/group-chats')) return 'group-chats';
   const urlId = new URLSearchParams(window.location.search).get('id');
   if (urlId) return 'campaign-detail';
   return 'campaigns';
@@ -26,9 +35,7 @@ const getInitialCampId = (): number | null => {
   const urlId = new URLSearchParams(window.location.search).get('id');
   return urlId ? parseInt(urlId) : null;
 };
-export const [view, setView] = createSignal<
-  'campaigns' | 'campaign-detail' | 'devices' | 'contacts'
->(getInitialView());
+export const [view, setView] = createSignal<View>(getInitialView());
 export const [selectedCampaignId, setSelectedCampaignId] = createSignal<number | null>(
   getInitialCampId()
 );
@@ -119,11 +126,7 @@ export function showToast(message: string, type: 'success' | 'error' | 'info' = 
 }
 
 // Navigation Helper
-export function switchView(
-  newView: 'campaigns' | 'campaign-detail' | 'devices' | 'contacts',
-  campaignId: number | null = null,
-  pushHistory = true
-) {
+export function switchView(newView: View, campaignId: number | null = null, pushHistory = true) {
   setView(newView);
   if (campaignId !== null) {
     setSelectedCampaignId(campaignId);
@@ -143,6 +146,11 @@ export function switchView(
     } else if (newView === 'contacts') {
       if (window.location.pathname !== '/contacts') {
         window.history.pushState({ view: newView }, '', '/contacts');
+      }
+    } else if (newView === 'group-chats') {
+      const path = groupChatPath(selectedGroupChat());
+      if (window.location.pathname + window.location.search !== path) {
+        window.history.pushState({ view: newView }, '', path);
       }
     } else if (newView === 'campaign-detail' && campaignId !== null) {
       window.history.pushState({ view: newView, campaignId }, '', `/campaign?id=${campaignId}`);
@@ -534,6 +542,8 @@ export async function pollData() {
   const campId = selectedCampaignId();
   if (view() === 'campaign-detail' && campId !== null) {
     await fetchCampaignDetails(campId);
+  } else if (view() === 'group-chats') {
+    await pollGroupChats();
   }
 }
 
@@ -1194,37 +1204,60 @@ export async function renameAccount(oldId: string, newId: string) {
   }
 }
 
+export interface SendAttachment {
+  file_name: string;
+  file_data: string;
+  mime_type: string;
+  send_as: 'media' | 'document';
+  thumbnail_data?: string;
+}
+
+interface SendResponse {
+  success?: boolean;
+  error?: string;
+  code?: string;
+  reason?: GroupSendBlockReason;
+}
+
+/** Error bodies are not always JSON (proxies, crashes); callers fall back to the HTTP status. */
+async function readJsonBody<T extends object>(res: Response): Promise<Partial<T>> {
+  try {
+    return JSON.parse(await res.text());
+  } catch {
+    return {};
+  }
+}
+
+/** `POST /api/messages/send`; the caption is the message on the first attachment. */
+async function postMessageSend(
+  recipient: string,
+  accountId: string,
+  message: string,
+  attachments: SendAttachment[] | null | undefined
+) {
+  const res = await fetch('/api/messages/send', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      recipient,
+      jid: recipient,
+      account_id: accountId,
+      message,
+      attachments: attachments || [],
+      attachment: attachments?.[0] || null
+    })
+  });
+  return { res, data: await readJsonBody<SendResponse>(res) };
+}
+
 export async function sendDirectMessage(
   jid: string,
   accountId: string,
   message: string,
-  attachments?: Array<{
-    file_name: string;
-    file_data: string;
-    mime_type: string;
-    send_as: 'media' | 'document';
-    thumbnail_data?: string;
-  }> | null
+  attachments?: SendAttachment[] | null
 ) {
   try {
-    const res = await fetch('/api/messages/send', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        recipient: jid,
-        jid,
-        account_id: accountId,
-        message,
-        attachments: attachments || [],
-        attachment: attachments?.[0] || null
-      })
-    });
-    // Error bodies are not always JSON (proxies, crashes); fall back to the HTTP status.
-    const text = await res.text();
-    let data: { success?: boolean; error?: string } = {};
-    try {
-      data = JSON.parse(text);
-    } catch {}
+    const { res, data } = await postMessageSend(jid, accountId, message, attachments);
     // Name the recipient by its (masked) number; a JID's user part is the number.
     const user = jid.endsWith('@s.whatsapp.net') ? jid.split('@')[0] : jid;
     const to = phoneText(user.includes('@') || user.startsWith('+') ? user : `+${user}`);
@@ -1295,5 +1328,345 @@ export async function updateContactName(jid: string, name: string): Promise<bool
     const msg = e instanceof Error ? e.message : String(e);
     showToast(`Could not update the contact: ${msg}`, 'error');
     return false;
+  }
+}
+
+// ── Group chats (WhatsApp groups of the linked numbers; not contact groups) ──
+
+/** One group chat as seen by one linked number. */
+export interface GroupChatRef {
+  accountId: string;
+  jid: string;
+}
+
+export const sameGroupChat = (a: GroupChatRef | null, b: GroupChatRef | null) =>
+  !!a && !!b && a.accountId === b.accountId && a.jid === b.jid;
+
+/** The selected group lives in the URL so it survives reloads and back/forward. */
+export function groupChatFromUrl(): GroupChatRef | null {
+  if (typeof window === 'undefined') return null;
+  const params = new URLSearchParams(window.location.search);
+  const accountId = params.get('account');
+  const jid = params.get('jid');
+  return accountId && jid ? { accountId, jid } : null;
+}
+
+function groupChatPath(ref: GroupChatRef | null) {
+  if (!ref) return '/group-chats';
+  const params = new URLSearchParams({ account: ref.accountId, jid: ref.jid });
+  return `/group-chats?${params}`;
+}
+
+const groupChatApi = (ref: GroupChatRef) =>
+  `/api/group-chats/${encodeURIComponent(ref.accountId)}/${encodeURIComponent(ref.jid)}`;
+
+export const groupChatAvatarUrl = (ref: GroupChatRef) => `${groupChatApi(ref)}/avatar-image`;
+
+const MESSAGE_PAGE = 50;
+/** How long "waiting for phone" lasts before the sync request counts as unanswered. */
+const HISTORY_SYNC_TIMEOUT_MS = 90_000;
+
+export type HistorySyncState =
+  | { status: 'idle' }
+  | { status: 'requesting' }
+  | { status: 'waiting'; anchorMs: number; since: number }
+  | { status: 'no_anchor' }
+  | { status: 'offline' }
+  | { status: 'timeout' }
+  | { status: 'error'; message: string };
+
+export const [groupChats, setGroupChats] = createSignal<GroupChat[]>([]);
+/** False until the first list request settles, so the view can tell "loading" from "none". */
+export const [groupChatsLoaded, setGroupChatsLoaded] = createSignal(false);
+export const [groupChatsRefreshing, setGroupChatsRefreshing] = createSignal(false);
+export const [selectedGroupChat, setSelectedGroupChat] = createSignal<GroupChatRef | null>(null);
+export const [groupChatDetail, setGroupChatDetail] = createSignal<GroupChatDetail | null>(null);
+export const [groupChatDetailLoading, setGroupChatDetailLoading] = createSignal(false);
+/** Set when the metadata could not be loaded and nothing is cached. */
+export const [groupChatDetailError, setGroupChatDetailError] = createSignal<string | null>(null);
+/** The selected group's loaded messages, oldest first. */
+export const [groupChatMessages, setGroupChatMessages] = createSignal<ChatMessage[]>([]);
+/** More stored messages exist before the oldest loaded one. */
+export const [groupChatHasMore, setGroupChatHasMore] = createSignal(false);
+/** False until the newest page of the selected group arrived. */
+export const [groupChatMessagesLoaded, setGroupChatMessagesLoaded] = createSignal(false);
+export const [groupChatOlderLoading, setGroupChatOlderLoading] = createSignal(false);
+export const [historySync, setHistorySync] = createSignal<HistorySyncState>({ status: 'idle' });
+
+const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e));
+
+/** Merges pages by row id, oldest first. */
+function mergeMessages(current: ChatMessage[], incoming: ChatMessage[]): ChatMessage[] {
+  if (incoming.length === 0) return current;
+  const byId = new Map(current.map((m) => [m.id, m]));
+  for (const m of incoming) byId.set(m.id, m);
+  return [...byId.values()].sort((a, b) => a.timestamp_ms - b.timestamp_ms || a.id - b.id);
+}
+
+/**
+ * Loads the group chat list. `refresh` asks WhatsApp first (connected accounts only); with
+ * `accountId` only that number's groups are reloaded.
+ */
+export async function fetchGroupChats(refresh = false, accountId?: string) {
+  if (refresh) setGroupChatsRefreshing(true);
+  try {
+    const params = new URLSearchParams();
+    if (accountId) params.set('account_id', accountId);
+    if (refresh) params.set('refresh', '1');
+    const query = params.toString();
+    const res = await fetch(`/api/group-chats${query ? `?${query}` : ''}`);
+    const data = await readJsonBody<{
+      groups: GroupChat[];
+      refresh_errors: { account_id: string; error: string }[];
+      error: string;
+    }>(res);
+    if (!res.ok) {
+      if (refresh)
+        showToast(`Could not refresh group chats: ${data.error || `HTTP ${res.status}`}`, 'error');
+      return;
+    }
+    const list = data.groups || [];
+    const next = accountId
+      ? [...groupChats().filter((g) => g.account_id !== accountId), ...list].sort(
+          (a, b) =>
+            a.account_id.localeCompare(b.account_id) ||
+            (a.subject || '').localeCompare(b.subject || '', undefined, { sensitivity: 'base' })
+        )
+      : list;
+    if (JSON.stringify(next) !== JSON.stringify(groupChats())) setGroupChats(next);
+    for (const err of data.refresh_errors || []) {
+      showToast(`Could not refresh ${err.account_id}: ${err.error}`, 'error');
+    }
+  } catch (e: unknown) {
+    if (refresh) showToast(`Could not refresh group chats: ${errorText(e)}`, 'error');
+    else console.error('Error fetching group chats', e);
+  } finally {
+    setGroupChatsLoaded(true);
+    if (refresh) setGroupChatsRefreshing(false);
+  }
+}
+
+/** Opens a group chat (or closes it with `null`), loading its metadata and newest messages. */
+export function selectGroupChat(ref: GroupChatRef | null, pushHistory = true) {
+  if (pushHistory && typeof window !== 'undefined') {
+    const path = groupChatPath(ref);
+    if (window.location.pathname + window.location.search !== path) {
+      // Marks entries opened from the list, so a Back button can return to it.
+      window.history.pushState({ view: 'group-chats', fromList: !!ref }, '', path);
+    }
+  }
+  if (sameGroupChat(ref, selectedGroupChat()) || (!ref && !selectedGroupChat())) return;
+  setSelectedGroupChat(ref);
+  setGroupChatDetail(null);
+  setGroupChatDetailError(null);
+  setGroupChatMessages([]);
+  setGroupChatHasMore(false);
+  setGroupChatMessagesLoaded(false);
+  setHistorySync({ status: 'idle' });
+  if (ref) {
+    fetchGroupChatDetail(ref);
+    loadGroupChatMessages(ref);
+  }
+}
+
+/** Metadata and members; `refresh` asks WhatsApp even when the cache is fresh. */
+export async function fetchGroupChatDetail(ref: GroupChatRef, refresh = false) {
+  setGroupChatDetailLoading(true);
+  try {
+    const res = await fetch(`${groupChatApi(ref)}${refresh ? '?refresh=1' : ''}`);
+    const data = await readJsonBody<GroupChatDetail & { error: string }>(res);
+    if (!sameGroupChat(ref, selectedGroupChat())) return;
+    if (res.ok) {
+      setGroupChatDetail(data as GroupChatDetail);
+      setGroupChatDetailError(null);
+      if (refresh && data.fetch_error) {
+        showToast(`Showing cached details: ${data.fetch_error}`, 'error');
+      }
+    } else if (groupChatDetail() && refresh) {
+      showToast(`Could not refresh the group: ${data.error || `HTTP ${res.status}`}`, 'error');
+    } else {
+      setGroupChatDetailError(data.error || `HTTP ${res.status}`);
+    }
+  } catch (e: unknown) {
+    if (!sameGroupChat(ref, selectedGroupChat())) return;
+    if (groupChatDetail()) showToast(`Could not refresh the group: ${errorText(e)}`, 'error');
+    else setGroupChatDetailError(errorText(e));
+  } finally {
+    if (sameGroupChat(ref, selectedGroupChat())) setGroupChatDetailLoading(false);
+  }
+}
+
+async function fetchMessagePage(
+  ref: GroupChatRef,
+  query: { before?: number; after?: number; limit?: number }
+): Promise<{ messages: ChatMessage[]; has_more: boolean } | null> {
+  const params = new URLSearchParams({ limit: String(query.limit ?? MESSAGE_PAGE) });
+  if (query.before !== undefined) params.set('before', String(query.before));
+  if (query.after !== undefined) params.set('after', String(query.after));
+  const res = await fetch(`${groupChatApi(ref)}/messages?${params}`);
+  if (!res.ok) return null;
+  const data = await readJsonBody<{ messages: ChatMessage[]; has_more: boolean }>(res);
+  return { messages: data.messages || [], has_more: !!data.has_more };
+}
+
+/** Replaces the loaded messages with the newest page. */
+export async function loadGroupChatMessages(ref: GroupChatRef) {
+  try {
+    const page = await fetchMessagePage(ref, {});
+    if (!page || !sameGroupChat(ref, selectedGroupChat())) return;
+    setGroupChatMessages(mergeMessages([], page.messages));
+    setGroupChatHasMore(page.has_more);
+  } catch (e: unknown) {
+    console.error('Error fetching group chat messages', e);
+  } finally {
+    if (sameGroupChat(ref, selectedGroupChat())) setGroupChatMessagesLoaded(true);
+  }
+}
+
+/** Signal reads lag writes until the flush, so scroll bursts are deduplicated with a plain flag. */
+let olderLoadInFlight = false;
+
+/** Pages one step back through the stored history. */
+export async function loadOlderGroupChatMessages() {
+  const ref = selectedGroupChat();
+  const oldest = groupChatMessages()[0];
+  if (!ref || !oldest || olderLoadInFlight) return;
+  olderLoadInFlight = true;
+  setGroupChatOlderLoading(true);
+  try {
+    // One past the oldest timestamp, so rows sharing its millisecond are not skipped; the merge
+    // drops the repeats.
+    const page = await fetchMessagePage(ref, { before: oldest.timestamp_ms + 1 });
+    if (!page || !sameGroupChat(ref, selectedGroupChat())) return;
+    setGroupChatMessages((prev) => mergeMessages(prev, page.messages));
+    setGroupChatHasMore(page.has_more);
+  } catch (e: unknown) {
+    showToast(`Could not load older messages: ${errorText(e)}`, 'error');
+  } finally {
+    olderLoadInFlight = false;
+    setGroupChatOlderLoading(false);
+  }
+}
+
+/** Appends messages newer than the newest loaded one (live events and sent rows). */
+export async function pollGroupChatMessages() {
+  const ref = selectedGroupChat();
+  if (!ref) return;
+  const current = groupChatMessages();
+  const newest = current[current.length - 1];
+  if (!newest) return loadGroupChatMessages(ref);
+  try {
+    const page = await fetchMessagePage(ref, {
+      after: newest.timestamp_ms - 1,
+      limit: 200
+    });
+    if (!page || !sameGroupChat(ref, selectedGroupChat())) return;
+    const merged = mergeMessages(groupChatMessages(), page.messages);
+    if (merged.length !== groupChatMessages().length) setGroupChatMessages(merged);
+  } catch (e: unknown) {
+    console.error('Error polling group chat messages', e);
+  }
+}
+
+/** While a history sync is pending: checks whether the phone delivered rows older than the anchor. */
+async function pollHistorySync() {
+  const ref = selectedGroupChat();
+  const sync = historySync();
+  if (!ref || sync.status !== 'waiting') return;
+  if (Date.now() - sync.since > HISTORY_SYNC_TIMEOUT_MS) {
+    setHistorySync({ status: 'timeout' });
+    return;
+  }
+  try {
+    const page = await fetchMessagePage(ref, { before: sync.anchorMs, limit: 1 });
+    if (!page || page.messages.length === 0 || !sameGroupChat(ref, selectedGroupChat())) return;
+    setHistorySync({ status: 'idle' });
+    setGroupChatHasMore(true);
+    // The loaded list reaches the anchor: show the delivered page straight away.
+    const oldest = groupChatMessages()[0];
+    if (!oldest || oldest.timestamp_ms <= sync.anchorMs) await loadOlderGroupChatMessages();
+  } catch (e: unknown) {
+    console.error('Error polling history sync', e);
+  }
+}
+
+/** Asks the linked phone for older messages of the selected group (on-demand history sync). */
+export async function requestGroupChatHistorySync() {
+  const ref = selectedGroupChat();
+  if (!ref) return;
+  setHistorySync({ status: 'requesting' });
+  try {
+    const res = await fetch(`${groupChatApi(ref)}/history/sync`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ count: MESSAGE_PAGE })
+    });
+    const data = await readJsonBody<{
+      anchor_timestamp_ms: number;
+      error: string;
+      code: string;
+    }>(res);
+    if (!sameGroupChat(ref, selectedGroupChat())) return;
+    if (res.ok) {
+      setHistorySync({
+        status: 'waiting',
+        anchorMs: data.anchor_timestamp_ms ?? groupChatMessages()[0]?.timestamp_ms ?? Date.now(),
+        since: Date.now()
+      });
+    } else if (data.code === 'no_anchor') {
+      setHistorySync({ status: 'no_anchor' });
+    } else if (data.code === 'offline') {
+      setHistorySync({ status: 'offline' });
+    } else {
+      setHistorySync({ status: 'error', message: data.error || `HTTP ${res.status}` });
+    }
+  } catch (e: unknown) {
+    if (sameGroupChat(ref, selectedGroupChat())) {
+      setHistorySync({ status: 'error', message: errorText(e) });
+    }
+  }
+}
+
+/** Sends to the group from its linked number; true when WhatsApp accepted it. */
+export async function sendGroupChatMessage(
+  ref: GroupChatRef,
+  message: string,
+  attachments: SendAttachment[]
+): Promise<boolean> {
+  try {
+    const { res, data } = await postMessageSend(ref.jid, ref.accountId, message, attachments);
+    if (res.ok && data.success !== false) {
+      if (sameGroupChat(ref, selectedGroupChat())) await pollGroupChatMessages();
+      return true;
+    }
+    const reason: GroupSendBlockReason | undefined =
+      data.code === 'offline'
+        ? 'offline'
+        : data.code === 'group_send_blocked'
+          ? data.reason
+          : undefined;
+    if (reason) {
+      showToast(sendBlockMessage(reason, ref.accountId), 'error');
+      // The block reason changed since the metadata was loaded.
+      if (sameGroupChat(ref, selectedGroupChat())) fetchGroupChatDetail(ref);
+    } else {
+      showToast(`Could not send to the group: ${data.error || `HTTP ${res.status}`}`, 'error');
+    }
+  } catch (e: unknown) {
+    showToast(`Could not send to the group: ${errorText(e)}`, 'error');
+  }
+  return false;
+}
+
+/** The Group Chats page's share of the poll: the list, then new rows of the open group. */
+async function pollGroupChats() {
+  const ref = selectedGroupChat();
+  await Promise.all([fetchGroupChats(), pollGroupChatMessages(), pollHistorySync()]);
+  // The account connected or dropped since the metadata loaded: its send state changed.
+  const detail = groupChatDetail();
+  if (ref && detail && sameGroupChat(ref, selectedGroupChat())) {
+    const account = accounts().find((a) => a.account_id === ref.accountId);
+    const connected = !!account && getAccountStatusState(account.status) === 'Connected';
+    if (connected !== detail.connected) await fetchGroupChatDetail(ref);
   }
 }

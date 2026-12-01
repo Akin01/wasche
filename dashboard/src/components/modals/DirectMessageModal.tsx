@@ -18,7 +18,8 @@ import {
   setDmTab,
   wrapText,
   insertToken,
-  processAttachmentFile,
+  readAttachmentFiles,
+  toSendAttachments,
   composerBtn,
   COMPOSER_BADGE
 } from './shared';
@@ -206,12 +207,10 @@ export default function DirectMessageModal(props: {
           class="hidden"
           ref={dmFileInputMediaRef}
           onChange={async (e) => {
-            const files = Array.from(e.currentTarget.files || []);
-            for (const file of files) {
-              const att = await processAttachmentFile(file, 'media');
-              if (att) setDmAttachmentsList((prev) => [...prev, att]);
-            }
-            e.currentTarget.value = '';
+            const input = e.currentTarget;
+            const added = await readAttachmentFiles(input.files, 'media');
+            setDmAttachmentsList((prev) => [...prev, ...added]);
+            input.value = '';
           }}
         />
         <input
@@ -221,12 +220,10 @@ export default function DirectMessageModal(props: {
           class="hidden"
           ref={dmFileInputDocRef}
           onChange={async (e) => {
-            const files = Array.from(e.currentTarget.files || []);
-            for (const file of files) {
-              const att = await processAttachmentFile(file, 'document');
-              if (att) setDmAttachmentsList((prev) => [...prev, att]);
-            }
-            e.currentTarget.value = '';
+            const input = e.currentTarget;
+            const added = await readAttachmentFiles(input.files, 'document');
+            setDmAttachmentsList((prev) => [...prev, ...added]);
+            input.value = '';
           }}
         />
 
@@ -856,15 +853,7 @@ export default function DirectMessageModal(props: {
                 jid,
                 acc,
                 msg,
-                atts.length > 0
-                  ? atts.map((a) => ({
-                      file_name: a.fileName,
-                      file_data: a.fileDataB64,
-                      mime_type: a.mimeType,
-                      send_as: a.sendAs,
-                      thumbnail_data: a.thumbnailB64
-                    }))
-                  : null
+                atts.length > 0 ? toSendAttachments(atts) : null
               );
             } finally {
               setIsSendingDm(false);

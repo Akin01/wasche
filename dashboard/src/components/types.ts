@@ -137,6 +137,98 @@ export interface ImportInvalidRow {
   reason: string;
 }
 
+export type GroupChatRole = 'member' | 'admin' | 'superadmin';
+
+/** A WhatsApp group chat one linked number takes part in (not a contacts "group"). */
+export interface GroupChat {
+  account_id: string;
+  jid: string;
+  subject: string | null;
+  participant_count: number | null;
+  /** Community parent. */
+  is_parent: boolean;
+  /** Community sub-group: its parent's JID. */
+  parent_jid: string | null;
+  subgroup_kind: 'regular' | 'announcement' | 'general' | null;
+  /** Null until the metadata was fetched. */
+  self_role: GroupChatRole | null;
+  is_announcement: boolean;
+  avatar_url: string | null;
+  /** Unix seconds; set once the number no longer participates. */
+  left_at: number | null;
+  /** Unix ms of the newest stored message. */
+  last_message_at: number | null;
+  message_count: number;
+  updated_at: number;
+}
+
+export interface GroupParticipant {
+  /** Phone-number JID when resolvable, else the LID. */
+  jid: string;
+  phone_number: string | null;
+  role: GroupChatRole;
+  display_name: string | null;
+  is_self: boolean;
+}
+
+export type GroupSendBlockReason = 'offline' | 'left' | 'not_participant' | 'announcement_only';
+
+export interface GroupChatDetail extends GroupChat {
+  description: string | null;
+  description_owner: string | null;
+  description_owner_name: string | null;
+  /** Unix seconds. */
+  description_time: number | null;
+  creator: string | null;
+  creator_name: string | null;
+  creator_phone: string | null;
+  /** Unix seconds. */
+  creation_time: number | null;
+  is_locked: boolean;
+  /** Disappearing-message timer in seconds; null or 0 means off. */
+  ephemeral_secs: number | null;
+  parent_subject: string | null;
+  metadata_fetched_at: number | null;
+  /** Owner first, then admins, then members, each by name. */
+  participants: GroupParticipant[];
+  connected: boolean;
+  send_block_reason: GroupSendBlockReason | null;
+  /** A fetch failed but cached metadata is shown. */
+  fetch_error: string | null;
+}
+
+export interface ChatMessage {
+  id: number;
+  message_id: string;
+  sender_jid: string | null;
+  sender_phone: string | null;
+  sender_name: string | null;
+  push_name: string | null;
+  from_me: boolean;
+  timestamp_ms: number;
+  kind:
+    | 'text'
+    | 'image'
+    | 'video'
+    | 'audio'
+    | 'document'
+    | 'sticker'
+    | 'reaction'
+    | 'system'
+    | 'other';
+  /** Text, or the caption of a media message. */
+  body: string | null;
+  file_name: string | null;
+  mime_type: string | null;
+  /** `data:image/jpeg;base64,…` preview. */
+  thumbnail: string | null;
+  quoted_id: string | null;
+  quoted_sender: string | null;
+  quoted_sender_name: string | null;
+  quoted_body: string | null;
+  origin: 'live' | 'history' | 'sent';
+}
+
 export interface ToastItem {
   id: string;
   message: string;

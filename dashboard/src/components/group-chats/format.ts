@@ -1,0 +1,110 @@
+import type { ChatMessage, GroupChat, GroupChatRole, GroupSendBlockReason } from '../types';
+
+export const groupTitle = (g: Pick<GroupChat, 'subject'>) => g.subject?.trim() || 'Unnamed group';
+
+/** Up to two letters for an avatar: the first letters of the first two words. */
+export function initials(name: string): string {
+  const words = name
+    .replace(/[^\p{L}\p{N}\s]/gu, ' ')
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean);
+  if (words.length === 0) return '#';
+  if (words.length === 1) return Array.from(words[0]).slice(0, 2).join('').toUpperCase();
+  return (Array.from(words[0])[0] + Array.from(words[1])[0]).toUpperCase();
+}
+
+/** A phone number or JID user part with a leading "+" when it is a bare number. */
+export function phoneLabel(phoneOrJid: string): string {
+  const user = phoneOrJid.endsWith('@s.whatsapp.net') ? phoneOrJid.split('@')[0] : phoneOrJid;
+  return /^\d+$/.test(user) ? `+${user}` : user;
+}
+
+/** Sender name colors, readable on the card background. */
+const SENDER_COLORS = [
+  'text-info',
+  'text-warning',
+  'text-accent-hover',
+  'text-[#ff8fa3]',
+  'text-[#b39dfa]',
+  'text-[#f7a35c]'
+];
+
+/** Same sender, same color, in every group and session. */
+export function senderColor(key: string): string {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < key.length; i++) h = Math.imul(h ^ key.charCodeAt(i), 0x01000193);
+  return SENDER_COLORS[(h >>> 0) % SENDER_COLORS.length];
+}
+
+export const ROLE_LABEL: Record<GroupChatRole, string> = {
+  superadmin: 'Owner',
+  admin: 'Admin',
+  member: 'Member'
+};
+
+const BADGE = 'inline-flex items-center px-2 py-0.5 rounded text-[11px] font-bold leading-[14px]';
+export const ROLE_BADGE: Record<GroupChatRole | 'you' | 'offline' | 'left', string> = {
+  superadmin: `${BADGE} bg-warning-dim text-warning`,
+  admin: `${BADGE} bg-accent-dim text-accent-hover`,
+  member: `${BADGE} bg-[#202c33] text-[#d1d7db]`,
+  you: `${BADGE} bg-info-dim text-info`,
+  offline: `${BADGE} bg-danger-dim text-danger`,
+  left: `${BADGE} bg-[#202c33] text-text-muted`
+};
+
+export const KIND_LABEL: Partial<Record<ChatMessage['kind'], string>> = {
+  image: 'Photo',
+  video: 'Video',
+  audio: 'Audio',
+  document: 'Document',
+  sticker: 'Sticker'
+};
+
+const pad = (n: number) => String(n).padStart(2, '0');
+
+export const formatTime = (ms: number) =>
+  new Date(ms).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+
+/** "Today", "Yesterday", else the date (with the year when it is not this year). */
+export function dayLabel(ms: number): string {
+  const date = new Date(ms);
+  const today = new Date();
+  const yesterday = new Date(today.getFullYear(), today.getMonth(), today.getDate() - 1);
+  if (date.toDateString() === today.toDateString()) return 'Today';
+  if (date.toDateString() === yesterday.toDateString()) return 'Yesterday';
+  return date.toLocaleDateString([], {
+    day: 'numeric',
+    month: 'short',
+    year: date.getFullYear() === today.getFullYear() ? undefined : 'numeric'
+  });
+}
+
+/** Unix seconds as local `YYYY-MM-DD HH:MM`. */
+export function formatDateTime(secs: number): string {
+  const d = new Date(secs * 1000);
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+/** WhatsApp's disappearing-message timers by name, any other length in days or hours. */
+export function formatDisappearing(secs: number | null): string {
+  if (!secs) return 'Off';
+  const days = secs / 86_400;
+  if (days >= 1 && Number.isInteger(days)) return days === 1 ? '24 hours' : `${days} days`;
+  const hours = Math.round(secs / 3600);
+  return `${hours} hour${hours === 1 ? '' : 's'}`;
+}
+
+/** Why the composer is locked, worded for the operator. */
+export function sendBlockMessage(reason: GroupSendBlockReason, accountId: string): string {
+  switch (reason) {
+    case 'announcement_only':
+      return 'Only admins can send messages to this announcement-only group.';
+    case 'offline':
+      return `${accountId} is offline. Reconnect it on the Devices page to send messages.`;
+    case 'left':
+      return `${accountId} left this group, so it can't send messages here.`;
+    case 'not_participant':
+      return `${accountId} isn't a participant of this group, so it can't send messages here.`;
+  }
+}

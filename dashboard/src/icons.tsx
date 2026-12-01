@@ -1452,3 +1452,62 @@ export const UserMinus = createIcon([
   ['circle', { cx: '9', cy: '7', r: '4', key: 'nufk8' }],
   ['line', { x1: '22', x2: '16', y1: '11', y2: '11', key: '1shjgl' }]
 ]);
+export const ArrowUp = createIcon([
+  ['path', { d: 'm5 12 7-7 7 7', key: 'hav0vg' }],
+  ['path', { d: 'M12 19V5', key: 'x0mq9r' }]
+]);
+export const Building2 = createIcon([
+  ['path', { d: 'M10 12h4', key: 'a56b0p' }],
+  ['path', { d: 'M10 8h4', key: '1sr2af' }],
+  ['path', { d: 'M14 21v-3a2 2 0 0 0-4 0v3', key: '1rgiei' }],
+  [
+    'path',
+    {
+      d: 'M6 10H4a2 2 0 0 0-2 2v7a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-2',
+      key: 'secmi2'
+    }
+  ],
+  ['path', { d: 'M6 21V5a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v16', key: '16ra0t' }]
+]);
+export const ChevronRight = createIcon([['path', { d: 'm9 18 6-6-6-6', key: 'mthhwq' }]]);
+export const ChevronsDownUp = createIcon([
+  ['path', { d: 'm7 20 5-5 5 5', key: '13a0gw' }],
+  ['path', { d: 'm7 4 5 5 5-5', key: '1kwcof' }]
+]);
+export const Hash = createIcon([
+  ['line', { x1: '4', x2: '20', y1: '9', y2: '9', key: '4lhtct' }],
+  ['line', { x1: '4', x2: '20', y1: '15', y2: '15', key: 'vyu0kd' }],
+  ['line', { x1: '10', x2: '8', y1: '3', y2: '21', key: '1ggp8o' }],
+  ['line', { x1: '16', x2: '14', y1: '3', y2: '21', key: 'weycgp' }]
+]);
+export const Lock = createIcon([
+  ['rect', { width: '18', height: '11', x: '3', y: '11', rx: '2', ry: '2', key: '1w4ew1' }],
+  ['path', { d: 'M7 11V7a5 5 0 0 1 10 0v4', key: 'fwvmzm' }]
+]);
+export const Megaphone = createIcon([
+  [
+    'path',
+    {
+      d: 'M11 6a13 13 0 0 0 8.4-2.8A1 1 0 0 1 21 4v12a1 1 0 0 1-1.6.8A13 13 0 0 0 11 14H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2z',
+      key: 'q8bfy3'
+    }
+  ],
+  ['path', { d: 'M6 14a12 12 0 0 0 2.4 7.2 2 2 0 0 0 3.2-2.4A8 8 0 0 1 10 14', key: '1853fq' }],
+  ['path', { d: 'M8 6v8', key: '15ugcq' }]
+]);
+export const MessagesSquare = createIcon([
+  [
+    'path',
+    {
+      d: 'M16 10a2 2 0 0 1-2 2H6.828a2 2 0 0 0-1.414.586l-2.202 2.202A.71.71 0 0 1 2 14.286V4a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z',
+      key: '1n2ejm'
+    }
+  ],
+  [
+    'path',
+    {
+      d: 'M20 9a2 2 0 0 1 2 2v10.286a.71.71 0 0 1-1.212.502l-2.202-2.202A2 2 0 0 0 17.172 19H10a2 2 0 0 1-2-2v-1',
+      key: '1qfcsi'
+    }
+  ]
+]);

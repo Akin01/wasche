@@ -1,0 +1,306 @@
+import { createSignal, For, onSettled, Show } from 'solid-js';
+import {
+  FileText,
+  Image as ImageIcon,
+  Lock,
+  Paperclip,
+  Play,
+  RefreshCw,
+  Send,
+  Smile,
+  X
+} from '../../icons';
+import { sendGroupChatMessage, type GroupChatRef } from '../store';
+import type { GroupChatDetail } from '../types';
+import {
+  EMOJIS,
+  formatBytes,
+  insertToken,
+  readAttachmentFiles,
+  toSendAttachments,
+  type ModalAttachment
+} from '../modals/shared';
+import { sendBlockMessage } from './format';
+
+const TEXTAREA_ID = 'groupChatComposerInput';
+const TOOL_BTN =
+  'w-10 h-10 p-0! shrink-0 rounded-lg! flex items-center justify-center bg-[#202c33]! border! border-border-light! text-[#d1d7db]! hover:text-text-main! hover:bg-[#2a3942]! disabled:opacity-40 disabled:cursor-default cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-accent/70';
+
+const attachmentKind = (a: ModalAttachment) =>
+  a.sendAs === 'document'
+    ? 'Document'
+    : a.mimeType.startsWith('image/')
+      ? 'Photo'
+      : a.mimeType.startsWith('video/')
+        ? 'Video'
+        : a.mimeType.startsWith('audio/')
+          ? 'Audio'
+          : 'Document';
+
+/**
+ * Inline composer for the open group: emoji, photo/video and document pickers, staged
+ * attachments and Send. Replaced by a lock banner when the number cannot send here.
+ */
+export default function GroupChatComposer(props: {
+  chat: GroupChatRef;
+  title: string;
+  detail: GroupChatDetail | null;
+}) {
+  const [text, setText] = createSignal('');
+  const [staged, setStaged] = createSignal<ModalAttachment[]>([]);
+  const [sending, setSending] = createSignal(false);
+  const [emojiOpen, setEmojiOpen] = createSignal(false);
+  const phoneQuery = window.matchMedia('(max-width: 639px)');
+  const [phone, setPhone] = createSignal(phoneQuery.matches);
+  let mediaInput: HTMLInputElement | undefined;
+  let docInput: HTMLInputElement | undefined;
+  let textarea: HTMLTextAreaElement | undefined;
+  let emojiWrap: HTMLDivElement | undefined;
+
+  const revoke = (list: ModalAttachment[]) => {
+    for (const a of list) if (a.blobUrl) URL.revokeObjectURL(a.blobUrl);
+  };
+
+  onSettled(() => {
+    const onOutside = (e: MouseEvent) => {
+      if (emojiWrap && !emojiWrap.contains(e.target as Node)) setEmojiOpen(false);
+    };
+    const onViewport = () => setPhone(phoneQuery.matches);
+    document.addEventListener('mousedown', onOutside);
+    phoneQuery.addEventListener('change', onViewport);
+    return () => {
+      document.removeEventListener('mousedown', onOutside);
+      phoneQuery.removeEventListener('change', onViewport);
+      revoke(staged());
+    };
+  });
+
+  /** Grows with the text up to about six lines. */
+  const fitHeight = () => {
+    if (!textarea) return;
+    textarea.style.height = 'auto';
+    textarea.style.height = `${Math.min(textarea.scrollHeight, 132)}px`;
+  };
+
+  const addFiles = async (input: HTMLInputElement, mode: 'media' | 'document') => {
+    const added = await readAttachmentFiles(input.files, mode);
+    input.value = '';
+    setStaged((prev) => [...prev, ...added]);
+  };
+
+  const remove = (att: ModalAttachment) => {
+    revoke([att]);
+    setStaged((prev) => prev.filter((a) => a !== att));
+  };
+
+  const clearStaged = () => {
+    revoke(staged());
+    setStaged([]);
+  };
+
+  const canSend = () => !sending() && (text().trim().length > 0 || staged().length > 0);
+
+  const send = async () => {
+    if (!canSend()) return;
+    const atts = staged();
+    setSending(true);
+    const ok = await sendGroupChatMessage(props.chat, text().trim(), toSendAttachments(atts));
+    setSending(false);
+    if (!ok) return;
+    setText('');
+    revoke(atts);
+    setStaged([]);
+    requestAnimationFrame(fitHeight);
+  };
+
+  const placeholder = () =>
+    staged().length > 0
+      ? 'Optional caption…'
+      : phone()
+        ? `Message ${props.title}…`
+        : `Write a message to ${props.title} as ${props.chat.accountId}…`;
+
+  return (
+    <Show
+      when={!props.detail?.send_block_reason}
+      fallback={
+        <div class="border-t border-border bg-sidebar px-4 py-2.5 max-[900px]:px-3">
+          <p
+            role="status"
+            class="flex items-center justify-center gap-2 min-h-10 px-4 py-2.5 rounded-lg bg-[#202c33]/60 border border-border text-xs text-text-muted text-center"
+          >
+            <Lock size={13} class="shrink-0" />
+            {sendBlockMessage(props.detail!.send_block_reason!, props.chat.accountId)}
+          </p>
+        </div>
+      }
+    >
+      <div class="border-t border-border bg-sidebar px-4 py-2.5 max-[900px]:px-3 flex flex-col gap-2.5">
+        <input
+          ref={mediaInput}
+          type="file"
+          accept="image/*,video/*"
+          multiple
+          class="hidden"
+          onChange={(e) => addFiles(e.currentTarget, 'media')}
+        />
+        <input
+          ref={docInput}
+          type="file"
+          accept="*/*"
+          multiple
+          class="hidden"
+          onChange={(e) => addFiles(e.currentTarget, 'document')}
+        />
+
+        <Show when={staged().length > 0}>
+          <div class="rounded-xl border border-border bg-card p-2.5 flex flex-col gap-2 max-[900px]:border-x-0 max-[900px]:rounded-none max-[900px]:-mx-3 max-[900px]:-mt-2.5 max-[900px]:bg-transparent max-[900px]:border-t-0">
+            <div class="flex items-center justify-between gap-2">
+              <span class="text-[11px] font-bold text-text-muted">
+                {staged().length} staged attachment{staged().length === 1 ? '' : 's'}
+              </span>
+              <button
+                type="button"
+                class="h-6 px-2.5! rounded-md! text-[11px]! font-semibold! border! border-danger! bg-danger-dim! text-danger! hover:bg-danger! hover:text-white! cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-danger/60"
+                onClick={clearStaged}
+              >
+                Clear all
+              </button>
+            </div>
+            <ul class="flex gap-2 overflow-x-auto pb-0.5" aria-label="Staged attachments">
+              <For each={staged()}>
+                {(att) => {
+                  const thumb = att.thumbnailB64
+                    ? `data:image/jpeg;base64,${att.thumbnailB64}`
+                    : att.sendAs === 'media' && att.mimeType.startsWith('image/')
+                      ? att.blobUrl
+                      : undefined;
+                  return (
+                    <li class="shrink-0 w-[200px] max-sm:w-[172px] flex items-center gap-2.5 p-1.5 pr-1 rounded-lg border border-border-light bg-sidebar min-w-0">
+                      <div class="relative w-9 h-9 shrink-0 rounded-md overflow-hidden bg-[#202c33] flex items-center justify-center">
+                        <Show when={thumb} fallback={<FileText size={16} class="text-info" />}>
+                          <img src={thumb} alt="" class="w-full h-full object-cover" />
+                          <Show when={att.mimeType.startsWith('video/')}>
+                            <span class="absolute inset-0 bg-black/40 flex items-center justify-center">
+                              <Play size={10} fill="currentColor" class="text-white ml-0.5" />
+                            </span>
+                          </Show>
+                        </Show>
+                      </div>
+                      <div class="flex-1 min-w-0">
+                        <p
+                          class="text-xs font-semibold text-text-main truncate"
+                          title={att.fileName}
+                        >
+                          {att.fileName}
+                        </p>
+                        <p class="max-sm:hidden font-mono text-[11px] text-text-muted truncate">
+                          {attachmentKind(att)} · {formatBytes(att.fileSize)}
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        class="w-7 h-7 p-0! shrink-0 rounded-md! flex items-center justify-center border-none! bg-transparent! text-text-muted! hover:text-text-main! hover:bg-[#2a3942]! cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-accent/70"
+                        aria-label={`Remove ${att.fileName}`}
+                        title={`Remove ${att.fileName}`}
+                        onClick={() => remove(att)}
+                      >
+                        <X size={13} />
+                      </button>
+                    </li>
+                  );
+                }}
+              </For>
+            </ul>
+          </div>
+        </Show>
+
+        <div class="flex items-end gap-2.5 max-sm:gap-2">
+          <div class="relative max-sm:hidden" ref={emojiWrap}>
+            <button
+              type="button"
+              class={`${TOOL_BTN} ${emojiOpen() ? 'border-accent! text-accent!' : ''}`}
+              aria-label="Insert emoji"
+              title="Emoji"
+              aria-expanded={emojiOpen() ? 'true' : 'false'}
+              onClick={() => setEmojiOpen(!emojiOpen())}
+            >
+              <Smile size={16} />
+            </button>
+            <Show when={emojiOpen()}>
+              <div class="absolute left-0 bottom-full mb-2 bg-card border border-border-light rounded-xl shadow-popover p-2.5 z-40 w-64 animate-popover">
+                <div class="grid grid-cols-6 gap-1">
+                  <For each={EMOJIS}>
+                    {(em) => (
+                      <button
+                        type="button"
+                        class="w-8 h-8 p-0! flex items-center justify-center text-base! rounded-lg! border-none! bg-transparent! hover:bg-[#202c33]! cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-accent/70"
+                        onClick={() => {
+                          insertToken(TEXTAREA_ID, text, setText, em);
+                          setEmojiOpen(false);
+                        }}
+                      >
+                        {em}
+                      </button>
+                    )}
+                  </For>
+                </div>
+              </div>
+            </Show>
+          </div>
+          <button
+            type="button"
+            class={TOOL_BTN}
+            aria-label="Attach photos or videos"
+            title="Photos and videos"
+            onClick={() => mediaInput?.click()}
+          >
+            <ImageIcon size={16} />
+          </button>
+          <button
+            type="button"
+            class={TOOL_BTN}
+            aria-label="Attach documents"
+            title="Documents"
+            onClick={() => docInput?.click()}
+          >
+            <Paperclip size={16} />
+          </button>
+          <textarea
+            ref={textarea}
+            id={TEXTAREA_ID}
+            rows={1}
+            aria-label={`Message to ${props.title}`}
+            placeholder={placeholder()}
+            class={`flex-1 min-w-0 h-10 min-h-10 max-h-[132px] resize-none rounded-[10px] bg-[#202c33] border px-3.5 py-[10px] text-[13px] leading-[18px] text-text-main placeholder-text-muted outline-none transition-colors focus:border-accent ${
+              staged().length > 0 ? 'border-accent' : 'border-border-light'
+            }`}
+            value={text()}
+            onInput={(e) => {
+              setText(e.currentTarget.value);
+              fitHeight();
+            }}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
+                e.preventDefault();
+                send();
+              }
+            }}
+          />
+          <button
+            type="button"
+            class="btn-accent h-10! px-3.5! max-sm:w-10 max-sm:px-0! rounded-[10px]! text-xs! font-semibold! gap-1.5! shrink-0 cursor-pointer disabled:opacity-50 disabled:cursor-default outline-none focus-visible:ring-2 focus-visible:ring-accent/70"
+            disabled={!canSend()}
+            aria-label={sending() ? 'Sending' : `Send to ${props.title}`}
+            onClick={send}
+          >
+            <Show when={sending()} fallback={<Send size={15} />}>
+              <RefreshCw size={15} class="animate-spin" />
+            </Show>
+            <span class="max-sm:hidden">{sending() ? 'Sending…' : 'Send'}</span>
+          </button>
+        </div>
+      </div>
+    </Show>
+  );
+}

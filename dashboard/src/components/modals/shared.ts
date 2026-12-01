@@ -237,3 +237,23 @@ export async function processAttachmentFile(
     blobUrl
   };
 }
+
+/** Reads picked files in order, each as an attachment sent as `mode`. */
+export async function readAttachmentFiles(
+  files: FileList | null,
+  mode: 'media' | 'document'
+): Promise<ModalAttachment[]> {
+  const out: ModalAttachment[] = [];
+  for (const file of Array.from(files || [])) out.push(await processAttachmentFile(file, mode));
+  return out;
+}
+
+/** Attachments in the `POST /api/messages/send` body shape. */
+export const toSendAttachments = (list: ModalAttachment[]) =>
+  list.map((a) => ({
+    file_name: a.fileName,
+    file_data: a.fileDataB64,
+    mime_type: a.mimeType,
+    send_as: a.sendAs,
+    thumbnail_data: a.thumbnailB64
+  }));
