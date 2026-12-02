@@ -307,7 +307,7 @@ export default function CampaignRunLogsTab(props: {
     key === 'all'
       ? displayRunRows().length
       : displayRunRows().filter((r) => r.status.toLowerCase() === key).length;
-  /** All, Sent, Failed and Queued always; Sending and Retrying only while some rows are. */
+  /** All, Sent, Failed and Queued always; Typing and Retrying only while some rows are. */
   const logStatusOptions = () =>
     (['all', 'sent', 'failed', 'typing', 'retrying', 'queued'] as const)
       .filter(

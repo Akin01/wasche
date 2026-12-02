@@ -8,6 +8,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ---
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-02
+
+### Summary
+Daemon release: one long-lived `wasche daemon` owns WhatsApp, the scheduler and the dashboard, and every MCP client process is a bridge to it, so agents no longer take the dashboard or running campaigns down when they stop their server ([#12](https://github.com/Akin01/wasche/pull/12)). Also restores the typing animation in campaign delivery logs.
+
 ### Added
 - **Standalone daemon**: `wasche daemon` runs the WhatsApp connections, campaign scheduler and dashboard on their own, and `wasche stop` shuts it down cleanly (`POST /api/daemon/shutdown`). A daemon started by an MCP client logs to `wasche.log` in the data directory.
 
@@ -16,6 +21,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Removed
 - **Fallback dashboard ports 3031–3035**: a busy port 3030 now means a daemon is already running; starting a second one on another port ran a second WhatsApp engine on the same session.
+
+### Fixed
+- **Typing status in delivery logs**: recipients the sender is typing to show a **Typing** chip with bouncing dots again, in Run Logs and Target Contacts. 0.3.0 showed a static "Sending" chip, and its pulse class never reached the icon. The dots hold still with `prefers-reduced-motion`.
 
 ## [0.3.0] - 2026-12-01
 
