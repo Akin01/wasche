@@ -826,19 +826,7 @@ button.btn-danger:hover svg {
   display: block !important;
 }
 
-/* Animated Live Typing Indicator for Run Logs */
-.typing-pill {
-  display: inline-flex !important;
-  align-items: center !important;
-  gap: 5px !important;
-  background: rgba(83, 189, 235, 0.15) !important;
-  color: #53bdeb !important;
-  border: 1px solid rgba(83, 189, 235, 0.35) !important;
-  font-weight: 600 !important;
-  padding: 2px 8px !important;
-  border-radius: 9999px !important;
-}
-
+/* Typing status chip: three dots bouncing in the chip's text colour (StatusChip) */
 .typing-dots {
   display: inline-flex;
   align-items: center;
@@ -850,7 +838,7 @@ button.btn-danger:hover svg {
   width: 4px;
   height: 4px;
   border-radius: 50%;
-  background-color: #53bdeb;
+  background-color: currentColor;
   display: inline-block;
   animation: typingBounce 1.2s infinite ease-in-out;
 }
