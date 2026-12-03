@@ -1,27 +1,9 @@
-import { For, Show } from 'solid-js';
-import type { JSX } from '@solidjs/web';
-import { groupChatDetailError } from '../store';
+import { Show } from 'solid-js';
+import { chatDetailError } from '../store';
 import type { GroupChatDetail } from '../types';
 import { MaskedPhone } from '../MaskedPhone';
 import { formatDateTime, formatDisappearing, phoneLabel, ROLE_LABEL } from './format';
-
-const CARD = 'rounded-xl border border-border-light bg-sidebar px-4 py-3.5';
-const CARD_TITLE = 'text-[11px] font-bold uppercase tracking-wide text-text-muted mb-1.5';
-
-function Rows(props: { rows: [string, JSX.Element][] }) {
-  return (
-    <dl>
-      <For each={props.rows}>
-        {([label, value]) => (
-          <div class="flex items-baseline justify-between gap-4 py-2.5 border-b border-border text-xs">
-            <dt class="text-text-muted shrink-0">{label}</dt>
-            <dd class="text-text-main text-right min-w-0 truncate">{value}</dd>
-          </div>
-        )}
-      </For>
-    </dl>
-  );
-}
+import { INFO_CARD, INFO_CARD_TITLE, InfoRows } from './InfoRows';
 
 /** Description, metadata and settings of the open group. */
 export default function GroupChatInfo(props: { detail: GroupChatDetail | null }) {
@@ -30,7 +12,7 @@ export default function GroupChatInfo(props: { detail: GroupChatDetail | null })
       when={props.detail}
       fallback={
         <p class="py-10 text-center text-xs text-text-muted" role="status">
-          {groupChatDetailError()
+          {chatDetailError()
             ? 'Group details are unavailable until they load.'
             : 'Loading group details…'}
         </p>
@@ -42,8 +24,8 @@ export default function GroupChatInfo(props: { detail: GroupChatDetail | null })
           (phone ? <MaskedPhone value={phoneLabel(phone)} /> : jid ? jid.split('@')[0] : null);
         return (
           <div class="grid gap-4 p-5 max-[900px]:p-3 sm:grid-cols-2 content-start">
-            <section class={`${CARD} sm:col-span-2`} aria-labelledby="gc-info-description">
-              <h3 id="gc-info-description" class={CARD_TITLE}>
+            <section class={`${INFO_CARD} sm:col-span-2`} aria-labelledby="gc-info-description">
+              <h3 id="gc-info-description" class={INFO_CARD_TITLE}>
                 Group description
               </h3>
               <Show
@@ -66,11 +48,11 @@ export default function GroupChatInfo(props: { detail: GroupChatDetail | null })
               </Show>
             </section>
 
-            <section class={CARD} aria-labelledby="gc-info-metadata">
-              <h3 id="gc-info-metadata" class={CARD_TITLE}>
+            <section class={INFO_CARD} aria-labelledby="gc-info-metadata">
+              <h3 id="gc-info-metadata" class={INFO_CARD_TITLE}>
                 Group metadata
               </h3>
-              <Rows
+              <InfoRows
                 rows={[
                   [
                     'Group JID',
@@ -87,11 +69,11 @@ export default function GroupChatInfo(props: { detail: GroupChatDetail | null })
               />
             </section>
 
-            <section class={CARD} aria-labelledby="gc-info-settings">
-              <h3 id="gc-info-settings" class={CARD_TITLE}>
+            <section class={INFO_CARD} aria-labelledby="gc-info-settings">
+              <h3 id="gc-info-settings" class={INFO_CARD_TITLE}>
                 Settings &amp; role
               </h3>
-              <Rows
+              <InfoRows
                 rows={[
                   ['Who can send messages', d().is_announcement ? 'Only admins' : 'Everyone'],
                   ['Who can edit group info', d().is_locked ? 'Only admins' : 'Everyone'],

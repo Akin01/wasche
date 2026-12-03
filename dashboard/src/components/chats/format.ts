@@ -1,6 +1,20 @@
-import type { ChatMessage, GroupChat, GroupChatRole, GroupSendBlockReason } from '../types';
+import type {
+  ChatMessage,
+  ChatSendBlockReason,
+  GroupChat,
+  GroupChatRole,
+  PersonalChat
+} from '../types';
+import { phoneText } from '../MaskedPhone';
 
 export const groupTitle = (g: Pick<GroupChat, 'subject'>) => g.subject?.trim() || 'Unnamed group';
+
+/**
+ * A person's name, else their number as plain text (masked unless revealed), else a placeholder
+ * while WhatsApp has not resolved the chat to a number.
+ */
+export const personalTitle = (p: Pick<PersonalChat, 'name' | 'phone_number'>) =>
+  p.name?.trim() || (p.phone_number ? phoneText(phoneLabel(p.phone_number)) : 'Unknown number');
 
 /** Up to two letters for an avatar: the first letters of the first two words. */
 export function initials(name: string): string {
@@ -96,8 +110,13 @@ export function formatDisappearing(secs: number | null): string {
   return `${hours} hour${hours === 1 ? '' : 's'}`;
 }
 
+/** A chat list's last-message time: the time today, else "Yesterday" or the date. */
+export function listTime(ms: number): string {
+  return new Date(ms).toDateString() === new Date().toDateString() ? formatTime(ms) : dayLabel(ms);
+}
+
 /** Why the composer is locked, worded for the operator. */
-export function sendBlockMessage(reason: GroupSendBlockReason, accountId: string): string {
+export function sendBlockMessage(reason: ChatSendBlockReason, accountId: string): string {
   switch (reason) {
     case 'announcement_only':
       return 'Only admins can send messages to this announcement-only group.';

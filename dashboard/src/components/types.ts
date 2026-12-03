@@ -139,8 +139,12 @@ export interface ImportInvalidRow {
 
 export type GroupChatRole = 'member' | 'admin' | 'superadmin';
 
+/** A chat's kind: a WhatsApp group (`…@g.us`) or a one-to-one chat with a person. */
+export type ChatKind = 'group' | 'personal';
+
 /** A WhatsApp group chat one linked number takes part in (not a contacts "group"). */
 export interface GroupChat {
+  kind: 'group';
   account_id: string;
   jid: string;
   subject: string | null;
@@ -171,7 +175,8 @@ export interface GroupParticipant {
   is_self: boolean;
 }
 
-export type GroupSendBlockReason = 'offline' | 'left' | 'not_participant' | 'announcement_only';
+/** Why a chat's composer is locked. Personal chats only ever report `offline`. */
+export type ChatSendBlockReason = 'offline' | 'left' | 'not_participant' | 'announcement_only';
 
 export interface GroupChatDetail extends GroupChat {
   description: string | null;
@@ -192,10 +197,37 @@ export interface GroupChatDetail extends GroupChat {
   /** Owner first, then admins, then members, each by name. */
   participants: GroupParticipant[];
   connected: boolean;
-  send_block_reason: GroupSendBlockReason | null;
+  send_block_reason: ChatSendBlockReason | null;
   /** A fetch failed but cached metadata is shown. */
   fetch_error: string | null;
 }
+
+/** A one-to-one chat of a linked number, known from its stored messages. */
+export interface PersonalChat {
+  kind: 'personal';
+  account_id: string;
+  /** `…@s.whatsapp.net`, or `…@lid` while the phone number is unresolved. */
+  jid: string;
+  /** `+628…` when known. */
+  phone_number: string | null;
+  /** Contact name, else the history-sync chat name, else the push name. */
+  name: string | null;
+  avatar_url: string | null;
+  /** Unix ms of the newest stored message. */
+  last_message_at: number | null;
+  message_count: number;
+  updated_at: number;
+}
+
+export interface PersonalChatDetail extends PersonalChat {
+  /** Contact groups the person belongs to. */
+  contact_groups: GroupTag[];
+  connected: boolean;
+  send_block_reason: 'offline' | null;
+}
+
+export type Chat = GroupChat | PersonalChat;
+export type ChatDetail = GroupChatDetail | PersonalChatDetail;
 
 export interface ChatMessage {
   id: number;
@@ -241,8 +273,8 @@ export interface LinkPreview {
   remote_thumbnail: boolean;
 }
 
-/** The last on-demand history request of a group and the phone's answer to it. */
-export interface GroupHistorySync {
+/** The last on-demand history request of a chat and the phone's answer to it. */
+export interface ChatHistorySync {
   requested_at_ms: number;
   /** Null while the phone has not answered. */
   answered_at_ms: number | null;
@@ -256,7 +288,7 @@ export interface ChatMessagePage {
   /** Newest first. */
   messages: ChatMessage[];
   has_more: boolean;
-  history_sync: GroupHistorySync | null;
+  history_sync: ChatHistorySync | null;
 }
 
 export interface ToastItem {

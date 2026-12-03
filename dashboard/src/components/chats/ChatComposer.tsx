@@ -12,8 +12,8 @@ import {
   Smile,
   X
 } from '../../icons';
-import { sendGroupChatMessage, setActiveModal, showToast, type GroupChatRef } from '../store';
-import type { GroupChatDetail } from '../types';
+import { sendChatMessage, setActiveModal, showToast, type ChatRef } from '../store';
+import type { ChatDetail } from '../types';
 import {
   EMOJIS,
   formatBytes,
@@ -27,7 +27,7 @@ import {
 } from '../modals/shared';
 import { sendBlockMessage } from './format';
 
-const TEXTAREA_ID = 'groupChatComposerInput';
+const TEXTAREA_ID = 'chatComposerInput';
 const TOOL_BTN =
   'w-10 h-10 p-0! shrink-0 rounded-lg! flex items-center justify-center bg-[#202c33]! border! border-border-light! text-[#d1d7db]! hover:text-text-main! hover:bg-[#2a3942]! disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-accent/70';
 
@@ -45,14 +45,14 @@ const attachmentKind = (a: ModalAttachment) =>
           : 'Document';
 
 /**
- * Inline composer for the open group: emoji, photo/video and document pickers, pasted and dropped
+ * Inline composer for the open chat: emoji, photo/video and document pickers, pasted and dropped
  * files, staged attachments (photos editable, videos trimmable) and Send. Replaced by a lock
  * banner when the number cannot send here.
  */
-export default function GroupChatComposer(props: {
-  chat: GroupChatRef;
+export default function ChatComposer(props: {
+  chat: ChatRef;
   title: string;
-  detail: GroupChatDetail | null;
+  detail: ChatDetail | null;
   /** Hands the parent the function that stages dropped files; returns its unbind. */
   bindDrop?: (stage: (files: File[]) => void) => () => void;
 }) {
@@ -169,7 +169,7 @@ export default function GroupChatComposer(props: {
     if (!canSend()) return;
     const atts = staged();
     setSending(true);
-    const ok = await sendGroupChatMessage(props.chat, text().trim(), toSendAttachments(atts));
+    const ok = await sendChatMessage(props.chat, text().trim(), toSendAttachments(atts));
     setSending(false);
     if (!ok) return;
     setText('');

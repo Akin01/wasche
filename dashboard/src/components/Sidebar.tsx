@@ -6,6 +6,7 @@ import {
   accounts,
   contactsArchiveTotal,
   groupChats,
+  personalChats,
   sidebarCollapsed,
   mobileSidebarOpen,
   setMobileSidebarOpen
@@ -198,37 +199,37 @@ export default function Sidebar() {
             </Show>
           </Tooltip>
 
-          {/* 4. Group Chats Nav Item */}
+          {/* 4. Chats Nav Item */}
           <Tooltip openDelay={200} placement="right">
             <Tooltip.Trigger as="div" class="w-full block">
               <a
-                href="/group-chats"
+                href="/chats"
                 style={{
                   border: 'none',
                   'font-size': '14.5px',
-                  background: view() === 'group-chats' ? 'rgba(0, 168, 132, 0.15)' : 'transparent'
+                  background: view() === 'chats' ? 'rgba(0, 168, 132, 0.15)' : 'transparent'
                 }}
                 class={`w-full flex items-center justify-between px-3 py-2.5 rounded-xl font-medium transition-all cursor-pointer no-underline ${
-                  view() === 'group-chats'
+                  view() === 'chats'
                     ? 'text-[#00a884] font-semibold'
                     : 'text-[#8696a0] hover:bg-[#202c33]/70 hover:text-[#e9edef]'
                 }`}
                 onClick={(e) => {
                   e.preventDefault();
-                  switchView('group-chats');
+                  switchView('chats');
                 }}
               >
                 <div class="flex items-center gap-2.5 min-w-0">
                   <MessagesSquare size={17} class="shrink-0" />
                   <Show when={!sidebarCollapsed()}>
                     <span class="truncate" style={{ 'font-size': '14.5px' }}>
-                      Group Chats
+                      Chats
                     </span>
                   </Show>
                 </div>
                 <Show when={!sidebarCollapsed()}>
                   <span class="text-[12px] tabular-nums px-2 py-0.5 rounded-full bg-[#202c33] text-[#8696a0]">
-                    {groupChats().length}
+                    {groupChats().length + personalChats().length}
                   </span>
                 </Show>
               </a>
@@ -236,7 +237,7 @@ export default function Sidebar() {
             <Show when={sidebarCollapsed()}>
               <Tooltip.Portal>
                 <Tooltip.Content class="bg-[#182229] border border-[#2a3942] text-xs px-2.5 py-1 rounded-lg text-[#e9edef] z-50 shadow-xl">
-                  Group Chats ({groupChats().length})
+                  Chats ({groupChats().length + personalChats().length})
                 </Tooltip.Content>
               </Tooltip.Portal>
             </Show>

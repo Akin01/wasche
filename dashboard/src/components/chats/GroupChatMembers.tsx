@@ -1,5 +1,5 @@
 import { createMemo, For, Show } from 'solid-js';
-import { groupChatDetailError } from '../store';
+import { chatDetailError } from '../store';
 import type { GroupChatDetail, GroupParticipant } from '../types';
 import { MaskedPhone } from '../MaskedPhone';
 import { initials, phoneLabel, ROLE_BADGE, ROLE_LABEL } from './format';
@@ -36,7 +36,7 @@ export default function GroupChatMembers(props: {
       when={props.detail}
       fallback={
         <p class="flex-1 py-10 text-center text-xs text-text-muted" role="status">
-          {groupChatDetailError()
+          {chatDetailError()
             ? 'Members are unavailable until the details load.'
             : 'Loading members…'}
         </p>

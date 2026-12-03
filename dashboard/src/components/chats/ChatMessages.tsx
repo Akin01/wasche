@@ -23,21 +23,22 @@ import {
 } from '../../icons';
 import {
   accounts,
-  groupChatHasMore,
-  groupChatMediaUrl,
-  groupChatMessages,
-  groupChatMessagesLoaded,
-  groupChatOlderLoading,
+  chatKindOf,
+  chatHasMore,
+  chatMediaUrl,
+  chatMessages,
+  chatMessagesLoaded,
+  chatOlderLoading,
   historySync,
-  loadOlderGroupChatMessages,
-  requestGroupChatHistorySync,
+  loadOlderChatMessages,
+  requestChatHistorySync,
   showToast,
-  type GroupChatRef
+  type ChatRef
 } from '../store';
 import { getAccountStatusState, type ChatMessage, type LinkPreview } from '../types';
 import { MaskedPhone, phoneText } from '../MaskedPhone';
 import { dayLabel, formatTime, KIND_LABEL, phoneLabel, senderColor } from './format';
-import GroupChatMediaViewer from './GroupChatMediaViewer';
+import ChatMediaViewer from './ChatMediaViewer';
 
 const KIND_ICON = {
   image: ImageIcon,
@@ -53,7 +54,9 @@ const senderName = (m: ChatMessage) =>
 
 /** What a row needs from the pane: where its media lives and what clicks on it do. */
 interface RowActions {
-  chat: GroupChatRef;
+  chat: ChatRef;
+  /** Group chats name the sender on incoming bubbles; a personal chat has one other person. */
+  group: boolean;
   openMedia: (m: ChatMessage) => void;
   jumpTo: (messageId: string) => void;
 }
@@ -119,7 +122,7 @@ function QuotedBlock(props: { m: ChatMessage; onJump: () => void }) {
  */
 function VisualPreview(props: { m: ChatMessage; actions: RowActions }) {
   const m = () => props.m;
-  const src = () => groupChatMediaUrl(props.actions.chat, m().message_id, 'preview');
+  const src = () => chatMediaUrl(props.actions.chat, m().message_id, 'preview');
   const [state, setState] = createSignal<'loading' | 'loaded' | 'failed'>('loading');
   const sticker = () => m().kind === 'sticker';
   const label = () => (m().kind === 'video' ? 'Play video' : 'Open photo');
@@ -180,7 +183,7 @@ function VisualPreview(props: { m: ChatMessage; actions: RowActions }) {
 function MediaBlock(props: { m: ChatMessage; actions: RowActions }) {
   const label = () => KIND_LABEL[props.m.kind];
   const Icon = KIND_ICON[props.m.kind as keyof typeof KIND_ICON] ?? FileText;
-  const mediaUrl = () => groupChatMediaUrl(props.actions.chat, props.m.message_id, 'media');
+  const mediaUrl = () => chatMediaUrl(props.actions.chat, props.m.message_id, 'media');
   const chip = (
     <>
       <Icon size={11} class="shrink-0" />
@@ -243,7 +246,7 @@ function LinkCard(props: { link: LinkPreview; m: ChatMessage; actions: RowAction
   const thumb = () =>
     props.link.thumbnail ??
     (props.link.remote_thumbnail
-      ? groupChatMediaUrl(props.actions.chat, props.m.message_id, 'preview')
+      ? chatMediaUrl(props.actions.chat, props.m.message_id, 'preview')
       : null);
   const [failedThumb, setFailedThumb] = createSignal<string | null>(null);
   return (
@@ -377,7 +380,7 @@ function MessageRow(props: {
               m().from_me ? 'bg-wa-bubble' : 'bg-card border border-border'
             } ${props.highlighted ? 'ring-2 ring-accent shadow-[0_0_0_6px_rgba(0,168,132,0.18)]' : ''}`}
           >
-            <Show when={!m().from_me}>
+            <Show when={!m().from_me && props.actions.group}>
               <div class="flex items-center gap-1.5 min-w-0 text-xs leading-4">
                 <Show
                   when={name()}
@@ -445,7 +448,7 @@ function MessageRow(props: {
     >
       <Match when={m().kind === 'system'}>
         <p class="self-center max-w-[85%] text-center text-[11px] leading-4 text-text-muted italic">
-          {m().body || 'Group settings changed'}
+          {m().body || (props.actions.group ? 'Group settings changed' : 'Chat settings changed')}
         </p>
       </Match>
     </Switch>
@@ -453,16 +456,16 @@ function MessageRow(props: {
 }
 
 /**
- * Stored history of the open group, newest at the bottom. Scrolling to the top pages back through
+ * Stored history of the open chat, newest at the bottom. Scrolling to the top pages back through
  * the local archive; once it runs out, "Sync from phone" asks the linked phone for older messages.
  */
-export default function GroupChatMessages(props: { chat: GroupChatRef }) {
+export default function ChatMessages(props: { chat: ChatRef }) {
   let scroller: HTMLDivElement | undefined;
   /** Follow new rows only while the reader is at the bottom. */
   let atBottom = true;
   let content: HTMLDivElement | undefined;
   let lastChat = '';
-  /** The group whose rows were pinned to the bottom; scroll events from before that are stale. */
+  /** The chat whose rows were pinned to the bottom; scroll events from before that are stale. */
   let pinnedChat = '';
 
   /** Where the last pin left the scroll position; scroll events at it are the pin's own. */
@@ -489,7 +492,7 @@ export default function GroupChatMessages(props: { chat: GroupChatRef }) {
     if (!scroller) return;
     const prevHeight = scroller.scrollHeight;
     const prevTop = scroller.scrollTop;
-    await loadOlderGroupChatMessages();
+    await loadOlderChatMessages();
     // Keep the rows on screen where they were once the older page lands above them.
     requestAnimationFrame(() => {
       if (scroller) scroller.scrollTop = scroller.scrollHeight - prevHeight + prevTop;
@@ -516,7 +519,7 @@ export default function GroupChatMessages(props: { chat: GroupChatRef }) {
     try {
       let row = find();
       // At most 40 pages (2000 messages) back, so a reply to an unstored message stops.
-      for (let page = 0; !row && groupChatHasMore() && page < 40; page++) {
+      for (let page = 0; !row && chatHasMore() && page < 40; page++) {
         await loadOlder();
         await nextFrame();
         await nextFrame();
@@ -538,15 +541,16 @@ export default function GroupChatMessages(props: { chat: GroupChatRef }) {
   };
 
   /** Reactions show on the message they react to, not as rows of their own. */
-  const visibleMessages = createMemo(() =>
-    groupChatMessages().filter((m) => m.kind !== 'reaction')
-  );
-  const reactions = createMemo(() => reactionsByMessage(groupChatMessages()));
+  const visibleMessages = createMemo(() => chatMessages().filter((m) => m.kind !== 'reaction'));
+  const reactions = createMemo(() => reactionsByMessage(chatMessages()));
 
   const [viewing, setViewing] = createSignal<ChatMessage | null>(null);
   const actions: RowActions = {
     get chat() {
       return props.chat;
+    },
+    get group() {
+      return chatKindOf(props.chat.jid) === 'group';
     },
     openMedia: setViewing,
     jumpTo
@@ -558,12 +562,12 @@ export default function GroupChatMessages(props: { chat: GroupChatRef }) {
     atBottom =
       scroller.scrollTop === pinnedTop ||
       scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 80;
-    if (scroller.scrollTop >= 48 || groupChatOlderLoading()) return;
-    if (groupChatHasMore()) {
+    if (scroller.scrollTop >= 48 || chatOlderLoading()) return;
+    if (chatHasMore()) {
       loadOlder();
     } else if (autoSync()) {
       // Past the stored history: ask the phone, as long as it keeps sending pages.
-      requestGroupChatHistorySync();
+      requestChatHistorySync();
     }
   };
 
@@ -581,10 +585,10 @@ export default function GroupChatMessages(props: { chat: GroupChatRef }) {
     }
   );
 
-  /** Changes when another group opens or a newer message arrives, not when older pages load. */
+  /** Changes when another chat opens or a newer message arrives, not when older pages load. */
   const newest = createMemo(
     () => {
-      const list = groupChatMessages();
+      const list = chatMessages();
       const last = list[list.length - 1];
       return last
         ? { chat: `${props.chat.accountId}\n${props.chat.jid}`, id: last.id, mine: last.from_me }
@@ -620,7 +624,7 @@ export default function GroupChatMessages(props: { chat: GroupChatRef }) {
     }
     switch (s.status) {
       case 'no_anchor':
-        return 'History can be synced once the first new message of this group is stored.';
+        return 'History can be synced once the first new message of this chat is stored.';
       case 'offline':
         return `${props.chat.accountId} is offline. Connect it to sync history from the phone.`;
       case 'timeout':
@@ -629,9 +633,9 @@ export default function GroupChatMessages(props: { chat: GroupChatRef }) {
         return `The phone sent ${s.received} older message${s.received === 1 ? '' : 's'}.`;
       case 'empty':
         return s.reason === 'complete'
-          ? 'This is the start of the group history.'
+          ? 'This is the start of the chat history.'
           : s.reason === 'no_access'
-            ? "Your phone didn't share older messages for this group."
+            ? "Your phone didn't share older messages for this chat."
             : 'The phone sent no older messages this time. Try again later.';
       case 'error':
         return `Could not request history: ${s.message}`;
@@ -647,11 +651,11 @@ export default function GroupChatMessages(props: { chat: GroupChatRef }) {
       ref={scroller}
       onScroll={onScroll}
       class="isolate flex-1 min-h-0 overflow-y-auto bg-bg px-6 py-2.5 max-[900px]:px-3"
-      aria-busy={groupChatMessagesLoaded() ? 'false' : 'true'}
+      aria-busy={chatMessagesLoaded() ? 'false' : 'true'}
     >
       <div ref={content} class="min-h-full flex flex-col">
         <Show
-          when={groupChatMessagesLoaded()}
+          when={chatMessagesLoaded()}
           fallback={
             <p class="py-10 text-center text-xs text-text-muted" role="status">
               Loading messages…
@@ -659,7 +663,7 @@ export default function GroupChatMessages(props: { chat: GroupChatRef }) {
           }
         >
           <Show
-            when={groupChatMessages().length > 0}
+            when={chatMessages().length > 0}
             fallback={
               <div class="flex-1 min-h-48 flex items-center justify-center py-10">
                 <div class="max-w-xs text-center space-y-2">
@@ -682,15 +686,15 @@ export default function GroupChatMessages(props: { chat: GroupChatRef }) {
                   <button
                     type="button"
                     class="h-6 px-1.5! gap-1! border-none! bg-transparent! text-[11px]! font-bold! text-[#d1d7db]! hover:text-text-main! disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer rounded-md! outline-none focus-visible:ring-2 focus-visible:ring-accent/70"
-                    disabled={!groupChatHasMore() || groupChatOlderLoading()}
+                    disabled={!chatHasMore() || chatOlderLoading()}
                     title={
-                      groupChatHasMore()
+                      chatHasMore()
                         ? 'Load older stored messages'
                         : 'Every stored message is loaded; sync from the phone for older ones'
                     }
                     onClick={loadOlder}
                   >
-                    <Show when={groupChatOlderLoading()} fallback={<ArrowUp size={11} />}>
+                    <Show when={chatOlderLoading()} fallback={<ArrowUp size={11} />}>
                       <RefreshCw size={11} class="animate-spin" />
                     </Show>
                     Load older
@@ -702,8 +706,8 @@ export default function GroupChatMessages(props: { chat: GroupChatRef }) {
                     type="button"
                     class="h-6 px-1.5! gap-1! border-none! bg-transparent! text-[11px]! font-bold! text-info! hover:text-[#7fd0f2]! disabled:opacity-70 disabled:cursor-not-allowed cursor-pointer rounded-md! outline-none focus-visible:ring-2 focus-visible:ring-accent/70"
                     disabled={syncBusy() || !accountOnline()}
-                    title="Ask the linked phone for older messages of this group"
-                    onClick={requestGroupChatHistorySync}
+                    title="Ask the linked phone for older messages of this chat"
+                    onClick={requestChatHistorySync}
                   >
                     <RefreshCw size={11} class={syncBusy() ? 'animate-spin' : ''} />
                     {historySync().status === 'waiting'
@@ -760,7 +764,7 @@ export default function GroupChatMessages(props: { chat: GroupChatRef }) {
           </Show>
         </Show>
       </div>
-      <GroupChatMediaViewer
+      <ChatMediaViewer
         chat={props.chat}
         message={viewing()}
         sender={(() => {

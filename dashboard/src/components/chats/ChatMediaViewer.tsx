@@ -1,16 +1,16 @@
 import { Dialog } from '@kobalte/core/dialog';
 import { createMemo, createSignal, Match, Show, Switch } from 'solid-js';
 import { AlertTriangle, Download, RefreshCw, X } from '../../icons';
-import { groupChatMediaUrl, type GroupChatRef } from '../store';
+import { chatMediaUrl, type ChatRef } from '../store';
 import type { ChatMessage } from '../types';
 import { formatTime } from './format';
 
 /**
- * Full-size view of a group message's photo or video. The original is downloaded from WhatsApp
+ * Full-size view of a chat message's photo or video. The original is downloaded from WhatsApp
  * on first open (and cached by the daemon); the stored thumbnail shows until it arrives.
  */
-export default function GroupChatMediaViewer(props: {
-  chat: GroupChatRef;
+export default function ChatMediaViewer(props: {
+  chat: ChatRef;
   message: ChatMessage | null;
   sender: string;
   onClose: () => void;
@@ -23,7 +23,7 @@ export default function GroupChatMediaViewer(props: {
   );
   const src = () => {
     const m = shown()?.message;
-    return m ? groupChatMediaUrl(props.chat, m.message_id, 'media') : '';
+    return m ? chatMediaUrl(props.chat, m.message_id, 'media') : '';
   };
   const isVideo = () => shown()?.message.kind === 'video';
 
@@ -86,7 +86,7 @@ export default function GroupChatMediaViewer(props: {
                     src={src()}
                     poster={
                       shown()
-                        ? groupChatMediaUrl(props.chat, shown()!.message.message_id, 'preview')
+                        ? chatMediaUrl(props.chat, shown()!.message.message_id, 'preview')
                         : undefined
                     }
                     controls

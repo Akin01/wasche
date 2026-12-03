@@ -1,49 +1,38 @@
 import { createSignal, Match, Show, Switch } from 'solid-js';
-import { AlertTriangle, ArrowLeft, FileUp, RefreshCw, Search } from '../../icons';
+import { AlertTriangle, ArrowLeft, FileUp, RefreshCw, Search, User } from '../../icons';
 import {
-  fetchGroupChatDetail,
-  groupChatDetail,
-  groupChatDetailError,
-  groupChatDetailLoading,
+  chatDetail,
+  chatDetailError,
+  chatDetailLoading,
+  chatKindOf,
+  fetchChatDetail,
   groupChats,
-  pollGroupChatMessages,
-  selectGroupChat,
-  type GroupChatRef
+  personalChats,
+  pollChatMessages,
+  selectChat,
+  type ChatRef
 } from '../store';
+import type { GroupChatDetail, PersonalChatDetail } from '../types';
+import { MaskedPhone } from '../MaskedPhone';
 import Segmented from '../Segmented';
-import { groupTitle, initials, ROLE_BADGE, ROLE_LABEL } from './format';
-import GroupChatMessages from './GroupChatMessages';
-import GroupChatComposer from './GroupChatComposer';
+import { groupTitle, initials, personalTitle, ROLE_BADGE, ROLE_LABEL } from './format';
+import ChatMessages from './ChatMessages';
+import ChatComposer from './ChatComposer';
 import GroupChatMembers from './GroupChatMembers';
 import GroupChatInfo from './GroupChatInfo';
-import GroupChatAvatar from './GroupChatAvatar';
+import PersonalChatInfo from './PersonalChatInfo';
+import ChatAvatar from './ChatAvatar';
 
 type Tab = 'chat' | 'members' | 'info';
-
-/** Group avatar, initials when the group has none. */
-function GroupAvatar(props: { chat: GroupChatRef; name: string }) {
-  return (
-    <GroupChatAvatar
-      chat={props.chat}
-      size={40}
-      class="border border-border-light"
-      fallback={
-        <div
-          aria-hidden="true"
-          class="w-10 h-10 shrink-0 rounded-full bg-[#202c33] border border-border-light flex items-center justify-center text-xs font-bold text-accent"
-        >
-          {initials(props.name)}
-        </div>
-      }
-    />
-  );
-}
 
 const HEADER_ICON_BTN =
   'w-10 h-10 p-0! shrink-0 rounded-lg! flex items-center justify-center bg-[#202c33]! border! border-border-light! text-[#d1d7db]! hover:text-text-main! hover:bg-[#2a3942]! disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-accent/70';
 
-/** The open group: header, Chat / Members / Info tabs and the composer. */
-export default function GroupChatDetail(props: { chat: GroupChatRef; class?: string }) {
+/**
+ * The open chat: header, tabs (groups: Chat / Members / Info, people: Chat / Info) and the
+ * composer. Switching chats keeps the tab, except Members, which only groups have.
+ */
+export default function ChatDetail(props: { chat: ChatRef; class?: string }) {
   const [tab, setTab] = createSignal<Tab>('chat');
   const [memberFilter, setMemberFilter] = createSignal('');
 
@@ -59,39 +48,56 @@ export default function GroupChatDetail(props: { chat: GroupChatRef; class?: str
     setDragging(false);
   };
 
-  /** Full metadata once loaded; until then the list entry, so the header shows at once. */
-  const summary = () => {
-    const d = groupChatDetail();
-    if (d && d.jid === props.chat.jid && d.account_id === props.chat.accountId) return d;
-    return groupChats().find(
-      (g) => g.jid === props.chat.jid && g.account_id === props.chat.accountId
-    );
-  };
+  const isGroup = () => chatKindOf(props.chat.jid) === 'group';
+  const shownTab = (): Tab => (tab() === 'members' && !isGroup() ? 'chat' : tab());
+  const isThisChat = (c: { account_id: string; jid: string }) =>
+    c.jid === props.chat.jid && c.account_id === props.chat.accountId;
+
   const detail = () => {
-    const d = groupChatDetail();
-    return d && d.jid === props.chat.jid && d.account_id === props.chat.accountId ? d : null;
+    const d = chatDetail();
+    return d && isThisChat(d) ? d : null;
   };
+  const groupDetail = (): GroupChatDetail | null => {
+    const d = detail();
+    return d?.kind === 'group' ? d : null;
+  };
+  const personalDetail = (): PersonalChatDetail | null => {
+    const d = detail();
+    return d?.kind === 'personal' ? d : null;
+  };
+  /** Full details once loaded; until then the list entry, so the header shows at once. */
+  const groupSummary = () => groupDetail() ?? groupChats().find(isThisChat);
+  const personalSummary = () => personalDetail() ?? personalChats().find(isThisChat);
+
+  /** The person's number: from the list or details, else the user part of a phone-number JID. */
+  const phone = () =>
+    personalSummary()?.phone_number ??
+    (props.chat.jid.endsWith('@s.whatsapp.net') ? `+${props.chat.jid.split('@')[0]}` : null);
   const title = () => {
-    const s = summary();
-    return s ? groupTitle(s) : props.chat.jid;
+    if (isGroup()) {
+      const g = groupSummary();
+      return g ? groupTitle(g) : props.chat.jid;
+    }
+    return personalTitle({ name: personalSummary()?.name ?? null, phone_number: phone() });
   };
-  const memberCount = () => detail()?.participants.length ?? summary()?.participant_count ?? null;
+  const memberCount = () =>
+    groupDetail()?.participants.length ?? groupSummary()?.participant_count ?? null;
   const connected = () => detail()?.connected ?? true;
-  const role = () => summary()?.self_role;
+  const role = () => groupSummary()?.self_role;
 
   const refresh = () => {
-    fetchGroupChatDetail(props.chat, true);
-    pollGroupChatMessages();
+    fetchChatDetail(props.chat, true);
+    pollChatMessages();
   };
 
   const back = () => {
     // Opened from the list: going back keeps browser history in step.
     if (window.history.state?.fromList) window.history.back();
-    else selectGroupChat(null);
+    else selectChat(null);
   };
 
   const parent = () => {
-    const d = detail();
+    const d = groupDetail();
     if (!d?.parent_jid) return null;
     const jid = d.parent_jid;
     const listed = groupChats().find((g) => g.jid === jid && g.account_id === d.account_id);
@@ -122,14 +128,29 @@ export default function GroupChatDetail(props: { chat: GroupChatRef; class?: str
         <button
           type="button"
           class={`${HEADER_ICON_BTN} min-[901px]:hidden!`}
-          aria-label="Back to group chats"
-          title="Back to group chats"
+          aria-label="Back to chats"
+          title="Back to chats"
           onClick={back}
         >
           <ArrowLeft size={16} />
         </button>
         <div class="max-[900px]:hidden">
-          <GroupAvatar chat={props.chat} name={title()} />
+          {/* Initials when the chat has no picture; a person known only by number gets an icon. */}
+          <ChatAvatar
+            chat={props.chat}
+            size={40}
+            class="border border-border-light"
+            fallback={
+              <div
+                aria-hidden="true"
+                class="w-10 h-10 shrink-0 rounded-full bg-[#202c33] border border-border-light flex items-center justify-center text-xs font-bold text-accent"
+              >
+                <Show when={isGroup() || personalSummary()?.name} fallback={<User size={18} />}>
+                  {initials(title())}
+                </Show>
+              </div>
+            }
+          />
         </div>
         <div class="flex-1 min-w-0">
           <div class="flex items-center gap-2 min-w-0">
@@ -139,7 +160,7 @@ export default function GroupChatDetail(props: { chat: GroupChatRef; class?: str
             <Show when={role() === 'admin' || role() === 'superadmin'}>
               <span class={`${ROLE_BADGE[role()!]} shrink-0`}>{ROLE_LABEL[role()!]}</span>
             </Show>
-            <Show when={summary()?.left_at}>
+            <Show when={groupSummary()?.left_at}>
               <span class={`${ROLE_BADGE.left} shrink-0`}>Left</span>
             </Show>
             <Show when={!connected()}>
@@ -148,29 +169,51 @@ export default function GroupChatDetail(props: { chat: GroupChatRef; class?: str
           </div>
           <p class="text-[11px] leading-[14px] text-text-muted truncate mt-[3px] tabular-nums">
             {props.chat.accountId}
-            <Show when={memberCount() !== null}>
-              {' · '}
-              {memberCount()} member{memberCount() === 1 ? '' : 's'}
+            <Show
+              when={isGroup()}
+              fallback={
+                <Show
+                  when={phone()}
+                  fallback={
+                    <span class="max-[900px]:hidden" title={props.chat.jid}>
+                      {' · '}
+                      <span class="font-mono">{props.chat.jid}</span>
+                    </span>
+                  }
+                >
+                  {(p) => (
+                    <>
+                      {' · '}
+                      <MaskedPhone value={p()} />
+                    </>
+                  )}
+                </Show>
+              }
+            >
+              <Show when={memberCount() !== null}>
+                {' · '}
+                {memberCount()} member{memberCount() === 1 ? '' : 's'}
+              </Show>
+              <span class="max-[900px]:hidden" title={props.chat.jid}>
+                {' · '}
+                <span class="font-mono">{props.chat.jid}</span>
+              </span>
             </Show>
-            <span class="max-[900px]:hidden" title={props.chat.jid}>
-              {' · '}
-              <span class="font-mono">{props.chat.jid}</span>
-            </span>
           </p>
         </div>
         <button
           type="button"
           class={`${HEADER_ICON_BTN} min-[901px]:w-auto! min-[901px]:h-8! min-[901px]:px-2.5! min-[901px]:gap-1.5! min-[901px]:text-xs! min-[901px]:font-semibold! min-[901px]:text-text-main!`}
-          aria-label="Refresh group details"
+          aria-label={isGroup() ? 'Refresh group details' : 'Refresh chat'}
           title={
             connected()
               ? 'Fetch the latest details and messages'
               : `${props.chat.accountId} is offline; showing cached details`
           }
-          disabled={!connected() || groupChatDetailLoading()}
+          disabled={!connected() || chatDetailLoading()}
           onClick={refresh}
         >
-          <RefreshCw size={13} class={groupChatDetailLoading() ? 'animate-spin' : ''} />
+          <RefreshCw size={13} class={chatDetailLoading() ? 'animate-spin' : ''} />
           <span class="max-[900px]:hidden">Refresh</span>
         </button>
       </div>
@@ -180,31 +223,38 @@ export default function GroupChatDetail(props: { chat: GroupChatRef; class?: str
         <Segmented
           mode="tabs"
           size="md"
-          label="Group chat sections"
+          label={isGroup() ? 'Group chat sections' : 'Chat sections'}
           class="max-sm:flex-1 max-sm:*:flex-1"
-          options={[
-            { value: 'chat' as const, label: 'Chat' },
-            {
-              value: 'members' as const,
-              label: memberCount() !== null ? `Members (${memberCount()})` : 'Members'
-            },
-            { value: 'info' as const, label: 'Info' }
-          ]}
-          value={tab()}
+          options={
+            isGroup()
+              ? [
+                  { value: 'chat' as const, label: 'Chat' },
+                  {
+                    value: 'members' as const,
+                    label: memberCount() !== null ? `Members (${memberCount()})` : 'Members'
+                  },
+                  { value: 'info' as const, label: 'Info' }
+                ]
+              : [
+                  { value: 'chat' as const, label: 'Chat' },
+                  { value: 'info' as const, label: 'Info' }
+                ]
+          }
+          value={shownTab()}
           onChange={setTab}
         />
         <Switch>
-          <Match when={tab() === 'members'}>
+          <Match when={shownTab() === 'members'}>
             <div class="max-[900px]:hidden min-w-0">{memberSearch('w-56')}</div>
           </Match>
-          <Match when={tab() === 'info' && parent()}>
+          <Match when={shownTab() === 'info' && parent()}>
             {(p) => (
               <button
                 type="button"
                 class="max-sm:hidden! p-0! border-none! bg-transparent! text-[11px]! font-bold! text-info! hover:underline disabled:no-underline disabled:cursor-not-allowed truncate cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-accent/70 rounded"
                 disabled={!p().listed}
                 title={p().listed ? 'Open the community' : undefined}
-                onClick={() => selectGroupChat({ accountId: props.chat.accountId, jid: p().jid })}
+                onClick={() => selectChat({ accountId: props.chat.accountId, jid: p().jid })}
               >
                 Community: {p().name}
               </button>
@@ -213,8 +263,8 @@ export default function GroupChatDetail(props: { chat: GroupChatRef; class?: str
         </Switch>
       </div>
 
-      {/* Metadata problems */}
-      <Show when={groupChatDetailError() || detail()?.fetch_error}>
+      {/* Detail problems */}
+      <Show when={chatDetailError() || groupDetail()?.fetch_error}>
         {(err) => (
           <div
             role="alert"
@@ -222,14 +272,18 @@ export default function GroupChatDetail(props: { chat: GroupChatRef; class?: str
           >
             <AlertTriangle size={14} class="shrink-0" />
             <span class="flex-1 min-w-0 truncate" title={err()}>
-              {detail() ? 'Showing cached details. ' : "Couldn't load the group details. "}
+              {detail()
+                ? 'Showing cached details. '
+                : isGroup()
+                  ? "Couldn't load the group details. "
+                  : "Couldn't load the chat details. "}
               {err()}
             </span>
             <button
               type="button"
               class="btn-secondary h-7! px-2.5! text-xs! font-medium rounded-md shrink-0 cursor-pointer disabled:opacity-50"
-              disabled={groupChatDetailLoading() || (!!detail() && !connected())}
-              onClick={() => fetchGroupChatDetail(props.chat, !!detail())}
+              disabled={chatDetailLoading() || (!!detail() && !connected())}
+              onClick={() => fetchChatDetail(props.chat, !!detail())}
             >
               Retry
             </button>
@@ -238,7 +292,7 @@ export default function GroupChatDetail(props: { chat: GroupChatRef; class?: str
       </Show>
 
       <Switch>
-        <Match when={tab() === 'chat'}>
+        <Match when={shownTab() === 'chat'}>
           <div
             role="tabpanel"
             aria-label="Chat"
@@ -264,9 +318,9 @@ export default function GroupChatDetail(props: { chat: GroupChatRef; class?: str
               if (canDrop()) stageDrop!(Array.from(e.dataTransfer!.files));
             }}
           >
-            <GroupChatMessages chat={props.chat} />
+            <ChatMessages chat={props.chat} />
             <Show when={`${props.chat.accountId}\n${props.chat.jid}`} keyed>
-              <GroupChatComposer
+              <ChatComposer
                 chat={props.chat}
                 title={title()}
                 detail={detail()}
@@ -292,17 +346,29 @@ export default function GroupChatDetail(props: { chat: GroupChatRef; class?: str
             </Show>
           </div>
         </Match>
-        <Match when={tab() === 'members'}>
+        <Match when={shownTab() === 'members'}>
           <div role="tabpanel" aria-label="Members" class="flex-1 min-h-0 flex flex-col">
             <div class="min-[901px]:hidden flex items-center gap-3 px-3 py-3 border-b border-border">
               {memberSearch('flex-1')}
             </div>
-            <GroupChatMembers detail={detail()} filter={memberFilter()} />
+            <GroupChatMembers detail={groupDetail()} filter={memberFilter()} />
           </div>
         </Match>
-        <Match when={tab() === 'info'}>
+        <Match when={shownTab() === 'info'}>
           <div role="tabpanel" aria-label="Info" class="flex-1 min-h-0 overflow-y-auto">
-            <GroupChatInfo detail={detail()} />
+            <Show
+              when={isGroup()}
+              fallback={
+                <PersonalChatInfo
+                  chat={props.chat}
+                  detail={personalDetail()}
+                  name={personalSummary()?.name ?? null}
+                  phone={phone()}
+                />
+              }
+            >
+              <GroupChatInfo detail={groupDetail()} />
+            </Show>
           </div>
         </Match>
       </Switch>

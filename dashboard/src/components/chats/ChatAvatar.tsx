@@ -1,22 +1,22 @@
 import { createSignal, Show } from 'solid-js';
 import type { JSX } from '@solidjs/web';
-import { groupChatAvatarUrl, type GroupChatRef } from '../store';
+import { chatAvatarUrl, type ChatRef } from '../store';
 
-/** Avatar URLs that failed to load this session: the group has no picture (or it is offline). */
+/** Avatar URLs that failed to load this session: the chat has no picture (or it is offline). */
 const [missing, setMissing] = createSignal<ReadonlySet<string>>(new Set());
 
 /**
- * A group's profile picture through the avatar proxy, loaded lazily. `fallback` shows while the
- * picture loads and when the group has none; a miss is remembered for the session, so the tree
- * and the header ask only once per group.
+ * A group's or person's profile picture through the avatar proxy, loaded lazily. `fallback` shows
+ * while the picture loads and when there is none; a miss is remembered for the session, so the
+ * list and the header ask only once per chat.
  */
-export default function GroupChatAvatar(props: {
-  chat: GroupChatRef;
+export default function ChatAvatar(props: {
+  chat: ChatRef;
   size: number;
   fallback: JSX.Element;
   class?: string;
 }) {
-  const src = () => groupChatAvatarUrl(props.chat);
+  const src = () => chatAvatarUrl(props.chat);
   const [loadedSrc, setLoadedSrc] = createSignal<string | null>(null);
   const loaded = () => loadedSrc() === src();
   return (
