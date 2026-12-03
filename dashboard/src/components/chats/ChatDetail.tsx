@@ -38,14 +38,11 @@ import ChatAvatar from './ChatAvatar';
 import TipButton from '../TipButton';
 import {
   animatePaneMove,
+  beginPaneDrag,
   carriesChat,
   ChatDropOverlay,
   createChatDrop,
-  createPaneMove,
-  draggedPane,
-  endPaneDrag,
-  PaneMoveOverlay,
-  startPaneDrag
+  draggedPane
 } from './chatDrag';
 
 /** Icon buttons of the pane header: 32 px beside the title, 40 px touch targets on phones. */
@@ -111,30 +108,6 @@ export default function ChatDetail(props: {
     splittable: true,
     onDrop: (ref, zone) => openChat(ref, { paneId: props.pane.id, side: zone })
   });
-  const paneMove = createPaneMove({
-    el: () => section,
-    paneId: () => props.pane.id,
-    onMove: (id, to) => animatePaneMove(() => moveChatPane(id, to))
-  });
-  /** Chat drags, pane drags and file drops each answer only their own drag type. */
-  const dropHandlers = {
-    onDragEnter: (e: DragEvent) => {
-      chatDrop.handlers.onDragEnter(e);
-      paneMove.handlers.onDragEnter(e);
-    },
-    onDragOver: (e: DragEvent) => {
-      chatDrop.handlers.onDragOver(e);
-      paneMove.handlers.onDragOver(e);
-    },
-    onDragLeave: (e: DragEvent) => {
-      chatDrop.handlers.onDragLeave(e);
-      paneMove.handlers.onDragLeave(e);
-    },
-    onDrop: (e: DragEvent) => {
-      chatDrop.handlers.onDrop(e);
-      paneMove.handlers.onDrop(e);
-    }
-  };
   /** Alt+Shift+Left or Right moves the pane one place, outside text fields. */
   const movePaneByKey = (e: KeyboardEvent) => {
     if (!e.altKey || !e.shiftKey || e.ctrlKey || e.metaKey || !props.multiple) return false;
@@ -158,12 +131,12 @@ export default function ChatDetail(props: {
     return true;
   };
 
-  let header: HTMLDivElement | undefined;
-  /** Drags from the grip or the photo and name show the whole header row under the pointer. */
-  const startHeaderDrag = (e: DragEvent) => {
-    // At 900 px and below one pane shows, so there is nowhere to move it.
-    if (window.matchMedia('(max-width: 900px)').matches) e.preventDefault();
-    else startPaneDrag(e, props.pane.id, header);
+  /** The grip and the photo and name drag the pane along the row (several panes, wide screens). */
+  const startHeaderDrag = (e: PointerEvent) => {
+    if (!props.multiple) return;
+    // Keeps the press from selecting header text while the pane moves.
+    e.preventDefault();
+    beginPaneDrag(e, props.pane.id);
   };
 
   const isGroup = () => chatKindOf(chat().jid) === 'group';
@@ -237,31 +210,30 @@ export default function ChatDetail(props: {
       data-pane-id={props.pane.id}
       aria-label={title()}
       aria-keyshortcuts={props.multiple ? 'Alt+Shift+ArrowLeft Alt+Shift+ArrowRight' : undefined}
-      class={`card relative flex flex-col min-h-0 overflow-hidden transition-opacity ${
+      class={`card relative flex flex-col min-h-0 overflow-hidden ${
         props.multiple && props.focused ? 'border-accent/60!' : ''
-      } ${draggedPane() === props.pane.id ? 'opacity-50' : ''} ${props.class ?? ''}`}
+      } ${
+        draggedPane() === props.pane.id
+          ? 'border-accent/60! shadow-[0_18px_48px_-12px_rgba(0,0,0,0.75)]'
+          : ''
+      } ${props.class ?? ''}`}
       onPointerDown={(e) => {
         focusChatPane(props.pane.id);
         closeInfoOnOutsidePress(e);
       }}
       onFocusIn={() => focusChatPane(props.pane.id)}
       onKeyDown={onKeyDown}
-      {...dropHandlers}
+      {...chatDrop.handlers}
     >
       {/* Header: one row. With several panes, its photo and name (and the grip shown on hover)
           drag the pane to another place in the row. */}
-      <div
-        ref={header}
-        class="group/header relative flex items-center gap-2.5 pl-4 pr-2.5 py-2.5 max-[900px]:px-3 border-b border-border"
-      >
+      <div class="group/header relative flex items-center gap-2.5 pl-4 pr-2.5 py-2.5 max-[900px]:px-3 border-b border-border">
         <Show when={props.multiple}>
           <div
             aria-hidden="true"
-            draggable="true"
             title="Drag to move this pane"
-            class="max-[900px]:hidden absolute top-0 left-1/2 -translate-x-1/2 h-3 px-2 flex items-center justify-center rounded-b-md text-text-muted hover:text-text-main hover:bg-[#2a3942] opacity-0 group-hover/header:opacity-100 transition-opacity duration-150 cursor-grab active:cursor-grabbing"
-            onDragStart={startHeaderDrag}
-            onDragEnd={endPaneDrag}
+            class="max-[900px]:hidden absolute top-0 left-1/2 -translate-x-1/2 h-3 px-2 flex items-center justify-center rounded-b-md text-text-muted hover:text-text-main hover:bg-[#2a3942] opacity-0 group-hover/header:opacity-100 transition-opacity duration-150 cursor-grab active:cursor-grabbing touch-none"
+            onPointerDown={startHeaderDrag}
           >
             <GripHorizontal size={14} />
           </div>
@@ -279,10 +251,8 @@ export default function ChatDetail(props: {
           class={`flex-1 min-w-0 flex items-center gap-2.5 ${
             props.multiple ? 'min-[901px]:cursor-grab min-[901px]:active:cursor-grabbing' : ''
           }`}
-          draggable={props.multiple ? 'true' : undefined}
           title={props.multiple ? 'Drag to move this pane (or Alt+Shift+Left or Right)' : undefined}
-          onDragStart={startHeaderDrag}
-          onDragEnd={endPaneDrag}
+          onPointerDown={startHeaderDrag}
         >
           <div class="max-[900px]:hidden">
             {/* Initials when the chat has no picture; a person known only by number gets an icon. */}
@@ -599,7 +569,6 @@ export default function ChatDetail(props: {
       </div>
 
       <Show when={chatDrop.zone()}>{(zone) => <ChatDropOverlay zone={zone()} splittable />}</Show>
-      <Show when={paneMove.side()}>{(side) => <PaneMoveOverlay side={side()} />}</Show>
     </section>
   );
 }

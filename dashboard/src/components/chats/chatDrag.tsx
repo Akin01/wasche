@@ -1,6 +1,6 @@
 import { createSignal, onSettled, Show } from 'solid-js';
-import { ArrowLeftRight, Columns2, MessagesSquare } from '../../icons';
-import { canSplitChats, MAX_CHAT_PANES, chatPanes, type ChatRef } from '../store';
+import { Columns2, MessagesSquare } from '../../icons';
+import { canSplitChats, MAX_CHAT_PANES, chatPanes, moveChatPane, type ChatRef } from '../store';
 
 /** Drag data of a chat row (tree or pinned): `{accountId, jid}` as JSON. */
 const CHAT_TYPE = 'application/x-wasche-chat';
@@ -136,40 +136,23 @@ export function createChatDrop(options: {
   };
 }
 
-/** Drag data of a pane dragged by its header: the pane id. */
-const PANE_TYPE = 'application/x-wasche-pane';
-
-// Drag data is unreadable until the drop, so the dragged pane is kept here for dragover.
-let draggedPaneNow: number | null = null;
 const [draggedPane, setDraggedPane] = createSignal<number | null>(null);
-/** The pane being dragged by its header, dimmed while it moves. */
+/** The pane being dragged by its header, lifted while it follows the pointer. */
 export { draggedPane };
 
-/** Starts dragging a pane by its header; `image` (the header row) is what follows the pointer. */
-export function startPaneDrag(e: DragEvent, id: number, image?: HTMLElement) {
-  if (!e.dataTransfer) return;
-  e.dataTransfer.setData(PANE_TYPE, String(id));
-  e.dataTransfer.effectAllowed = 'move';
-  if (image) {
-    const rect = image.getBoundingClientRect();
-    e.dataTransfer.setDragImage(image, e.clientX - rect.left, e.clientY - rect.top);
-  }
-  draggedPaneNow = id;
-  setDraggedPane(id);
-}
-
-export function endPaneDrag() {
-  draggedPaneNow = null;
-  setDraggedPane(null);
-}
+const reducedMotion = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 /**
  * Runs `move`, then slides every pane from its old place to its new one (FLIP), so a reorder
- * reads as panes trading places rather than jumping. Panes carry `data-pane-id`.
+ * reads as panes trading places rather than jumping. Panes carry `data-pane-id`; `skip` is a
+ * pane placed by hand (the one being dragged).
  */
-export function animatePaneMove(move: () => void) {
-  if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return move();
-  const panes = () => document.querySelectorAll<HTMLElement>('[data-pane-id]');
+export function animatePaneMove(move: () => void, skip?: number) {
+  if (reducedMotion()) return move();
+  const panes = () =>
+    [...document.querySelectorAll<HTMLElement>('[data-pane-id]')].filter(
+      (el) => el.dataset.paneId !== String(skip)
+    );
   const before = new Map<string, number>();
   for (const el of panes()) before.set(el.dataset.paneId!, el.getBoundingClientRect().left);
   move();
@@ -187,103 +170,95 @@ export function animatePaneMove(move: () => void) {
   });
 }
 
-export const carriesPane = (e: DragEvent) => !!e.dataTransfer?.types.includes(PANE_TYPE);
-
-/** The index a pane takes in the row when it lands on a side of another pane. */
-export function paneMoveIndex(id: number, targetId: number, side: 'left' | 'right') {
-  const ids = chatPanes().map((p) => p.id);
-  const from = ids.indexOf(id);
-  const target = ids.indexOf(targetId);
-  if (from < 0 || target < 0 || from === target) return null;
-  let at = target + (side === 'right' ? 1 : 0);
-  if (from < at) at--;
-  return at === from ? null : at;
-}
-
-/** Where a dragged pane lands: the half of the target pane it is over. */
-export function PaneMoveOverlay(props: { side: 'left' | 'right' }) {
-  return (
-    <div aria-hidden="true" class="pointer-events-none absolute inset-0 z-40">
-      <div
-        class={`absolute inset-y-2 ${
-          props.side === 'left' ? 'left-2' : 'right-2'
-        } w-[calc(50%-0.75rem)] rounded-xl border-2 border-dashed border-accent bg-bg/85 flex flex-col items-center justify-center gap-2 text-center px-3`}
-      >
-        <ArrowLeftRight size={24} class="text-accent" />
-        <p class="text-sm font-semibold text-text-main">Move here</p>
-      </div>
-    </div>
-  );
-}
+/** Pointer travel before a press on a pane's header becomes a drag. */
+const LIFT_AFTER_PX = 5;
 
 /**
- * A drop target for panes dragged by their header: the left or right half of this pane puts the
- * dragged pane on that side of it. Drops that would not change the order are not offered.
+ * Drags a pane by its header: past a few pixels the pane lifts and follows the pointer along
+ * the row (kept within it). Once its middle passes a neighbour's middle they swap, the
+ * neighbour sliding over; on release the pane settles into its slot. Positions use
+ * `offsetLeft`, which ignores the neighbours' running slide animations.
  */
-export function createPaneMove(options: {
-  el: () => HTMLElement | undefined;
-  paneId: () => number;
-  onMove: (id: number, to: number) => void;
-}) {
-  const [side, setSide] = createSignal<'left' | 'right' | null>(null);
-  let sideNow: 'left' | 'right' | null = null;
-  let depth = 0;
-  const show = (s: 'left' | 'right' | null) => {
-    if (s === sideNow) return;
-    sideNow = s;
-    setSide(s);
+export function beginPaneDrag(e: PointerEvent, id: number) {
+  if (e.button !== 0 || window.matchMedia('(max-width: 900px)').matches) return;
+  const el = document.querySelector<HTMLElement>(`[data-pane-id="${id}"]`);
+  const row = el?.parentElement;
+  if (!el || !row) return;
+  const pane = el;
+  const startX = e.clientX;
+  const startY = e.clientY;
+  const startLeft = pane.offsetLeft;
+  let dx = 0;
+  let lifted = false;
+  let frame = 0;
+
+  const paneEl = (paneId: number) => row.querySelector<HTMLElement>(`[data-pane-id="${paneId}"]`);
+  /** Where the pane is drawn: its starting place plus the pointer's travel, inside the row. */
+  const drawnLeft = () => {
+    const all = [...row.querySelectorAll<HTMLElement>('[data-pane-id]')];
+    const first = all[0];
+    const last = all[all.length - 1];
+    const max = last.offsetLeft + last.offsetWidth - pane.offsetWidth;
+    return Math.min(max, Math.max(first.offsetLeft, startLeft + dx));
   };
-  const clear = () => {
-    depth = 0;
-    show(null);
+  const place = () => {
+    pane.style.transform = `translateX(${drawnLeft() - pane.offsetLeft}px)`;
   };
-  const accepts = (e: DragEvent) =>
-    carriesPane(e) && draggedPaneNow !== null && draggedPaneNow !== options.paneId();
-  const target = (e: DragEvent) => {
-    const el = options.el();
-    if (!el || draggedPaneNow === null) return null;
-    const rect = el.getBoundingClientRect();
-    const s: 'left' | 'right' = e.clientX - rect.left < rect.width / 2 ? 'left' : 'right';
-    const to = paneMoveIndex(draggedPaneNow, options.paneId(), s);
-    return to === null ? null : { side: s, to };
+  const swapIfPassed = () => {
+    const ids = chatPanes().map((p) => p.id);
+    const at = ids.indexOf(id);
+    const middle = drawnLeft() + pane.offsetWidth / 2;
+    const next = at + 1 < ids.length ? paneEl(ids[at + 1]) : null;
+    const prev = at > 0 ? paneEl(ids[at - 1]) : null;
+    let to = at;
+    // Reaching a neighbour's middle counts: the row clamps the end panes to exactly there.
+    if (next && middle >= next.offsetLeft + next.offsetWidth / 2) to = at + 1;
+    else if (prev && middle <= prev.offsetLeft + prev.offsetWidth / 2) to = at - 1;
+    if (to === at) return;
+    animatePaneMove(() => moveChatPane(id, to), id);
+    // The pane's slot moved with the new order: draw it against that slot before the paint.
+    requestAnimationFrame(place);
   };
 
-  onSettled(() => {
-    window.addEventListener('dragend', clear);
-    window.addEventListener('drop', clear);
-    return () => {
-      window.removeEventListener('dragend', clear);
-      window.removeEventListener('drop', clear);
-    };
-  });
-
-  return {
-    side,
-    handlers: {
-      onDragEnter: (e: DragEvent) => {
-        if (!accepts(e)) return;
-        e.preventDefault();
-        depth++;
-      },
-      onDragOver: (e: DragEvent) => {
-        if (!accepts(e)) return;
-        const t = target(e);
-        show(t?.side ?? null);
-        if (!t) return;
-        e.preventDefault();
-        e.dataTransfer!.dropEffect = 'move';
-      },
-      onDragLeave: (e: DragEvent) => {
-        if (carriesPane(e) && --depth <= 0) clear();
-      },
-      onDrop: (e: DragEvent) => {
-        if (!accepts(e)) return;
-        e.preventDefault();
-        const t = target(e);
-        const id = draggedPaneNow;
-        clear();
-        if (t && id !== null) options.onMove(id, t.to);
-      }
+  const onMove = (ev: PointerEvent) => {
+    dx = ev.clientX - startX;
+    if (!lifted) {
+      if (Math.hypot(dx, ev.clientY - startY) < LIFT_AFTER_PX) return;
+      lifted = true;
+      setDraggedPane(id);
+      pane.style.zIndex = '30';
+      pane.style.willChange = 'transform';
+      document.body.style.cursor = 'grabbing';
+      document.body.style.userSelect = 'none';
     }
+    cancelAnimationFrame(frame);
+    frame = requestAnimationFrame(() => {
+      place();
+      swapIfPassed();
+    });
   };
+  const finish = () => {
+    window.removeEventListener('pointermove', onMove);
+    window.removeEventListener('pointerup', finish);
+    window.removeEventListener('pointercancel', finish);
+    cancelAnimationFrame(frame);
+    if (!lifted) return;
+    document.body.style.cursor = '';
+    document.body.style.userSelect = '';
+    setDraggedPane(null);
+    const from = pane.style.transform;
+    pane.style.transform = '';
+    pane.style.willChange = '';
+    const settled = () => (pane.style.zIndex = '');
+    if (reducedMotion() || !from) return settled();
+    const settle = pane.animate([{ transform: from }, { transform: 'translateX(0)' }], {
+      duration: 220,
+      easing: 'cubic-bezier(0.22, 1, 0.36, 1)'
+    });
+    settle.onfinish = settled;
+    settle.oncancel = settled;
+  };
+  window.addEventListener('pointermove', onMove);
+  window.addEventListener('pointerup', finish);
+  window.addEventListener('pointercancel', finish);
 }
