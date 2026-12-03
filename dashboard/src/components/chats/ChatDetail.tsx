@@ -2,6 +2,7 @@ import { createSignal, createUniqueId, Show } from 'solid-js';
 import {
   AlertTriangle,
   ArrowLeft,
+  GripHorizontal,
   FileUp,
   Info,
   Pin,
@@ -35,6 +36,7 @@ import GroupChatInfo from './GroupChatInfo';
 import PersonalChatInfo from './PersonalChatInfo';
 import ChatAvatar from './ChatAvatar';
 import {
+  animatePaneMove,
   carriesChat,
   ChatDropOverlay,
   createChatDrop,
@@ -104,7 +106,7 @@ export default function ChatDetail(props: {
   const paneMove = createPaneMove({
     el: () => section,
     paneId: () => props.pane.id,
-    onMove: moveChatPane
+    onMove: (id, to) => animatePaneMove(() => moveChatPane(id, to))
   });
   /** Chat drags, pane drags and file drops each answer only their own drag type. */
   const dropHandlers = {
@@ -141,11 +143,19 @@ export default function ChatDetail(props: {
     const at = chatPanes().findIndex((p) => p.id === props.pane.id);
     // Moving the pane in the DOM can drop focus; put it back where it was.
     const active = document.activeElement as HTMLElement | null;
-    moveChatPane(props.pane.id, at + (e.key === 'ArrowLeft' ? -1 : 1));
+    animatePaneMove(() => moveChatPane(props.pane.id, at + (e.key === 'ArrowLeft' ? -1 : 1)));
     requestAnimationFrame(() => {
       if (active && document.activeElement !== active) active.focus({ preventScroll: true });
     });
     return true;
+  };
+
+  let header: HTMLDivElement | undefined;
+  /** Drags from the grip or the photo and name show the whole header row under the pointer. */
+  const startHeaderDrag = (e: DragEvent) => {
+    // At 900 px and below one pane shows, so there is nowhere to move it.
+    if (window.matchMedia('(max-width: 900px)').matches) e.preventDefault();
+    else startPaneDrag(e, props.pane.id, header);
   };
 
   const isGroup = () => chatKindOf(chat().jid) === 'group';
@@ -216,6 +226,7 @@ export default function ChatDetail(props: {
   return (
     <section
       ref={section}
+      data-pane-id={props.pane.id}
       aria-label={title()}
       aria-keyshortcuts={props.multiple ? 'Alt+Shift+ArrowLeft Alt+Shift+ArrowRight' : undefined}
       class={`card relative flex flex-col min-h-0 overflow-hidden transition-opacity ${
@@ -226,8 +237,24 @@ export default function ChatDetail(props: {
       onKeyDown={onKeyDown}
       {...dropHandlers}
     >
-      {/* Header: one row */}
-      <div class="flex items-center gap-2.5 pl-4 pr-2.5 py-2.5 max-[900px]:px-3 border-b border-border">
+      {/* Header: one row. With several panes, its photo and name (and the grip shown on hover)
+          drag the pane to another place in the row. */}
+      <div
+        ref={header}
+        class="group/header relative flex items-center gap-2.5 pl-4 pr-2.5 py-2.5 max-[900px]:px-3 border-b border-border"
+      >
+        <Show when={props.multiple}>
+          <div
+            aria-hidden="true"
+            draggable="true"
+            title="Drag to move this pane"
+            class="max-[900px]:hidden absolute top-0 left-1/2 -translate-x-1/2 h-3 px-2 flex items-center justify-center rounded-b-md text-text-muted hover:text-text-main hover:bg-[#2a3942] opacity-0 group-hover/header:opacity-100 transition-opacity duration-150 cursor-grab active:cursor-grabbing"
+            onDragStart={startHeaderDrag}
+            onDragEnd={endPaneDrag}
+          >
+            <GripHorizontal size={14} />
+          </div>
+        </Show>
         <button
           type="button"
           class={`${PANE_BTN} min-[901px]:hidden!`}
@@ -237,18 +264,13 @@ export default function ChatDetail(props: {
         >
           <ArrowLeft size={16} />
         </button>
-        {/* Photo and name: the handle that drags this pane to another place in the row. */}
         <div
           class={`flex-1 min-w-0 flex items-center gap-2.5 ${
             props.multiple ? 'min-[901px]:cursor-grab min-[901px]:active:cursor-grabbing' : ''
           }`}
           draggable={props.multiple ? 'true' : undefined}
           title={props.multiple ? 'Drag to move this pane (or Alt+Shift+Left or Right)' : undefined}
-          onDragStart={(e) => {
-            // At 900 px and below one pane shows, so there is nowhere to move it.
-            if (window.matchMedia('(max-width: 900px)').matches) e.preventDefault();
-            else startPaneDrag(e, props.pane.id);
-          }}
+          onDragStart={startHeaderDrag}
           onDragEnd={endPaneDrag}
         >
           <div class="max-[900px]:hidden">

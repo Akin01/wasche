@@ -145,11 +145,15 @@ const [draggedPane, setDraggedPane] = createSignal<number | null>(null);
 /** The pane being dragged by its header, dimmed while it moves. */
 export { draggedPane };
 
-/** Starts dragging a pane by its header. */
-export function startPaneDrag(e: DragEvent, id: number) {
+/** Starts dragging a pane by its header; `image` (the header row) is what follows the pointer. */
+export function startPaneDrag(e: DragEvent, id: number, image?: HTMLElement) {
   if (!e.dataTransfer) return;
   e.dataTransfer.setData(PANE_TYPE, String(id));
   e.dataTransfer.effectAllowed = 'move';
+  if (image) {
+    const rect = image.getBoundingClientRect();
+    e.dataTransfer.setDragImage(image, e.clientX - rect.left, e.clientY - rect.top);
+  }
   draggedPaneNow = id;
   setDraggedPane(id);
 }
@@ -157,6 +161,30 @@ export function startPaneDrag(e: DragEvent, id: number) {
 export function endPaneDrag() {
   draggedPaneNow = null;
   setDraggedPane(null);
+}
+
+/**
+ * Runs `move`, then slides every pane from its old place to its new one (FLIP), so a reorder
+ * reads as panes trading places rather than jumping. Panes carry `data-pane-id`.
+ */
+export function animatePaneMove(move: () => void) {
+  if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return move();
+  const panes = () => document.querySelectorAll<HTMLElement>('[data-pane-id]');
+  const before = new Map<string, number>();
+  for (const el of panes()) before.set(el.dataset.paneId!, el.getBoundingClientRect().left);
+  move();
+  // The DOM has the new order by the next frame, which runs before it paints.
+  requestAnimationFrame(() => {
+    for (const el of panes()) {
+      const was = before.get(el.dataset.paneId!);
+      const dx = was === undefined ? 0 : was - el.getBoundingClientRect().left;
+      if (Math.abs(dx) < 1) continue;
+      el.animate([{ transform: `translateX(${dx}px)` }, { transform: 'translateX(0)' }], {
+        duration: 320,
+        easing: 'cubic-bezier(0.22, 1, 0.36, 1)'
+      });
+    }
+  });
 }
 
 export const carriesPane = (e: DragEvent) => !!e.dataTransfer?.types.includes(PANE_TYPE);
