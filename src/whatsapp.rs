@@ -1169,7 +1169,9 @@ impl WhatsAppEngine {
         let jid = parse_chat_jid(chat_jid)?;
         let account_id = self.account_id();
         let chat_jid = jid.to_string();
-        // Without an anchor the phone leaves the request unanswered.
+        // Without an anchor the phone leaves the request unanswered: one at "now" with no message
+        // id was tried against a real phone and got no answer. The chat may be named by its
+        // phone-number JID; a phone on LID addressing still answers (checked with a 1:1 chat).
         let anchor = self
             .archive
             .oldest_chat_message(&account_id, &chat_jid)?
