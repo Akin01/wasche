@@ -14,17 +14,18 @@ import {
   groupChats,
   openChat,
   personalChats,
+  sameChat,
   setChatPaneRoom,
   switchView
 } from '../store';
-import { getAccountStatusState } from '../types';
+import { getAccountStatusState, type GroupChat, type PersonalChat } from '../types';
 import { createResizablePanel } from '../resizablePanel';
 import PanelResizeHandle from '../PanelResizeHandle';
 import { groupTitle, personalTitle } from './format';
-import ChatTree from './ChatTree';
+import ChatTree, { ChatIcon, createPinnedChats, wantsSplit } from './ChatTree';
 import ChatDetail from './ChatDetail';
 import ChatAvatar, { avatarMissing } from './ChatAvatar';
-import { ChatDropOverlay, createChatDrop } from './chatDrag';
+import { ChatDropOverlay, createChatDrop, startChatDrag } from './chatDrag';
 
 const EMPTY_BTN = 'btn-secondary h-8 px-3 text-xs font-medium rounded-lg cursor-pointer';
 /** Narrowest a pane gets beside others, and the gap between panes (`gap-3`). */
@@ -51,6 +52,7 @@ export default function ChatsView() {
   });
   /** Collapsing applies to the side-by-side layout; a single pane always shows the list. */
   const collapsed = () => panel.collapsed() && panel.wide();
+  const pins = createPinnedChats();
   const openTitle = () => {
     const sel = focusedChat();
     if (!sel) return 'Chats';
@@ -117,10 +119,59 @@ export default function ChatsView() {
             >
               <PanelLeftOpen size={15} />
             </button>
-            {/* The open chat's photo, only when it has one (no placeholder in a 44 px rail). */}
+            {/* Pinned chats: one click makes a chat the focused pane's, Ctrl/Cmd+click splits. */}
+            <Show when={pins().length > 0}>
+              <ul
+                aria-label="Pinned chats"
+                class="flex flex-col items-center gap-1.5 py-1.5 border-y border-border max-h-[50vh] overflow-y-auto -mx-1.5 px-1.5"
+              >
+                <For each={pins()} keyed={(p) => `${p.ref.accountId}|${p.ref.jid}`}>
+                  {(pin) => {
+                    const selected = () => sameChat(pin().ref, focusedChat());
+                    const name = () =>
+                      pin().chat.kind === 'group'
+                        ? groupTitle(pin().chat as GroupChat)
+                        : personalTitle(pin().chat as PersonalChat);
+                    const open = (split: boolean) =>
+                      openChat(pin().ref, { side: split ? 'right' : 'replace' });
+                    return (
+                      <li>
+                        <button
+                          type="button"
+                          draggable="true"
+                          aria-label={name()}
+                          aria-current={selected() ? 'true' : undefined}
+                          aria-keyshortcuts="Control+Enter Meta+Enter"
+                          title={`${name()}: Ctrl or Cmd+click to open in a new pane`}
+                          class={`w-8 h-8 p-0! rounded-full! flex items-center justify-center border-none! cursor-pointer outline-none transition-shadow focus-visible:ring-2 focus-visible:ring-accent/70 ${
+                            selected()
+                              ? 'bg-[#2a3942]! ring-2 ring-accent ring-offset-2 ring-offset-card'
+                              : 'bg-[#202c33]! hover:ring-2 hover:ring-border-light'
+                          }`}
+                          onClick={(e) => open(wantsSplit(e))}
+                          onKeyDown={(e) => {
+                            if (e.key !== 'Enter' || !wantsSplit(e)) return;
+                            e.preventDefault();
+                            open(true);
+                          }}
+                          onDragStart={(e) => startChatDrag(e, pin().ref)}
+                        >
+                          <ChatAvatar
+                            chat={pin().ref}
+                            size={32}
+                            fallback={<ChatIcon chat={pin().chat} selected={selected()} />}
+                          />
+                        </button>
+                      </li>
+                    );
+                  }}
+                </For>
+              </ul>
+            </Show>
+            {/* The open chat's photo when it is not pinned (pinned shows above), and only when it has one. */}
             <Show when={focusedChat()}>
               {(chat) => (
-                <Show when={!avatarMissing(chat())}>
+                <Show when={!avatarMissing(chat()) && !pins().some((p) => sameChat(p.ref, chat()))}>
                   <ChatAvatar
                     chat={chat()}
                     size={28}

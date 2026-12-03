@@ -110,10 +110,10 @@ const ROW_ACTION =
   'w-6 h-6 p-0! shrink-0 rounded-md! flex items-center justify-center border-none! bg-transparent! hover:bg-white/10! cursor-pointer';
 const ROW_ACTION_IDLE = 'text-text-muted! hover:text-text-main!';
 /** Ctrl+click on Windows and Linux, Cmd+click on macOS: open in a new pane. */
-const wantsSplit = (e: MouseEvent | KeyboardEvent) => e.ctrlKey || e.metaKey;
+export const wantsSplit = (e: MouseEvent | KeyboardEvent) => e.ctrlKey || e.metaKey;
 
 /** A chat's icon when it has no photo: communities, sub-groups, groups, people. */
-function ChatIcon(props: { chat: Chat; selected: boolean }) {
+export function ChatIcon(props: { chat: Chat; selected: boolean }) {
   const icon = () =>
     props.chat.kind === 'group' ? groupIcon(props.chat) : { icon: User, tone: 'text-text-muted' };
   const Icon = icon().icon;
@@ -121,12 +121,11 @@ function ChatIcon(props: { chat: Chat; selected: boolean }) {
 }
 
 /**
- * Pinned chats of both kinds, in pin order, above the Groups / Personal switch. A pin whose chat
- * is not in the lists (left, removed, account gone) stays saved but hidden until it returns.
+ * Pinned chats that are in the lists, in pin order. A pin whose chat is not (left, removed,
+ * account gone) stays saved but hidden until it returns.
  */
-function PinnedChats() {
-  const headingId = createUniqueId();
-  const pins = createMemo(() => {
+export function createPinnedChats() {
+  return createMemo(() => {
     const out: { ref: ChatRef; chat: Chat }[] = [];
     for (const ref of chatPins()) {
       const list: Chat[] = chatKindOf(ref.jid) === 'group' ? groupChats() : personalChats();
@@ -135,6 +134,12 @@ function PinnedChats() {
     }
     return out;
   });
+}
+
+/** Pinned chats of both kinds, above the Groups / Personal switch. */
+function PinnedChats() {
+  const headingId = createUniqueId();
+  const pins = createPinnedChats();
   /** Kind glyphs only when both kinds are pinned; a missing photo already shows the kind. */
   const mixedKinds = () => new Set(pins().map((p) => p.chat.kind)).size > 1;
   const manyAccounts = () =>
