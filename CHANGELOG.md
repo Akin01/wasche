@@ -9,9 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
-- **Chats** ([#10](https://github.com/Akin01/wasche/issues/10), [#14](https://github.com/Akin01/wasche/issues/14)): a dashboard page with the WhatsApp chats of each linked number, split into **Groups** and **Personal** tabs. Each tab remembers its open chat, list filter and scroll position, and the URL (`/chats?kind=…&account=…&jid=…`) restores them.
+- **Chats** ([#10](https://github.com/Akin01/wasche/issues/10), [#14](https://github.com/Akin01/wasche/issues/14)): a dashboard page with the WhatsApp chats of each linked number, split into **Groups** and **Personal** tabs. Each tab keeps its list filter and scroll position, and the URL (`/chats?kind=…&account=…&jid=…`) restores the open chat.
+  - Up to three chats open side by side. Ctrl/Cmd+click a chat, use its split button, or drag it onto the edge of an open chat to open it in a new pane. Open panes come back after a reload.
+  - Pin chats to a **Pinned** list at the top of the side panel to switch between them in one click.
   - Group chats show their metadata, members with admin roles, and history; communities nest their sub-groups.
-  - Personal chats show the person's history and an Info tab with their contact groups and a link to them on the Contacts page. A person who writes from a hidden ID (LID) and from their phone number is one chat.
+  - Personal chats show the person's history; an **Info** drawer in the chat header shows their contact groups and a link to them on the Contacts page (for groups: members and metadata). A person who writes from a hidden ID (LID) and from their phone number is one chat.
   - Messages are stored locally from live traffic and from WhatsApp history sync, and older ones can be requested from the phone per chat. Messages sent from the dashboard, the MCP send tools and campaigns appear in the recipient's chat. Status updates, broadcast lists and channels are not stored.
   - The composer sends text, photos, videos and documents. Files can be dropped onto the chat or pasted, photos edited and videos trimmed before sending. Photos, videos and stickers open in a viewer.
   - REST API under `/api/chats`, and MCP tools `whatsapp_list_chats`, `whatsapp_get_group_chat`, `whatsapp_get_chat_messages` and `whatsapp_sync_chat_history` (52 tools in total).
