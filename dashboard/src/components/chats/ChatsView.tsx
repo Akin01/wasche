@@ -131,7 +131,7 @@ export default function ChatsView() {
             <Show when={pins().length > 0}>
               <ul
                 aria-label="Pinned chats"
-                class="flex flex-col items-center gap-1.5 py-1.5 border-y border-border max-h-[50vh] overflow-y-auto -mx-1.5 px-1.5"
+                class="flex flex-col items-center gap-2 py-2 border-y border-border max-h-[50vh] overflow-y-auto -mx-1.5 px-1.5"
               >
                 <For each={pins()} keyed={(p) => `${p.ref.accountId}|${p.ref.jid}`}>
                   {(pin) => {
@@ -151,9 +151,9 @@ export default function ChatsView() {
                             aria-label={name()}
                             aria-current={selected() ? 'true' : undefined}
                             aria-keyshortcuts="Control+Enter Meta+Enter"
-                            class={`w-8 h-8 p-0! rounded-full! flex items-center justify-center border-none! cursor-pointer outline-none transition-shadow focus-visible:ring-2 focus-visible:ring-accent/70 ${
+                            class={`w-8! h-8! p-0! rounded-full! flex! items-center justify-center border-none! cursor-pointer outline-none transition-shadow focus-visible:ring-2 focus-visible:ring-accent/70 ${
                               selected()
-                                ? 'bg-[#2a3942]! ring-2 ring-accent ring-offset-2 ring-offset-card'
+                                ? 'bg-[#2a3942]! ring-2 ring-accent ring-offset-1 ring-offset-card'
                                 : 'bg-[#202c33]! hover:ring-2 hover:ring-border-light'
                             }`}
                             onClick={(e: MouseEvent) => open(wantsSplit(e))}
