@@ -499,15 +499,15 @@ export default function ChatDetail(props: {
               <h3 class="flex-1 min-w-0 truncate text-sm font-semibold text-text-main">
                 {infoLabel()}
               </h3>
-              <button
-                type="button"
+              <TipButton
+                placement="left"
                 class={PANE_BTN}
                 aria-label={`Close ${infoLabel().toLowerCase()}`}
-                title="Close (Esc)"
+                tip="Close (Esc)"
                 onClick={closeInfo}
               >
                 <X size={16} />
-              </button>
+              </TipButton>
             </div>
             <Show
               when={isGroup()}
@@ -545,27 +545,20 @@ export default function ChatDetail(props: {
                 when={infoTab() === 'members'}
                 fallback={
                   <div role="tabpanel" aria-label="Info" class="flex-1 min-h-0 overflow-y-auto">
-                    <Show when={parent()}>
-                      {(p) => (
-                        <div class="px-4 pt-2">
-                          <button
-                            type="button"
-                            class="max-w-full p-0! border-none! bg-transparent! text-[11px]! font-bold! text-info! hover:underline disabled:no-underline disabled:cursor-not-allowed truncate cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-accent/70 rounded"
-                            disabled={!p().listed}
-                            title={p().listed ? 'Open the community in this pane' : undefined}
-                            onClick={() =>
-                              openChat(
-                                { accountId: chat().accountId, jid: p().jid },
-                                { paneId: props.pane.id }
-                              )
-                            }
-                          >
-                            Community: {p().name}
-                          </button>
-                        </div>
-                      )}
-                    </Show>
-                    <GroupChatInfo detail={groupDetail()} failed={!!session().detailError()} />
+                    <GroupChatInfo
+                      detail={groupDetail()}
+                      failed={!!session().detailError()}
+                      parent={parent()}
+                      onOpenParent={() => {
+                        const p = parent();
+                        if (p?.listed) {
+                          openChat(
+                            { accountId: chat().accountId, jid: p.jid },
+                            { paneId: props.pane.id }
+                          );
+                        }
+                      }}
+                    />
                   </div>
                 }
               >

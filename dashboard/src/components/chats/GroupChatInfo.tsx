@@ -1,11 +1,36 @@
 import { createUniqueId, Show } from 'solid-js';
+import { Users } from '../../icons';
 import type { GroupChatDetail } from '../types';
 import { MaskedPhone } from '../MaskedPhone';
-import { formatDateTime, formatDisappearing, phoneLabel, ROLE_LABEL } from './format';
-import { INFO_CARD, INFO_CARD_TITLE, InfoRows } from './InfoRows';
+import {
+  formatDateTime,
+  formatDisappearing,
+  groupTitle,
+  initials,
+  phoneLabel,
+  ROLE_BADGE,
+  ROLE_LABEL
+} from './format';
+import {
+  CopyValue,
+  INFO_CARD,
+  INFO_CARD_TITLE,
+  InfoProfile,
+  InfoRows,
+  ProfileFallback
+} from './InfoRows';
 
-/** Description, metadata and settings of the open group; `failed`: details failed, none cached. */
-export default function GroupChatInfo(props: { detail: GroupChatDetail | null; failed: boolean }) {
+/**
+ * The open group: photo, name, your role and its community, then the description, details and
+ * settings. `failed`: the details failed and nothing is cached.
+ */
+export default function GroupChatInfo(props: {
+  detail: GroupChatDetail | null;
+  failed: boolean;
+  /** The community this group belongs to; `listed` when it can open in this pane. */
+  parent: { name: string; listed: boolean } | null;
+  onOpenParent: () => void;
+}) {
   const id = createUniqueId();
   return (
     <Show
@@ -22,22 +47,63 @@ export default function GroupChatInfo(props: { detail: GroupChatDetail | null; f
         const person = (name: string | null, phone: string | null, jid: string | null) =>
           name ||
           (phone ? <MaskedPhone value={phoneLabel(phone)} /> : jid ? jid.split('@')[0] : null);
+        const title = () => groupTitle(d());
+        const members = () => d().participants.length;
         return (
           <div class="grid gap-3 p-4 content-start">
+            <InfoProfile
+              chat={{ accountId: d().account_id, jid: d().jid }}
+              title={title()}
+              subtitle={`Group · ${members()} member${members() === 1 ? '' : 's'}`}
+              fallback={<ProfileFallback>{initials(title())}</ProfileFallback>}
+            >
+              <Show
+                when={!d().left_at}
+                fallback={<span class={ROLE_BADGE.left}>You left this group</span>}
+              >
+                <Show
+                  when={d().self_role}
+                  fallback={<span class={ROLE_BADGE.left}>You are not a member</span>}
+                >
+                  {(role) => (
+                    <Show when={role() !== 'member'}>
+                      <span class={ROLE_BADGE[role()]}>
+                        You are {ROLE_LABEL[role()].toLowerCase()}
+                      </span>
+                    </Show>
+                  )}
+                </Show>
+              </Show>
+              <Show when={props.parent}>
+                {(p) => (
+                  <button
+                    type="button"
+                    class="h-6 max-w-full px-2! gap-1.5! rounded-md! border-none! bg-info-dim! text-info! text-[11px]! font-bold! inline-flex items-center hover:underline disabled:no-underline disabled:cursor-default cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-accent/70"
+                    disabled={!p().listed}
+                    title={p().listed ? 'Open the community in this pane' : undefined}
+                    onClick={props.onOpenParent}
+                  >
+                    <Users size={12} class="shrink-0" />
+                    <span class="truncate">{p().name}</span>
+                  </button>
+                )}
+              </Show>
+            </InfoProfile>
+
             <section class={INFO_CARD} aria-labelledby={`${id}-description`}>
               <h3 id={`${id}-description`} class={INFO_CARD_TITLE}>
-                Group description
+                Description
               </h3>
               <Show
                 when={d().description?.trim()}
-                fallback={<p class="text-[13px] text-text-muted">No description</p>}
+                fallback={<p class="py-1 text-xs text-text-muted">No description</p>}
               >
-                <p class="text-[13px] leading-[18px] text-text-main whitespace-pre-wrap break-words">
+                <p class="py-1 text-[13px] leading-[19px] text-text-main whitespace-pre-wrap break-words">
                   {d().description}
                 </p>
               </Show>
               <Show when={d().description_owner || d().description_time}>
-                <p class="mt-2 text-[11px] text-text-muted">
+                <p class="mt-1.5 text-[11px] text-text-muted">
                   Set
                   <Show when={d().description_owner}>
                     {' by '}
@@ -48,20 +114,15 @@ export default function GroupChatInfo(props: { detail: GroupChatDetail | null; f
               </Show>
             </section>
 
-            <section class={INFO_CARD} aria-labelledby={`${id}-metadata`}>
-              <h3 id={`${id}-metadata`} class={INFO_CARD_TITLE}>
-                Group metadata
+            <section class={INFO_CARD} aria-labelledby={`${id}-details`}>
+              <h3 id={`${id}-details`} class={INFO_CARD_TITLE}>
+                Details
               </h3>
               <InfoRows
                 rows={[
+                  ['Group ID', <CopyValue value={d().jid} label="Copy group ID" />],
                   [
-                    'Group JID',
-                    <span class="font-mono" title={d().jid}>
-                      {d().jid}
-                    </span>
-                  ],
-                  [
-                    'Creator',
+                    'Created by',
                     person(d().creator_name, d().creator_phone, d().creator) ?? 'Unknown'
                   ],
                   ['Created', d().creation_time ? formatDateTime(d().creation_time!) : 'Unknown']
@@ -71,30 +132,22 @@ export default function GroupChatInfo(props: { detail: GroupChatDetail | null; f
 
             <section class={INFO_CARD} aria-labelledby={`${id}-settings`}>
               <h3 id={`${id}-settings`} class={INFO_CARD_TITLE}>
-                Settings &amp; role
+                Settings
               </h3>
               <InfoRows
                 rows={[
-                  ['Who can send messages', d().is_announcement ? 'Only admins' : 'Everyone'],
-                  ['Who can edit group info', d().is_locked ? 'Only admins' : 'Everyone'],
-                  ['Disappearing messages', formatDisappearing(d().ephemeral_secs)],
-                  [
-                    'Your role',
-                    d().left_at
-                      ? 'Left the group'
-                      : d().self_role
-                        ? ROLE_LABEL[d().self_role!]
-                        : 'Not a participant'
-                  ]
+                  ['Send messages', d().is_announcement ? 'Only admins' : 'Everyone'],
+                  ['Edit group info', d().is_locked ? 'Only admins' : 'Everyone'],
+                  ['Disappearing messages', formatDisappearing(d().ephemeral_secs)]
                 ]}
               />
             </section>
 
             <Show when={d().metadata_fetched_at}>
               {(t) => (
-                <p class="text-[11px] text-text-muted">
+                <p class="px-1 text-[11px] text-text-muted">
                   Details fetched {formatDateTime(t())}
-                  {d().connected ? '' : ' · number offline, showing cached details'}
+                  {d().connected ? '' : '. The number is offline, so these are cached.'}
                 </p>
               )}
             </Show>
