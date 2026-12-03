@@ -1,4 +1,4 @@
-import { createSignal, onSettled, Show } from 'solid-js';
+import { createSignal, flush, onSettled, Show } from 'solid-js';
 import { Columns2, MessagesSquare } from '../../icons';
 import { canSplitChats, MAX_CHAT_PANES, chatPanes, moveChatPane, type ChatRef } from '../store';
 
@@ -143,31 +143,46 @@ export { draggedPane };
 const reducedMotion = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 /**
+ * Runs `move` and applies the new pane order to the DOM at once. The row's list moves pane
+ * nodes (not always the one that moved), and a moved node's scrollers reset to the top, so
+ * their offsets are put back before anything paints or scrolls.
+ */
+function reorderKeepingScroll(move: () => void) {
+  const offsets: [HTMLElement, number, number][] = [];
+  for (const el of document.querySelectorAll<HTMLElement>('[data-pane-id] *')) {
+    if (el.scrollTop || el.scrollLeft) offsets.push([el, el.scrollTop, el.scrollLeft]);
+  }
+  move();
+  flush();
+  for (const [el, top, left] of offsets) {
+    el.scrollTop = top;
+    el.scrollLeft = left;
+  }
+}
+
+/**
  * Runs `move`, then slides every pane from its old place to its new one (FLIP), so a reorder
  * reads as panes trading places rather than jumping. Panes carry `data-pane-id`; `skip` is a
  * pane placed by hand (the one being dragged).
  */
 export function animatePaneMove(move: () => void, skip?: number) {
-  if (reducedMotion()) return move();
+  if (reducedMotion()) return reorderKeepingScroll(move);
   const panes = () =>
     [...document.querySelectorAll<HTMLElement>('[data-pane-id]')].filter(
       (el) => el.dataset.paneId !== String(skip)
     );
   const before = new Map<string, number>();
   for (const el of panes()) before.set(el.dataset.paneId!, el.getBoundingClientRect().left);
-  move();
-  // The DOM has the new order by the next frame, which runs before it paints.
-  requestAnimationFrame(() => {
-    for (const el of panes()) {
-      const was = before.get(el.dataset.paneId!);
-      const dx = was === undefined ? 0 : was - el.getBoundingClientRect().left;
-      if (Math.abs(dx) < 1) continue;
-      el.animate([{ transform: `translateX(${dx}px)` }, { transform: 'translateX(0)' }], {
-        duration: 320,
-        easing: 'cubic-bezier(0.22, 1, 0.36, 1)'
-      });
-    }
-  });
+  reorderKeepingScroll(move);
+  for (const el of panes()) {
+    const was = before.get(el.dataset.paneId!);
+    const dx = was === undefined ? 0 : was - el.getBoundingClientRect().left;
+    if (Math.abs(dx) < 1) continue;
+    el.animate([{ transform: `translateX(${dx}px)` }, { transform: 'translateX(0)' }], {
+      duration: 320,
+      easing: 'cubic-bezier(0.22, 1, 0.36, 1)'
+    });
+  }
 }
 
 /** Pointer travel before a press on a pane's header becomes a drag. */
@@ -216,8 +231,8 @@ export function beginPaneDrag(e: PointerEvent, id: number) {
     else if (prev && middle <= prev.offsetLeft + prev.offsetWidth / 2) to = at - 1;
     if (to === at) return;
     animatePaneMove(() => moveChatPane(id, to), id);
-    // The pane's slot moved with the new order: draw it against that slot before the paint.
-    requestAnimationFrame(place);
+    // The pane's slot moved with the new order: draw it against that slot.
+    place();
   };
 
   const onMove = (ev: PointerEvent) => {
