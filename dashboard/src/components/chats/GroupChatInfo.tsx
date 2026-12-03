@@ -9,7 +9,8 @@ import {
   initials,
   phoneLabel,
   ROLE_BADGE,
-  ROLE_LABEL
+  ROLE_LABEL,
+  whenLabel
 } from './format';
 import {
   CopyValue,
@@ -146,8 +147,10 @@ export default function GroupChatInfo(props: {
             <Show when={d().metadata_fetched_at}>
               {(t) => (
                 <p class="px-1 text-[11px] text-text-muted">
-                  Details fetched {formatDateTime(t())}
-                  {d().connected ? '' : '. The number is offline, so these are cached.'}
+                  Updated {whenLabel(t())}.
+                  {d().connected
+                    ? ''
+                    : ` ${d().account_id} is offline, so this may be out of date.`}
                 </p>
               )}
             </Show>

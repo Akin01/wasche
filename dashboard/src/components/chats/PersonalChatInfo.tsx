@@ -143,7 +143,7 @@ export default function PersonalChatInfo(props: {
 
             <Show when={!d().connected}>
               <p class="px-1 text-[11px] text-text-muted">
-                {props.chat.accountId} is offline, so these are stored details.
+                {props.chat.accountId} is offline, so this may be out of date.
               </p>
             </Show>
           </div>

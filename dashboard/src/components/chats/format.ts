@@ -101,6 +101,13 @@ export function formatDateTime(secs: number): string {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 
+/** Unix seconds as "today at 20:34", "yesterday at 09:12" or "28 Nov at 14:05". */
+export function whenLabel(secs: number): string {
+  const day = dayLabel(secs * 1000);
+  const lead = day === 'Today' || day === 'Yesterday' ? day.toLowerCase() : day;
+  return `${lead} at ${formatTime(secs * 1000)}`;
+}
+
 /** WhatsApp's disappearing-message timers by name, any other length in days or hours. */
 export function formatDisappearing(secs: number | null): string {
   if (!secs) return 'Off';
