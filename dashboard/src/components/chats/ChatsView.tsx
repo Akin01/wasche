@@ -26,8 +26,12 @@ import ChatTree, { ChatIcon, createPinnedChats, wantsSplit } from './ChatTree';
 import ChatDetail from './ChatDetail';
 import ChatAvatar, { avatarMissing } from './ChatAvatar';
 import { ChatDropOverlay, createChatDrop, startChatDrag } from './chatDrag';
+import { Tooltip } from '@kobalte/core/tooltip';
 
 const EMPTY_BTN = 'btn-secondary h-8 px-3 text-xs font-medium rounded-lg cursor-pointer';
+/** Same bubble as the main sidebar's tooltips. */
+const RAIL_TIP =
+  'bg-[#182229] border border-[#2a3942] text-xs px-2.5 py-1 rounded-lg text-[#e9edef] z-50 shadow-xl max-w-64';
 /** Narrowest a pane gets beside others, and the gap between panes (`gap-3`). */
 const PANE_MIN = 340;
 const PANE_GAP = 12;
@@ -107,18 +111,22 @@ export default function ChatsView() {
               collapsed() ? 'opacity-100 delay-80' : 'opacity-0'
             }`}
           >
-            <button
-              ref={panel.railToggleRef}
-              type="button"
-              class="w-8 h-8 p-0! shrink-0 rounded-md! flex items-center justify-center text-text-muted hover:text-text-main bg-transparent! hover:bg-[#2a3942]! border-none! cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-accent/70"
-              aria-label="Expand chat list"
-              aria-expanded="false"
-              aria-controls="chat-panel"
-              title="Expand chat list"
-              onClick={() => panel.setCollapsed(false)}
-            >
-              <PanelLeftOpen size={15} />
-            </button>
+            <Tooltip openDelay={200} placement="right" gutter={8}>
+              <Tooltip.Trigger
+                ref={panel.railToggleRef}
+                type="button"
+                class="w-8 h-8 p-0! shrink-0 rounded-md! flex items-center justify-center text-text-muted hover:text-text-main bg-transparent! hover:bg-[#2a3942]! border-none! cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-accent/70"
+                aria-label="Expand chat list"
+                aria-expanded="false"
+                aria-controls="chat-panel"
+                onClick={() => panel.setCollapsed(false)}
+              >
+                <PanelLeftOpen size={15} />
+              </Tooltip.Trigger>
+              <Tooltip.Portal>
+                <Tooltip.Content class={RAIL_TIP}>Expand chat list</Tooltip.Content>
+              </Tooltip.Portal>
+            </Tooltip>
             {/* Pinned chats: one click makes a chat the focused pane's, Ctrl/Cmd+click splits. */}
             <Show when={pins().length > 0}>
               <ul
@@ -136,32 +144,43 @@ export default function ChatsView() {
                       openChat(pin().ref, { side: split ? 'right' : 'replace' });
                     return (
                       <li>
-                        <button
-                          type="button"
-                          draggable="true"
-                          aria-label={name()}
-                          aria-current={selected() ? 'true' : undefined}
-                          aria-keyshortcuts="Control+Enter Meta+Enter"
-                          title={`${name()}: Ctrl or Cmd+click to open in a new pane`}
-                          class={`w-8 h-8 p-0! rounded-full! flex items-center justify-center border-none! cursor-pointer outline-none transition-shadow focus-visible:ring-2 focus-visible:ring-accent/70 ${
-                            selected()
-                              ? 'bg-[#2a3942]! ring-2 ring-accent ring-offset-2 ring-offset-card'
-                              : 'bg-[#202c33]! hover:ring-2 hover:ring-border-light'
-                          }`}
-                          onClick={(e) => open(wantsSplit(e))}
-                          onKeyDown={(e) => {
-                            if (e.key !== 'Enter' || !wantsSplit(e)) return;
-                            e.preventDefault();
-                            open(true);
-                          }}
-                          onDragStart={(e) => startChatDrag(e, pin().ref)}
-                        >
-                          <ChatAvatar
-                            chat={pin().ref}
-                            size={32}
-                            fallback={<ChatIcon chat={pin().chat} selected={selected()} />}
-                          />
-                        </button>
+                        <Tooltip openDelay={200} placement="right" gutter={8}>
+                          <Tooltip.Trigger
+                            type="button"
+                            draggable="true"
+                            aria-label={name()}
+                            aria-current={selected() ? 'true' : undefined}
+                            aria-keyshortcuts="Control+Enter Meta+Enter"
+                            class={`w-8 h-8 p-0! rounded-full! flex items-center justify-center border-none! cursor-pointer outline-none transition-shadow focus-visible:ring-2 focus-visible:ring-accent/70 ${
+                              selected()
+                                ? 'bg-[#2a3942]! ring-2 ring-accent ring-offset-2 ring-offset-card'
+                                : 'bg-[#202c33]! hover:ring-2 hover:ring-border-light'
+                            }`}
+                            onClick={(e: MouseEvent) => open(wantsSplit(e))}
+                            onKeyDown={(e: KeyboardEvent) => {
+                              if (e.key !== 'Enter' || !wantsSplit(e)) return;
+                              e.preventDefault();
+                              open(true);
+                            }}
+                            onDragStart={(e: DragEvent) => startChatDrag(e, pin().ref)}
+                          >
+                            <ChatAvatar
+                              chat={pin().ref}
+                              size={32}
+                              fallback={<ChatIcon chat={pin().chat} selected={selected()} />}
+                            />
+                          </Tooltip.Trigger>
+                          <Tooltip.Portal>
+                            <Tooltip.Content class={RAIL_TIP}>
+                              <span class="block font-medium">{name()}</span>
+                              <span class="block text-[11px] text-text-muted">
+                                {selected()
+                                  ? 'In the focused pane'
+                                  : 'Ctrl or Cmd+click opens a new pane'}
+                              </span>
+                            </Tooltip.Content>
+                          </Tooltip.Portal>
+                        </Tooltip>
                       </li>
                     );
                   }}
