@@ -455,7 +455,7 @@ impl WhatsAppEngine {
                             &jid,
                             description.as_deref(),
                             owner.as_deref(),
-                            Some(update.timestamp.timestamp()),
+                            Some(update.timestamp.as_secs()),
                             now,
                         )
                     }
@@ -1131,7 +1131,9 @@ impl WhatsAppEngine {
             .await
             .map_err(|e| anyhow!("{e}"))?;
         match result {
-            MediaRetryResult::Success { direct_path } => Ok(direct_path),
+            // The new `message_secret` is unused: WhatsApp Web decrypts re-uploads with the
+            // original media key too.
+            MediaRetryResult::Success { direct_path, .. } => Ok(direct_path),
             MediaRetryResult::NotFound => Err(anyhow!("the phone no longer has this file")),
             other => Err(anyhow!("the phone could not re-upload it ({other:?})")),
         }
@@ -1333,7 +1335,7 @@ impl WhatsAppEngine {
                     ),
                     push_name: Some(m.info.push_name.to_string()).filter(|n| !n.trim().is_empty()),
                     from_me: source.is_from_me,
-                    timestamp_ms: m.info.timestamp.timestamp_millis(),
+                    timestamp_ms: m.info.timestamp.as_millis(),
                     origin: MessageOrigin::Live,
                 };
                 message_to_row(&m.message, envelope, &mut resolver)
@@ -2160,7 +2162,7 @@ pub fn normalize_user_jid(jid_str: &str) -> Option<String> {
 mod tests {
     use super::*;
     use whatsapp_rust::types::message::{MessageInfo, MessageSource};
-    use whatsapp_rust::waproto::buffa;
+    use whatsapp_rust::waproto::protobuf;
 
     const GROUP: &str = "120363000000000001@g.us";
     const SELF_PN: &str = "628999@s.whatsapp.net";
@@ -2234,12 +2236,12 @@ mod tests {
             key.id = Some(message_id.to_string());
             key.from_me = Some(*from_me);
             let mut info = wa::WebMessageInfo::default();
-            info.key = buffa::MessageField::some(key);
+            info.key = protobuf::MessageField::some(key);
             info.message_timestamp = Some(1_000 + i as u64);
             info.message =
-                buffa::MessageField::some(wa::Message::text(format!("text {message_id}")));
+                protobuf::MessageField::some(wa::Message::text(format!("text {message_id}")));
             let mut entry = wa::HistorySyncMsg::default();
-            entry.message = buffa::MessageField::some(info);
+            entry.message = protobuf::MessageField::some(info);
             conversation.messages.push(entry);
         }
         conversation

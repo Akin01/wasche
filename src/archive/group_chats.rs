@@ -1626,7 +1626,7 @@ mod tests {
     #[test]
     fn test_link_previews_come_from_the_stored_message() {
         use whatsapp_rust::prelude::wa;
-        use whatsapp_rust::waproto::buffa;
+        use whatsapp_rust::waproto::protobuf;
         let archive = Archive::in_memory().unwrap();
         let text_with = |text: &str, title: Option<&str>| {
             let mut ext = wa::message::ExtendedTextMessage::default();
@@ -1635,7 +1635,7 @@ mod tests {
             ext.title = title.map(str::to_string);
             ext.jpeg_thumbnail = title.map(|_| vec![0xFF, 0xD8]);
             let mut message = wa::Message::default();
-            message.extended_text_message = buffa::MessageField::some(ext);
+            message.extended_text_message = protobuf::MessageField::some(ext);
             codec::message_to_vec(&message)
         };
         let mut card = message("CARD", 2_000, MessageOrigin::Live);
@@ -1664,12 +1664,12 @@ mod tests {
     #[test]
     fn test_stored_other_messages_are_reclassified() {
         use whatsapp_rust::prelude::wa;
-        use whatsapp_rust::waproto::buffa;
+        use whatsapp_rust::waproto::protobuf;
         let archive = Archive::in_memory().unwrap();
         let wrapped = |inner: wa::Message| {
             let mut wrapper = wa::message::FutureProofMessage::default();
-            wrapper.message = buffa::MessageField::some(inner);
-            buffa::MessageField::some(wrapper)
+            wrapper.message = protobuf::MessageField::some(inner);
+            protobuf::MessageField::some(wrapper)
         };
         let stored = |id: &str, ts: i64, content: wa::Message| {
             let mut row = message(id, ts, MessageOrigin::History);
@@ -1683,14 +1683,14 @@ mod tests {
         image.mimetype = Some("image/jpeg".to_string());
         image.caption = Some("Day one".to_string());
         let mut photo = wa::Message::default();
-        photo.image_message = buffa::MessageField::some(image);
+        photo.image_message = protobuf::MessageField::some(image);
         let mut album_item = wa::Message::default();
         album_item.associated_child_message = wrapped(photo);
 
         let mut album = wa::Message::default();
-        album.album_message = buffa::MessageField::some(Default::default());
+        album.album_message = protobuf::MessageField::some(Default::default());
         let mut vote = wa::Message::default();
-        vote.poll_update_message = buffa::MessageField::some(Default::default());
+        vote.poll_update_message = protobuf::MessageField::some(Default::default());
 
         let mut poll = wa::message::PollCreationMessage::default();
         poll.name = Some("Meetup day?".to_string());
@@ -1700,10 +1700,10 @@ mod tests {
             poll.options.push(option);
         }
         let mut poll_message = wa::Message::default();
-        poll_message.poll_creation_message_v3 = buffa::MessageField::some(poll);
+        poll_message.poll_creation_message_v3 = protobuf::MessageField::some(poll);
 
         let mut unknown = wa::Message::default();
-        unknown.keep_in_chat_message = buffa::MessageField::some(Default::default());
+        unknown.keep_in_chat_message = protobuf::MessageField::some(Default::default());
 
         archive
             .insert_chat_messages(
