@@ -5,6 +5,9 @@ import { chatAvatarUrl, type ChatRef } from '../store';
 /** Avatar URLs that failed to load this session: the chat has no picture (or it is offline). */
 const [missing, setMissing] = createSignal<ReadonlySet<string>>(new Set());
 
+/** The chat's picture failed to load this session, so it has none (or the number is offline). */
+export const avatarMissing = (chat: ChatRef) => missing().has(chatAvatarUrl(chat));
+
 /**
  * A group's or person's profile picture through the avatar proxy, loaded lazily. `fallback` shows
  * while the picture loads and when there is none; a miss is remembered for the session, so the

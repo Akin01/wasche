@@ -17,6 +17,7 @@ import PanelResizeHandle from '../PanelResizeHandle';
 import { groupTitle, personalTitle } from './format';
 import ChatTree from './ChatTree';
 import ChatDetail from './ChatDetail';
+import ChatAvatar, { avatarMissing } from './ChatAvatar';
 
 const EMPTY_BTN = 'btn-secondary h-8 px-3 text-xs font-medium rounded-lg cursor-pointer';
 
@@ -86,6 +87,19 @@ export default function ChatsView() {
             >
               <PanelLeftOpen size={15} />
             </button>
+            {/* The open chat's photo, only when it has one (no placeholder in a 44 px rail). */}
+            <Show when={selectedChat()}>
+              {(chat) => (
+                <Show when={!avatarMissing(chat())}>
+                  <ChatAvatar
+                    chat={chat()}
+                    size={28}
+                    fallback={null}
+                    class="border border-border-light"
+                  />
+                </Show>
+              )}
+            </Show>
             <span class="text-xs text-text-muted truncate max-h-60 py-1 [writing-mode:vertical-rl] rotate-180">
               {openTitle()}
             </span>
