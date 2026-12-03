@@ -1,5 +1,4 @@
 import { createMemo, For, Show } from 'solid-js';
-import { chatDetailError } from '../store';
 import type { GroupChatDetail, GroupParticipant } from '../types';
 import { MaskedPhone } from '../MaskedPhone';
 import { initials, phoneLabel, ROLE_BADGE, ROLE_LABEL } from './format';
@@ -8,6 +7,8 @@ import { initials, phoneLabel, ROLE_BADGE, ROLE_LABEL } from './format';
 export default function GroupChatMembers(props: {
   detail: GroupChatDetail | null;
   filter: string;
+  /** The details failed to load and nothing is cached. */
+  failed: boolean;
 }) {
   const name = (p: GroupParticipant) =>
     p.is_self
@@ -36,9 +37,7 @@ export default function GroupChatMembers(props: {
       when={props.detail}
       fallback={
         <p class="flex-1 py-10 text-center text-xs text-text-muted" role="status">
-          {chatDetailError()
-            ? 'Members are unavailable until the details load.'
-            : 'Loading members…'}
+          {props.failed ? 'Members are unavailable until the details load.' : 'Loading members…'}
         </p>
       }
     >
@@ -47,12 +46,12 @@ export default function GroupChatMembers(props: {
           {/* `isolate`: keeps hover transitions elsewhere from re-recording every row's paint. */}
           <div class="isolate flex-1 min-h-0 overflow-y-auto">
             <table class="w-full table-fixed text-left border-collapse">
-              <thead class="sticky top-0 z-10 bg-card max-[900px]:sr-only">
+              <thead class="sr-only">
                 <tr>
-                  <th class="px-5 py-2.5 text-[11px] font-bold uppercase tracking-wide text-text-muted border-b border-border">
+                  <th class="px-4 py-2.5 text-[11px] font-bold uppercase tracking-wide text-text-muted border-b border-border">
                     Member
                   </th>
-                  <th class="w-40 px-5 py-2.5 text-[11px] font-bold uppercase tracking-wide text-text-muted border-b border-border text-right">
+                  <th class="w-28 px-4 py-2.5 text-[11px] font-bold uppercase tracking-wide text-text-muted border-b border-border text-right">
                     Role
                   </th>
                 </tr>
@@ -62,7 +61,7 @@ export default function GroupChatMembers(props: {
                   each={shown()}
                   fallback={
                     <tr>
-                      <td colspan="2" class="px-5 py-10 text-center text-xs text-text-muted">
+                      <td colspan="2" class="px-4 py-10 text-center text-xs text-text-muted">
                         {detail().participants.length === 0
                           ? 'No members stored for this group yet.'
                           : `No members match “${props.filter.trim()}”.`}
@@ -77,7 +76,7 @@ export default function GroupChatMembers(props: {
                     const jidLine = !jidIsPhone(p) && (named || !!p.phone_number);
                     return (
                       <tr class="border-b border-border hover:bg-white/[0.02]">
-                        <td class="px-5 py-2.5 max-[900px]:px-3">
+                        <td class="px-4 py-2.5">
                           <div class="flex items-center gap-3 min-w-0">
                             <div
                               aria-hidden="true"
@@ -114,7 +113,7 @@ export default function GroupChatMembers(props: {
                             </div>
                           </div>
                         </td>
-                        <td class="w-40 px-5 py-2.5 max-[900px]:px-3 max-[900px]:w-28 text-right">
+                        <td class="w-28 px-4 py-2.5 text-right">
                           <div class="flex items-center justify-end gap-1.5 flex-wrap">
                             <Show when={p.is_self}>
                               <span class={ROLE_BADGE.you}>You</span>
@@ -131,7 +130,7 @@ export default function GroupChatMembers(props: {
               </tbody>
             </table>
           </div>
-          <div class="max-[900px]:hidden flex items-center justify-between gap-3 px-5 py-3 border-t border-border text-[11px] text-text-muted">
+          <div class="flex items-center justify-between gap-3 px-4 py-3 border-t border-border text-[11px] text-text-muted">
             <span class="tabular-nums">
               <Show when={props.filter.trim()}>
                 {shown().length} of {detail().participants.length} members

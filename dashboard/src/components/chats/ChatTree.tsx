@@ -1,37 +1,54 @@
-import { createEffect, createMemo, createSignal, For, Show, type Component } from 'solid-js';
+import {
+  createEffect,
+  createMemo,
+  createSignal,
+  createUniqueId,
+  For,
+  Show,
+  type Component
+} from 'solid-js';
 import {
   Building2,
   ChevronDown,
+  Columns2,
   Hash,
   Megaphone,
   PanelLeftClose,
+  Pin,
   RefreshCw,
   Search,
   Smartphone,
   User,
-  Users
+  Users,
+  X
 } from '../../icons';
 import {
   accounts,
   chatFilters,
+  chatKindOf,
+  chatPins,
   chatsLoaded,
   chatsRefreshing,
   chatTab,
   fetchChats,
+  focusedChat,
   groupChats,
+  isChatPinned,
+  openChat,
   personalChats,
   sameChat,
-  selectChat,
-  selectedChat,
   setChatFilters,
   switchChatTab,
-  switchView
+  switchView,
+  toggleChatPin,
+  type ChatRef
 } from '../store';
 import { getAccountStatusState, type Chat, type ChatKind, type GroupChat } from '../types';
 import { phoneText } from '../MaskedPhone';
 import Segmented from '../Segmented';
 import { groupTitle, listTime, personalTitle } from './format';
-import ChatAvatar from './ChatAvatar';
+import ChatAvatar, { avatarMissing } from './ChatAvatar';
+import { startChatDrag } from './chatDrag';
 
 const collapsedStorageKey = (kind: ChatKind) => `wasche_chat_tree_collapsed_${kind}`;
 
@@ -88,6 +105,115 @@ const ROW_CLASS =
 const INDENT = { 1: 'pl-2', 2: 'pl-6', 3: 'pl-11' } as const;
 const ICON_BTN =
   'w-7 h-7 p-0! rounded-md! flex items-center justify-center border-none! bg-transparent! text-text-muted! hover:text-text-main! hover:bg-[#2a3942]! disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-transparent! cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-accent/70';
+/** Row actions shown on hover or keyboard focus; the row's own keys reach the same actions. */
+const ROW_ACTION =
+  'w-6 h-6 p-0! shrink-0 rounded-md! flex items-center justify-center border-none! bg-transparent! hover:bg-white/10! cursor-pointer';
+const ROW_ACTION_IDLE = 'text-text-muted! hover:text-text-main!';
+/** Ctrl+click on Windows and Linux, Cmd+click on macOS: open in a new pane. */
+const wantsSplit = (e: MouseEvent | KeyboardEvent) => e.ctrlKey || e.metaKey;
+
+/** A chat's icon when it has no photo: communities, sub-groups, groups, people. */
+function ChatIcon(props: { chat: Chat; selected: boolean }) {
+  const icon = () =>
+    props.chat.kind === 'group' ? groupIcon(props.chat) : { icon: User, tone: 'text-text-muted' };
+  const Icon = icon().icon;
+  return <Icon size={13} class={`shrink-0 ${props.selected ? 'text-accent' : icon().tone}`} />;
+}
+
+/**
+ * Pinned chats of both kinds, in pin order, above the Groups / Personal switch. A pin whose chat
+ * is not in the lists (left, removed, account gone) stays saved but hidden until it returns.
+ */
+function PinnedChats() {
+  const headingId = createUniqueId();
+  const pins = createMemo(() => {
+    const out: { ref: ChatRef; chat: Chat }[] = [];
+    for (const ref of chatPins()) {
+      const list: Chat[] = chatKindOf(ref.jid) === 'group' ? groupChats() : personalChats();
+      const chat = list.find((c) => c.account_id === ref.accountId && c.jid === ref.jid);
+      if (chat) out.push({ ref, chat });
+    }
+    return out;
+  });
+  /** Kind glyphs only when both kinds are pinned; a missing photo already shows the kind. */
+  const mixedKinds = () => new Set(pins().map((p) => p.chat.kind)).size > 1;
+  const manyAccounts = () =>
+    accounts().length > 1 || new Set(pins().map((p) => p.ref.accountId)).size > 1;
+  const titleOf = (c: Chat) => (c.kind === 'group' ? groupTitle(c) : personalTitle(c));
+
+  return (
+    <Show when={pins().length > 0}>
+      <section aria-labelledby={headingId} class="mb-2 pb-2 border-b border-border">
+        <h2 id={headingId} class="px-2 mb-1 text-[11px] font-semibold text-text-muted">
+          Pinned
+        </h2>
+        <ul class="max-h-44 overflow-y-auto -mx-1 px-1 py-0.5 space-y-0.5">
+          <For each={pins()} keyed={(p) => chatKey(p.chat)}>
+            {(pin) => {
+              const selected = () => sameChat(pin().ref, focusedChat());
+              const open = (split: boolean) =>
+                openChat(pin().ref, { side: split ? 'right' : 'replace' });
+              return (
+                <li class="group relative">
+                  <button
+                    type="button"
+                    draggable="true"
+                    aria-current={selected() ? 'true' : undefined}
+                    aria-keyshortcuts="Control+Enter Meta+Enter"
+                    title={`${titleOf(pin().chat)}: Ctrl or Cmd+click to open in a new pane`}
+                    class={`w-full flex! items-center gap-2! h-10 min-[901px]:h-8 pl-2 pr-2 group-hover:pr-8 group-focus-within:pr-8 rounded-lg! border-none! text-[13px]! min-[901px]:text-xs! text-left cursor-pointer outline-none transition-colors! focus-visible:ring-2 focus-visible:ring-accent/70 ${
+                      selected()
+                        ? 'bg-[#2a3942]! text-text-main! font-semibold!'
+                        : 'bg-transparent! hover:bg-[#202c33]! text-[#d1d7db]! font-normal!'
+                    }`}
+                    onClick={(e) => open(wantsSplit(e))}
+                    onKeyDown={(e) => {
+                      if (e.key !== 'Enter' || !wantsSplit(e)) return;
+                      e.preventDefault();
+                      open(true);
+                    }}
+                    onDragStart={(e) => startChatDrag(e, pin().ref)}
+                  >
+                    <span class="w-5 h-5 shrink-0 flex items-center justify-center">
+                      <ChatAvatar
+                        chat={pin().ref}
+                        size={20}
+                        fallback={<ChatIcon chat={pin().chat} selected={selected()} />}
+                      />
+                    </span>
+                    <span class="flex-1 min-w-0 truncate">{titleOf(pin().chat)}</span>
+                    <Show when={mixedKinds() && !avatarMissing(pin().ref)}>
+                      <Show
+                        when={pin().chat.kind === 'group'}
+                        fallback={<User size={11} class="shrink-0 text-text-muted" />}
+                      >
+                        <Users size={11} class="shrink-0 text-text-muted" />
+                      </Show>
+                    </Show>
+                    <Show when={manyAccounts()}>
+                      <span class="max-w-[40%] truncate font-normal text-[11px] text-text-muted group-hover:hidden group-focus-within:hidden">
+                        {pin().ref.accountId}
+                      </span>
+                    </Show>
+                  </button>
+                  <button
+                    type="button"
+                    class={`${ROW_ACTION} ${ROW_ACTION_IDLE} absolute right-1 top-1/2 -translate-y-1/2 opacity-0 group-hover:opacity-100 focus-visible:opacity-100 outline-none focus-visible:ring-2 focus-visible:ring-accent/70`}
+                    aria-label={`Unpin ${titleOf(pin().chat)}`}
+                    title="Unpin"
+                    onClick={() => toggleChatPin(pin().ref)}
+                  >
+                    <X size={12} />
+                  </button>
+                </li>
+              );
+            }}
+          </For>
+        </ul>
+      </section>
+    </Show>
+  );
+}
 
 const KIND_TEXT = {
   group: {
@@ -248,7 +374,7 @@ export default function ChatTree(props: {
     r.account && r.account.count === 0 && !query().trim() && isOpen(r.key);
 
   const selectedKey = () => {
-    const sel = selectedChat();
+    const sel = focusedChat();
     return sel ? chatKey({ account_id: sel.accountId, jid: sel.jid }) : null;
   };
 
@@ -277,11 +403,14 @@ export default function ChatTree(props: {
     treeRef?.querySelector<HTMLElement>(`[data-key="${CSS.escape(key)}"]`)?.focus();
   };
 
-  const activate = (r: Row) => {
+  /** Opens a chat row (in a new pane with `split`) or toggles a branch. */
+  const activate = (r: Row, split = false) => {
     setFocusKey(r.key);
     if (r.chat) {
-      const ref = { accountId: r.chat.account_id, jid: r.chat.jid };
-      if (!sameChat(ref, selectedChat())) selectChat(ref);
+      openChat(
+        { accountId: r.chat.account_id, jid: r.chat.jid },
+        { side: split ? 'right' : 'replace' }
+      );
     } else toggle(r.key);
   };
 
@@ -312,7 +441,7 @@ export default function ChatTree(props: {
         break;
       case 'Enter':
       case ' ':
-        activate(r);
+        activate(r, wantsSplit(e));
         break;
       default:
         return;
@@ -329,6 +458,7 @@ export default function ChatTree(props: {
       aria-label="Chats by linked number"
       class={`card p-2.5 flex flex-col min-h-0 max-[900px]:bg-transparent! max-[900px]:border-none! max-[900px]:p-0 ${props.class ?? ''}`}
     >
+      <PinnedChats />
       <div class="flex items-center gap-1.5 mb-2">
         <Segmented
           mode="tabs"
@@ -437,6 +567,12 @@ export default function ChatTree(props: {
                       <li role="none">
                         <div
                           data-key={row().key}
+                          draggable={row().chat ? 'true' : undefined}
+                          aria-keyshortcuts={row().chat ? 'Control+Enter Meta+Enter' : undefined}
+                          onDragStart={(e) => {
+                            const c = row().chat;
+                            if (c) startChatDrag(e, { accountId: c.account_id, jid: c.jid });
+                          }}
                           role="treeitem"
                           aria-level={row().level}
                           aria-posinset={row().pos}
@@ -451,12 +587,12 @@ export default function ChatTree(props: {
                               ? `${groupTitle(row().chat as GroupChat)}: this number left the group (cached)`
                               : undefined
                           }
-                          class={`${ROW_CLASS} ${INDENT[row().level]} ${
+                          class={`group ${ROW_CLASS} ${INDENT[row().level]} ${
                             selected()
                               ? 'bg-[#2a3942] text-text-main font-semibold'
                               : `hover:bg-[#202c33] ${row().account ? 'font-semibold text-text-main' : 'text-[#d1d7db]'}`
                           } ${left() ? 'opacity-55 text-text-muted!' : ''} ${offline() ? 'opacity-60 text-text-muted!' : ''}`}
-                          onClick={() => activate(row())}
+                          onClick={(e) => activate(row(), wantsSplit(e))}
                           onKeyDown={(e) => handleKeyDown(e, row())}
                         >
                           <Show when={row().expandable}>
@@ -503,25 +639,14 @@ export default function ChatTree(props: {
                           <Show when={row().chat}>
                             {(c) => {
                               const ref = () => ({ accountId: c().account_id, jid: c().jid });
+                              const pinned = () => isChatPinned(ref());
                               return (
                                 <>
                                   <span class="w-5 h-5 shrink-0 flex items-center justify-center">
                                     <ChatAvatar
                                       chat={ref()}
                                       size={20}
-                                      fallback={(() => {
-                                        const chat = c();
-                                        const { icon: Icon, tone } =
-                                          chat.kind === 'group'
-                                            ? groupIcon(chat)
-                                            : { icon: User, tone: 'text-text-muted' };
-                                        return (
-                                          <Icon
-                                            size={13}
-                                            class={`shrink-0 ${selected() ? 'text-accent' : tone}`}
-                                          />
-                                        );
-                                      })()}
+                                      fallback={<ChatIcon chat={c()} selected={selected()} />}
                                     />
                                   </span>
                                   {(() => {
@@ -533,7 +658,7 @@ export default function ChatTree(props: {
                                         </span>
                                         <Show when={chat.participant_count !== null}>
                                           <span
-                                            class="font-normal tabular-nums text-[11px] text-text-muted"
+                                            class="font-normal tabular-nums text-[11px] text-text-muted group-hover:hidden group-focus-visible:hidden"
                                             title={`${chat.participant_count} members`}
                                           >
                                             {chat.participant_count}
@@ -549,7 +674,7 @@ export default function ChatTree(props: {
                                           {(t) => (
                                             <time
                                               datetime={new Date(t()).toISOString()}
-                                              class="font-normal tabular-nums text-[11px] text-text-muted whitespace-nowrap"
+                                              class="font-normal tabular-nums text-[11px] text-text-muted whitespace-nowrap group-hover:hidden group-focus-visible:hidden"
                                             >
                                               {listTime(t())}
                                             </time>
@@ -558,6 +683,35 @@ export default function ChatTree(props: {
                                       </>
                                     );
                                   })()}
+                                  {/* Mouse shortcuts; Ctrl+Enter splits and the header pins. */}
+                                  <span class="hidden group-hover:flex group-focus-visible:flex items-center gap-0.5 -mr-1 shrink-0">
+                                    <button
+                                      type="button"
+                                      tabindex={-1}
+                                      aria-hidden="true"
+                                      class={`${ROW_ACTION} ${ROW_ACTION_IDLE}`}
+                                      title="Open in a new pane (Ctrl or Cmd+click)"
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        activate(row(), true);
+                                      }}
+                                    >
+                                      <Columns2 size={13} />
+                                    </button>
+                                    <button
+                                      type="button"
+                                      tabindex={-1}
+                                      aria-hidden="true"
+                                      class={`${ROW_ACTION} ${pinned() ? 'text-accent!' : ROW_ACTION_IDLE}`}
+                                      title={pinned() ? 'Unpin' : 'Pin to the top of the list'}
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        toggleChatPin(ref());
+                                      }}
+                                    >
+                                      <Pin size={13} fill={pinned() ? 'currentColor' : 'none'} />
+                                    </button>
+                                  </span>
                                 </>
                               );
                             }}

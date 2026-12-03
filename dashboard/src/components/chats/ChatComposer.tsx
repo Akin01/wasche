@@ -1,4 +1,4 @@
-import { createSignal, For, onSettled, Show } from 'solid-js';
+import { createSignal, createUniqueId, For, onSettled, Show } from 'solid-js';
 import {
   Crop,
   FileText,
@@ -27,7 +27,6 @@ import {
 } from '../modals/shared';
 import { sendBlockMessage } from './format';
 
-const TEXTAREA_ID = 'chatComposerInput';
 const TOOL_BTN =
   'w-10 h-10 p-0! shrink-0 rounded-lg! flex items-center justify-center bg-[#202c33]! border! border-border-light! text-[#d1d7db]! hover:text-text-main! hover:bg-[#2a3942]! disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-accent/70';
 
@@ -56,12 +55,15 @@ export default function ChatComposer(props: {
   /** Hands the parent the function that stages dropped files; returns its unbind. */
   bindDrop?: (stage: (files: File[]) => void) => () => void;
 }) {
+  /** Each pane has its own composer; emoji insertion finds this one's textarea by id. */
+  const textareaId = createUniqueId();
   const [text, setText] = createSignal('');
   const [staged, setStaged] = createSignal<ModalAttachment[]>([]);
   const [sending, setSending] = createSignal(false);
   const [emojiOpen, setEmojiOpen] = createSignal(false);
-  const phoneQuery = window.matchMedia('(max-width: 639px)');
-  const [phone, setPhone] = createSignal(phoneQuery.matches);
+  /** Panes can be narrow on a wide screen: the composer goes compact by its own width. */
+  const [narrow, setNarrow] = createSignal(false);
+  const sizeObserver = new ResizeObserver(([entry]) => setNarrow(entry.contentRect.width < 560));
   let mediaInput: HTMLInputElement | undefined;
   let docInput: HTMLInputElement | undefined;
   let textarea: HTMLTextAreaElement | undefined;
@@ -75,12 +77,10 @@ export default function ChatComposer(props: {
     const onOutside = (e: MouseEvent) => {
       if (emojiWrap && !emojiWrap.contains(e.target as Node)) setEmojiOpen(false);
     };
-    const onViewport = () => setPhone(phoneQuery.matches);
     document.addEventListener('mousedown', onOutside);
-    phoneQuery.addEventListener('change', onViewport);
     return () => {
       document.removeEventListener('mousedown', onOutside);
-      phoneQuery.removeEventListener('change', onViewport);
+      sizeObserver.disconnect();
       unbindDrop?.();
       revoke(staged());
     };
@@ -181,8 +181,8 @@ export default function ChatComposer(props: {
   const placeholder = () =>
     staged().length > 0
       ? 'Optional caption…'
-      : phone()
-        ? `Message ${props.title}…`
+      : narrow()
+        ? 'Message…'
         : `Write a message to ${props.title} as ${props.chat.accountId}…`;
 
   return (
@@ -200,7 +200,10 @@ export default function ChatComposer(props: {
         </div>
       }
     >
-      <div class="border-t border-border bg-sidebar px-4 py-2.5 max-[900px]:px-3 flex flex-col gap-2.5">
+      <div
+        ref={(el) => sizeObserver.observe(el)}
+        class="@container border-t border-border bg-sidebar px-4 py-2.5 max-[900px]:px-3 flex flex-col gap-2.5"
+      >
         <input
           ref={mediaInput}
           type="file"
@@ -311,7 +314,7 @@ export default function ChatComposer(props: {
           </div>
         </Show>
 
-        <div class="flex items-end gap-2.5 max-sm:gap-2">
+        <div class="flex items-end gap-2.5 @max-[480px]:gap-2">
           <div class="relative max-sm:hidden" ref={emojiWrap}>
             <button
               type="button"
@@ -332,7 +335,7 @@ export default function ChatComposer(props: {
                         type="button"
                         class="w-8 h-8 p-0! flex items-center justify-center text-base! rounded-lg! border-none! bg-transparent! hover:bg-[#202c33]! cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-accent/70"
                         onClick={() => {
-                          insertToken(TEXTAREA_ID, text, setText, em);
+                          insertToken(textareaId, text, setText, em);
                           setEmojiOpen(false);
                         }}
                       >
@@ -364,7 +367,7 @@ export default function ChatComposer(props: {
           </button>
           <textarea
             ref={textarea}
-            id={TEXTAREA_ID}
+            id={textareaId}
             rows={1}
             aria-label={`Message to ${props.title}`}
             placeholder={placeholder()}
@@ -386,7 +389,7 @@ export default function ChatComposer(props: {
           />
           <button
             type="button"
-            class="btn-accent h-10! px-3.5! max-sm:w-10 max-sm:px-0! rounded-[10px]! text-xs! font-semibold! gap-1.5! shrink-0 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed outline-none focus-visible:ring-2 focus-visible:ring-accent/70"
+            class="btn-accent h-10! px-3.5! @max-[480px]:w-10 @max-[480px]:px-0! rounded-[10px]! text-xs! font-semibold! gap-1.5! shrink-0 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed outline-none focus-visible:ring-2 focus-visible:ring-accent/70"
             disabled={!canSend()}
             aria-label={sending() ? 'Sending' : `Send to ${props.title}`}
             onClick={send}
@@ -394,7 +397,7 @@ export default function ChatComposer(props: {
             <Show when={sending()} fallback={<Send size={15} />}>
               <RefreshCw size={15} class="animate-spin" />
             </Show>
-            <span class="max-sm:hidden">{sending() ? 'Sending…' : 'Send'}</span>
+            <span class="@max-[480px]:hidden">{sending() ? 'Sending…' : 'Send'}</span>
           </button>
         </div>
       </div>

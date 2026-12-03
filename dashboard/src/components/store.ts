@@ -1,4 +1,4 @@
-import { createSignal } from 'solid-js';
+import { createSignal, type Accessor } from 'solid-js';
 import { phoneText } from './MaskedPhone';
 import { sendBlockMessage } from './chats/format';
 import type {
@@ -1350,23 +1350,37 @@ export const sameChat = (a: ChatRef | null, b: ChatRef | null) =>
 /** Group JIDs end in `@g.us`; every other chat on the page is with one person. */
 export const chatKindOf = (jid: string): ChatKind => (jid.endsWith('@g.us') ? 'group' : 'personal');
 
-/** Where the Chats page is: the shown tab and that tab's open chat. */
+/** Identity of a chat for maps and keyed lists. */
+export const chatKey = (ref: ChatRef) => `${ref.accountId}\n${ref.jid}`;
+
+const isChatRef = (v: unknown): v is ChatRef =>
+  !!v &&
+  typeof (v as ChatRef).accountId === 'string' &&
+  typeof (v as ChatRef).jid === 'string' &&
+  !!(v as ChatRef).accountId &&
+  !!(v as ChatRef).jid;
+
+/** Where the Chats page is: the shown list and the focused pane's chat. */
 export interface ChatsLocation {
   kind: ChatKind;
   chat: ChatRef | null;
 }
 
 /**
- * Reads `/chats?kind=…&account=…&jid=…`. An open chat's JID decides its tab, so a URL cannot put
- * a group under Personal; without a chat, `kind` names the tab (Groups when absent or unknown).
+ * Reads `/chats?kind=…&account=…&jid=…`: `kind` names the shown list (when absent or unknown,
+ * the chat's own kind, else Groups); `account` and `jid` name the focused pane's chat.
  */
 export function chatsLocationFromUrl(): ChatsLocation {
   if (typeof window === 'undefined') return { kind: 'group', chat: null };
   const params = new URLSearchParams(window.location.search);
   const accountId = params.get('account');
   const jid = params.get('jid');
-  if (accountId && jid) return { kind: chatKindOf(jid), chat: { accountId, jid } };
-  return { kind: params.get('kind') === 'personal' ? 'personal' : 'group', chat: null };
+  const chat = accountId && jid ? { accountId, jid } : null;
+  const kind = params.get('kind');
+  return {
+    kind: kind === 'group' || kind === 'personal' ? kind : chat ? chatKindOf(chat.jid) : 'group',
+    chat
+  };
 }
 
 const chatApi = (ref: ChatRef) =>
@@ -1400,47 +1414,11 @@ export const [personalChats, setPersonalChats] = createSignal<PersonalChat[]>([]
 /** False until the first list request settles, so the view can tell "loading" from "none". */
 export const [chatsLoaded, setChatsLoaded] = createSignal(false);
 export const [chatsRefreshing, setChatsRefreshing] = createSignal(false);
-
-/**
- * The shown tab and each tab's open chat, so switching tabs and back lands on the same chat.
- * Signals only reflect a write after the next flush; these plain copies answer synchronous reads.
- */
-const initialChats: ChatsLocation =
-  typeof window !== 'undefined' && window.location.pathname.startsWith('/chats')
-    ? chatsLocationFromUrl()
-    : { kind: 'group', chat: null };
-let tabNow: ChatKind = initialChats.kind;
-let openByTab: Record<ChatKind, ChatRef | null> = { group: null, personal: null };
-openByTab[initialChats.kind] = initialChats.chat;
-
-const [chatTab, setChatTab] = createSignal<ChatKind>(tabNow);
-const [openChats, setOpenChats] = createSignal(openByTab);
-/** The shown tab: Groups or Personal. */
-export { chatTab };
-/** The open chat of the shown tab. */
-export const selectedChat = () => openChats()[chatTab()];
-/** Each tab's list filter, kept while the other tab is shown. */
+/** Each list's filter, kept while the other list is shown. */
 export const [chatFilters, setChatFilters] = createSignal<Record<ChatKind, string>>({
   group: '',
   personal: ''
 });
-
-export const [chatDetail, setChatDetail] = createSignal<ChatDetail | null>(null);
-export const [chatDetailLoading, setChatDetailLoading] = createSignal(false);
-/** Set when the details could not be loaded and nothing is cached. */
-export const [chatDetailError, setChatDetailError] = createSignal<string | null>(null);
-/** The open chat's loaded messages, oldest first. */
-export const [chatMessages, setChatMessages] = createSignal<ChatMessage[]>([]);
-/** More stored messages exist before the oldest loaded one. */
-export const [chatHasMore, setChatHasMore] = createSignal(false);
-/** False until the newest page of the open chat arrived. */
-export const [chatMessagesLoaded, setChatMessagesLoaded] = createSignal(false);
-export const [chatOlderLoading, setChatOlderLoading] = createSignal(false);
-export const [historySync, setHistorySync] = createSignal<HistorySyncState>({ status: 'idle' });
-
-/** The chat whose details and messages are loaded; answers for any other chat are dropped. */
-let loadedChat: ChatRef | null = null;
-const isLoaded = (ref: ChatRef) => sameChat(ref, loadedChat);
 
 const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
@@ -1459,6 +1437,495 @@ function mergeMessages(current: ChatMessage[], incoming: ChatMessage[]): ChatMes
   }
   if (!added) return current;
   return [...byId.values()].sort((a, b) => a.timestamp_ms - b.timestamp_ms || a.id - b.id);
+}
+
+async function fetchMessagePage(
+  ref: ChatRef,
+  query: { before?: number; after?: number; limit?: number }
+): Promise<ChatMessagePage | null> {
+  const params = new URLSearchParams({ limit: String(query.limit ?? MESSAGE_PAGE) });
+  if (query.before !== undefined) params.set('before', String(query.before));
+  if (query.after !== undefined) params.set('after', String(query.after));
+  const res = await fetch(`${chatApi(ref)}/messages?${params}`);
+  if (!res.ok) return null;
+  const data = await readJsonBody<Partial<ChatMessagePage>>(res);
+  return {
+    messages: data.messages || [],
+    has_more: !!data.has_more,
+    history_sync: data.history_sync ?? null
+  };
+}
+
+/**
+ * One open chat's loaded state: details, messages and history sync. Each pane owns one; once the
+ * pane closes or shows another chat the session is closed and answers that arrive later are
+ * dropped, so a response never lands in another pane.
+ */
+export interface ChatSession {
+  readonly ref: ChatRef;
+  readonly detail: Accessor<ChatDetail | null>;
+  readonly detailLoading: Accessor<boolean>;
+  /** Set when the details could not be loaded and nothing is cached. */
+  readonly detailError: Accessor<string | null>;
+  /** Loaded messages, oldest first. */
+  readonly messages: Accessor<ChatMessage[]>;
+  /** More stored messages exist before the oldest loaded one. */
+  readonly hasMore: Accessor<boolean>;
+  /** False until the newest page arrived. */
+  readonly messagesLoaded: Accessor<boolean>;
+  readonly olderLoading: Accessor<boolean>;
+  readonly historySync: Accessor<HistorySyncState>;
+  /** Details (group metadata and members, or the person's contact info); `refresh` asks WhatsApp. */
+  fetchDetail(refresh?: boolean): Promise<void>;
+  /** Pages one step back through the stored history. */
+  loadOlder(): Promise<void>;
+  /** Appends messages newer than the newest loaded one (live events and sent rows). */
+  pollMessages(): Promise<void>;
+  /** Asks the linked phone for older messages (on-demand history sync). */
+  requestHistorySync(): Promise<void>;
+  /** The background poll: new rows, a pending history sync, and the account's connection. */
+  tick(): Promise<void>;
+  close(): void;
+}
+
+/** Opens a session and starts loading the chat's details and newest messages. */
+function createChatSession(ref: ChatRef): ChatSession {
+  let alive = true;
+  /** Signal reads lag writes until the flush, so scroll bursts are deduplicated with a plain flag. */
+  let olderInFlight = false;
+  const [detail, setDetail] = createSignal<ChatDetail | null>(null);
+  const [detailLoading, setDetailLoading] = createSignal(false);
+  const [detailError, setDetailError] = createSignal<string | null>(null);
+  const [messages, setMessages] = createSignal<ChatMessage[]>([]);
+  const [hasMore, setHasMore] = createSignal(false);
+  const [messagesLoaded, setMessagesLoaded] = createSignal(false);
+  const [olderLoading, setOlderLoading] = createSignal(false);
+  const [historySync, setHistorySync] = createSignal<HistorySyncState>({ status: 'idle' });
+
+  async function fetchDetail(refresh = false) {
+    setDetailLoading(true);
+    try {
+      const res = await fetch(`${chatApi(ref)}${refresh ? '?refresh=1' : ''}`);
+      const data = await readJsonBody<ChatDetail & { error: string }>(res);
+      if (!alive) return;
+      if (res.ok) {
+        const loaded = data as ChatDetail;
+        setDetail(loaded);
+        setDetailError(null);
+        if (refresh && loaded.kind === 'group' && loaded.fetch_error) {
+          showToast(`Showing cached details: ${loaded.fetch_error}`, 'error');
+        }
+      } else if (detail() && refresh) {
+        showToast(`Could not refresh the chat: ${data.error || `HTTP ${res.status}`}`, 'error');
+      } else {
+        setDetailError(data.error || `HTTP ${res.status}`);
+      }
+    } catch (e: unknown) {
+      if (!alive) return;
+      if (detail()) showToast(`Could not refresh the chat: ${errorText(e)}`, 'error');
+      else setDetailError(errorText(e));
+    } finally {
+      if (alive) setDetailLoading(false);
+    }
+  }
+
+  /** Replaces the loaded messages with the newest page. */
+  async function loadNewest() {
+    try {
+      const page = await fetchMessagePage(ref, {});
+      if (!page || !alive) return;
+      setMessages(mergeMessages([], page.messages));
+      setHasMore(page.has_more);
+    } catch (e: unknown) {
+      console.error('Error fetching chat messages', e);
+    } finally {
+      if (alive) setMessagesLoaded(true);
+    }
+  }
+
+  async function loadOlder() {
+    const oldest = messages()[0];
+    if (!oldest || olderInFlight) return;
+    olderInFlight = true;
+    setOlderLoading(true);
+    try {
+      // One past the oldest timestamp, so rows sharing its millisecond are not skipped; the merge
+      // drops the repeats.
+      const page = await fetchMessagePage(ref, { before: oldest.timestamp_ms + 1 });
+      if (!page || !alive) return;
+      setMessages((prev) => mergeMessages(prev, page.messages));
+      setHasMore(page.has_more);
+    } catch (e: unknown) {
+      if (alive) showToast(`Could not load older messages: ${errorText(e)}`, 'error');
+    } finally {
+      olderInFlight = false;
+      if (alive) setOlderLoading(false);
+    }
+  }
+
+  async function pollMessages() {
+    const current = messages();
+    const newest = current[current.length - 1];
+    if (!newest) return loadNewest();
+    try {
+      const page = await fetchMessagePage(ref, { after: newest.timestamp_ms - 1, limit: 200 });
+      if (!page || !alive) return;
+      const merged = mergeMessages(messages(), page.messages);
+      if (merged.length !== messages().length) setMessages(merged);
+    } catch (e: unknown) {
+      console.error('Error polling chat messages', e);
+    }
+  }
+
+  /** While a history sync is pending: checks whether the phone answered and shows what it sent. */
+  async function pollHistorySync() {
+    const sync = historySync();
+    if (sync.status !== 'waiting') return;
+    try {
+      const page = await fetchMessagePage(ref, { before: sync.anchorMs, limit: 1 });
+      if (!page || !alive || historySync() !== sync) return;
+      const answer = page.history_sync;
+      if (answer?.answered_at_ms == null) {
+        if (Date.now() - sync.since > HISTORY_SYNC_TIMEOUT_MS)
+          setHistorySync({ status: 'timeout' });
+        return;
+      }
+      if (answer.received === 0) {
+        setHistorySync({ status: 'empty', reason: answer.status });
+        return;
+      }
+      // The chat pane loads the delivered page when it sees `delivered`, keeping its place.
+      setHasMore(page.messages.length > 0);
+      setHistorySync({ status: 'delivered', received: answer.received });
+    } catch (e: unknown) {
+      console.error('Error polling history sync', e);
+    }
+  }
+
+  async function requestHistorySync() {
+    setHistorySync({ status: 'requesting' });
+    try {
+      const res = await fetch(`${chatApi(ref)}/history/sync`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ count: MESSAGE_PAGE })
+      });
+      const data = await readJsonBody<{
+        anchor_timestamp_ms: number;
+        error: string;
+        code: string;
+      }>(res);
+      if (!alive) return;
+      if (res.ok) {
+        setHistorySync({
+          status: 'waiting',
+          anchorMs: data.anchor_timestamp_ms ?? messages()[0]?.timestamp_ms ?? Date.now(),
+          since: Date.now()
+        });
+      } else if (data.code === 'no_anchor') {
+        setHistorySync({ status: 'no_anchor' });
+      } else if (data.code === 'offline') {
+        setHistorySync({ status: 'offline' });
+      } else {
+        setHistorySync({ status: 'error', message: data.error || `HTTP ${res.status}` });
+      }
+    } catch (e: unknown) {
+      if (alive) setHistorySync({ status: 'error', message: errorText(e) });
+    }
+  }
+
+  async function tick() {
+    await Promise.all([pollMessages(), pollHistorySync()]);
+    // The account connected or dropped since the details loaded: its send state changed.
+    const loaded = detail();
+    if (!alive || !loaded) return;
+    const account = accounts().find((a) => a.account_id === ref.accountId);
+    const connected = !!account && getAccountStatusState(account.status) === 'Connected';
+    if (connected !== loaded.connected) await fetchDetail();
+  }
+
+  fetchDetail();
+  loadNewest();
+
+  return {
+    ref,
+    detail,
+    detailLoading,
+    detailError,
+    messages,
+    hasMore,
+    messagesLoaded,
+    olderLoading,
+    historySync,
+    fetchDetail,
+    loadOlder,
+    pollMessages,
+    requestHistorySync,
+    tick,
+    close: () => {
+      alive = false;
+    }
+  };
+}
+
+/** One pane of the Chats page. `id` stays while the pane moves on to other chats. */
+export interface ChatPane {
+  id: number;
+  session: ChatSession;
+}
+
+export const MAX_CHAT_PANES = 3;
+const PANES_KEY = 'wasche_chat_panes';
+const PINS_KEY = 'wasche_chat_pins';
+
+// Signals only reflect a write after the next flush; these plain copies answer synchronous reads.
+let panesNow: ChatPane[] = [];
+let focusedNow: number | null = null;
+let listShownNow = false;
+let tabNow: ChatKind =
+  typeof window !== 'undefined' && window.location.pathname.startsWith('/chats')
+    ? chatsLocationFromUrl().kind
+    : 'group';
+let nextPaneId = 1;
+/** How many panes fit side by side in the content area; the page sets it as it resizes. */
+let paneRoom = 1;
+/** Panes restored from this browser tab's last visit, dropped if the lists lack their chat. */
+let unverifiedSessions = new Set<ChatSession>();
+
+const [chatPanes, setChatPanes] = createSignal<ChatPane[]>([]);
+const [focusedPaneId, setFocusedPaneId] = createSignal<number | null>(null);
+const [chatTab, setChatTab] = createSignal<ChatKind>(tabNow);
+const [chatListShown, setChatListShown] = createSignal(false);
+/** Open panes, left to right. */
+export { chatPanes };
+/** The pane that list clicks open chats in. */
+export { focusedPaneId };
+/** The shown list: Groups or Personal. */
+export { chatTab };
+/** At 900 px and below, the list shows instead of the focused pane. */
+export { chatListShown };
+export const focusedChat = (): ChatRef | null =>
+  chatPanes().find((p) => p.id === focusedPaneId())?.session.ref ?? null;
+
+/** Publishes the panes and keeps them for a reload of this browser tab. */
+function commitPanes(panes: ChatPane[], focused: number | null) {
+  panesNow = panes;
+  focusedNow = focused;
+  setChatPanes(panes);
+  setFocusedPaneId(focused);
+  try {
+    sessionStorage.setItem(
+      PANES_KEY,
+      JSON.stringify({
+        chats: panes.map((p) => ({ accountId: p.session.ref.accountId, jid: p.session.ref.jid })),
+        focused: Math.max(
+          0,
+          panes.findIndex((p) => p.id === focused)
+        )
+      })
+    );
+  } catch {}
+}
+
+function setListShown(shown: boolean) {
+  listShownNow = shown;
+  setChatListShown(shown);
+}
+
+const newPane = (ref: ChatRef): ChatPane => ({ id: nextPaneId++, session: createChatSession(ref) });
+const paneOf = (ref: ChatRef) => panesNow.find((p) => sameChat(p.session.ref, ref));
+
+if (typeof window !== 'undefined') {
+  try {
+    const saved = JSON.parse(sessionStorage.getItem(PANES_KEY) || 'null');
+    const refs: ChatRef[] = [];
+    for (const r of Array.isArray(saved?.chats) ? saved.chats : []) {
+      if (isChatRef(r) && !refs.some((x) => sameChat(x, r))) refs.push(r);
+    }
+    const panes = refs.slice(0, MAX_CHAT_PANES).map(newPane);
+    unverifiedSessions = new Set(panes.map((p) => p.session));
+    const focused = Number.isInteger(saved?.focused) ? panes[saved.focused] : undefined;
+    commitPanes(panes, (focused ?? panes[0])?.id ?? null);
+  } catch {}
+}
+
+/** The page reports how many panes of the minimum width its content area holds. */
+export function setChatPaneRoom(room: number) {
+  paneRoom = Math.max(1, room);
+}
+
+/** Another pane can open beside the others: under the cap, and the content area has room. */
+export const canSplitChats = () => panesNow.length < MAX_CHAT_PANES && panesNow.length < paneRoom;
+
+/** The Chats page URL: the shown list and the focused pane's chat (none while the list shows). */
+export function currentChatsPath() {
+  const params = new URLSearchParams({ kind: tabNow });
+  const pane = listShownNow ? undefined : panesNow.find((p) => p.id === focusedNow);
+  if (pane) {
+    params.set('account', pane.session.ref.accountId);
+    params.set('jid', pane.session.ref.jid);
+  }
+  return `/chats?${params}`;
+}
+
+/**
+ * Adds a history entry for the page. `fromList` marks a chat opened while the list showed in its
+ * place (phones, or no chat open yet): Back to list then steps back to that entry.
+ */
+function pushChatsUrl(fromList: boolean) {
+  if (typeof window === 'undefined') return;
+  const path = currentChatsPath();
+  if (window.location.pathname + window.location.search !== path) {
+    window.history.pushState({ view: 'chats', fromList }, '', path);
+  }
+}
+
+/** Keeps the URL on the focused chat without a history entry (focus moves, panes close). */
+function replaceChatsUrl() {
+  if (typeof window === 'undefined' || view() !== 'chats') return;
+  const path = currentChatsPath();
+  if (window.location.pathname + window.location.search !== path) {
+    window.history.replaceState({ ...window.history.state, view: 'chats' }, '', path);
+  }
+}
+
+/** Where `openChat` puts a chat. */
+export interface ChatPlacement {
+  /** The pane to show it in or beside; the focused pane when absent. */
+  paneId?: number;
+  /** `replace` shows it in that pane; `left` and `right` open a new pane on that side. */
+  side?: 'replace' | 'left' | 'right';
+}
+
+/**
+ * Opens a chat and focuses its pane. A chat already open in a pane only focuses that pane. A new
+ * pane needs room: with three open it does nothing but say so, and where the content area is too
+ * narrow for another pane the chat replaces the target pane's instead.
+ */
+export function openChat(ref: ChatRef, place: ChatPlacement = {}, pushHistory = true) {
+  const open = paneOf(ref);
+  const anchor = panesNow.find((p) => p.id === (place.paneId ?? focusedNow)) ?? panesNow[0];
+  let side = place.side ?? 'replace';
+  if (!open && anchor && side !== 'replace') {
+    if (panesNow.length >= MAX_CHAT_PANES) {
+      showToast('Close a pane to open another chat', 'info');
+      return;
+    }
+    if (!canSplitChats()) side = 'replace';
+  }
+  let panes = panesNow;
+  let focus: number;
+  if (open) {
+    focus = open.id;
+  } else if (!anchor) {
+    const pane = newPane(ref);
+    panes = [pane];
+    focus = pane.id;
+  } else if (side === 'replace') {
+    anchor.session.close();
+    const pane = { id: anchor.id, session: createChatSession(ref) };
+    panes = panes.map((p) => (p === anchor ? pane : p));
+    focus = pane.id;
+  } else {
+    const pane = newPane(ref);
+    const at = panes.indexOf(anchor) + (side === 'right' ? 1 : 0);
+    panes = [...panes.slice(0, at), pane, ...panes.slice(at)];
+    focus = pane.id;
+  }
+  // Read before the list hides: an entry left from the list view is one Back can return to.
+  const fromList = listShownNow || panesNow.length === 0;
+  setListShown(false);
+  commitPanes(panes, focus);
+  if (pushHistory) pushChatsUrl(fromList);
+}
+
+/** Makes a pane the one list clicks open chats in. */
+export function focusChatPane(id: number) {
+  if (id === focusedNow || !panesNow.some((p) => p.id === id)) return;
+  commitPanes(panesNow, id);
+  replaceChatsUrl();
+}
+
+/** Closes a pane; closing the focused one focuses its left neighbour (else the next). */
+export function closeChatPane(id: number) {
+  const at = panesNow.findIndex((p) => p.id === id);
+  if (at < 0) return;
+  panesNow[at].session.close();
+  const panes = panesNow.filter((p) => p.id !== id);
+  const focus = focusedNow === id ? (panes[Math.max(0, at - 1)]?.id ?? null) : focusedNow;
+  commitPanes(panes, focus);
+  replaceChatsUrl();
+}
+
+/** At 900 px and below: shows the list in place of the open chat (its Back button). */
+export function showChatList() {
+  setListShown(true);
+  pushChatsUrl(false);
+}
+
+/** Switches between the Groups and Personal lists; the open panes stay. */
+export function switchChatTab(kind: ChatKind) {
+  if (kind === tabNow) return;
+  tabNow = kind;
+  setChatTab(kind);
+  pushChatsUrl(false);
+}
+
+/** Applies a URL (page load, Back and Forward): the shown list, and focuses or opens its chat. */
+export function showChatsLocation(loc: ChatsLocation) {
+  tabNow = loc.kind;
+  setChatTab(loc.kind);
+  if (loc.chat) openChat(loc.chat, {}, false);
+  else setListShown(true);
+}
+
+/** Drops restored panes whose chat the loaded lists no longer have. */
+function dropUnlistedPanes(chats: Chat[]) {
+  if (unverifiedSessions.size === 0) return;
+  const listed = new Set(chats.map((c) => chatKey({ accountId: c.account_id, jid: c.jid })));
+  const gone = panesNow.filter(
+    (p) => unverifiedSessions.has(p.session) && !listed.has(chatKey(p.session.ref))
+  );
+  unverifiedSessions = new Set();
+  if (gone.length === 0) return;
+  for (const p of gone) p.session.close();
+  const panes = panesNow.filter((p) => !gone.includes(p));
+  commitPanes(panes, panes.some((p) => p.id === focusedNow) ? focusedNow : (panes[0]?.id ?? null));
+  replaceChatsUrl();
+}
+
+// ── Pinned chats: kept in this browser, in pin order ──
+
+function readPins(): ChatRef[] {
+  if (typeof window === 'undefined') return [];
+  try {
+    const raw = JSON.parse(localStorage.getItem(PINS_KEY) || '[]');
+    const pins: ChatRef[] = [];
+    for (const r of Array.isArray(raw) ? raw : []) {
+      if (isChatRef(r) && !pins.some((p) => sameChat(p, r))) {
+        pins.push({ accountId: r.accountId, jid: r.jid });
+      }
+    }
+    return pins;
+  } catch {
+    return [];
+  }
+}
+
+let pinsNow = readPins();
+const [chatPins, setChatPins] = createSignal<ChatRef[]>(pinsNow);
+/** Pinned chats in pin order, listed or not. */
+export { chatPins };
+export const isChatPinned = (ref: ChatRef) => chatPins().some((p) => sameChat(p, ref));
+
+export function toggleChatPin(ref: ChatRef) {
+  pinsNow = pinsNow.some((p) => sameChat(p, ref))
+    ? pinsNow.filter((p) => !sameChat(p, ref))
+    : [...pinsNow, { accountId: ref.accountId, jid: ref.jid }];
+  setChatPins(pinsNow);
+  try {
+    localStorage.setItem(PINS_KEY, JSON.stringify(pinsNow));
+  } catch {}
 }
 
 /**
@@ -1487,6 +1954,7 @@ export async function fetchChats(refresh = false) {
     }
     if (JSON.stringify(groups) !== JSON.stringify(groupChats())) setGroupChats(groups);
     if (JSON.stringify(personal) !== JSON.stringify(personalChats())) setPersonalChats(personal);
+    dropUnlistedPanes(data.chats || []);
     for (const err of data.refresh_errors || []) {
       showToast(`Could not refresh ${err.account_id}: ${err.error}`, 'error');
     }
@@ -1499,227 +1967,6 @@ export async function fetchChats(refresh = false) {
   }
 }
 
-/**
- * Shows a tab with a chat open in it (page load, Back and Forward use the URL's), loading the
- * chat's details and newest messages unless they are loaded already.
- */
-export function showChatsLocation(loc: ChatsLocation) {
-  tabNow = loc.kind;
-  openByTab = { ...openByTab, [loc.kind]: loc.chat };
-  setChatTab(loc.kind);
-  setOpenChats(openByTab);
-  const ref = loc.chat;
-  if (sameChat(ref, loadedChat) || (!ref && !loadedChat)) return;
-  loadedChat = ref;
-  setChatDetail(null);
-  setChatDetailError(null);
-  setChatMessages([]);
-  setChatHasMore(false);
-  setChatMessagesLoaded(false);
-  setHistorySync({ status: 'idle' });
-  if (ref) {
-    fetchChatDetail(ref);
-    loadChatMessages(ref);
-  }
-}
-
-/** The Chats page URL of the shown tab and its open chat. */
-export function currentChatsPath() {
-  const chat = openByTab[tabNow];
-  const params = new URLSearchParams({ kind: tabNow });
-  if (chat) {
-    params.set('account', chat.accountId);
-    params.set('jid', chat.jid);
-  }
-  return `/chats?${params}`;
-}
-
-/** Adds a history entry for the shown tab and chat; `fromList` marks a chat opened from the list. */
-function pushChatsUrl(fromList: boolean) {
-  if (typeof window === 'undefined') return;
-  const path = currentChatsPath();
-  if (window.location.pathname + window.location.search !== path) {
-    window.history.pushState({ view: 'chats', fromList }, '', path);
-  }
-}
-
-/** Opens a chat in its own tab, or closes the shown tab's chat with `null`. */
-export function selectChat(ref: ChatRef | null, pushHistory = true) {
-  showChatsLocation({ kind: ref ? chatKindOf(ref.jid) : tabNow, chat: ref });
-  if (pushHistory) pushChatsUrl(!!ref);
-}
-
-/** Switches between Groups and Personal; each tab reopens the chat it had open. */
-export function switchChatTab(kind: ChatKind) {
-  if (kind === tabNow) return;
-  showChatsLocation({ kind, chat: openByTab[kind] });
-  pushChatsUrl(false);
-}
-
-/** Details (group metadata and members, or the person's contact info); `refresh` asks WhatsApp. */
-export async function fetchChatDetail(ref: ChatRef, refresh = false) {
-  setChatDetailLoading(true);
-  try {
-    const res = await fetch(`${chatApi(ref)}${refresh ? '?refresh=1' : ''}`);
-    const data = await readJsonBody<ChatDetail & { error: string }>(res);
-    if (!isLoaded(ref)) return;
-    if (res.ok) {
-      const detail = data as ChatDetail;
-      setChatDetail(detail);
-      setChatDetailError(null);
-      if (refresh && detail.kind === 'group' && detail.fetch_error) {
-        showToast(`Showing cached details: ${detail.fetch_error}`, 'error');
-      }
-    } else if (chatDetail() && refresh) {
-      showToast(`Could not refresh the chat: ${data.error || `HTTP ${res.status}`}`, 'error');
-    } else {
-      setChatDetailError(data.error || `HTTP ${res.status}`);
-    }
-  } catch (e: unknown) {
-    if (!isLoaded(ref)) return;
-    if (chatDetail()) showToast(`Could not refresh the chat: ${errorText(e)}`, 'error');
-    else setChatDetailError(errorText(e));
-  } finally {
-    if (isLoaded(ref)) setChatDetailLoading(false);
-  }
-}
-
-async function fetchMessagePage(
-  ref: ChatRef,
-  query: { before?: number; after?: number; limit?: number }
-): Promise<ChatMessagePage | null> {
-  const params = new URLSearchParams({ limit: String(query.limit ?? MESSAGE_PAGE) });
-  if (query.before !== undefined) params.set('before', String(query.before));
-  if (query.after !== undefined) params.set('after', String(query.after));
-  const res = await fetch(`${chatApi(ref)}/messages?${params}`);
-  if (!res.ok) return null;
-  const data = await readJsonBody<Partial<ChatMessagePage>>(res);
-  return {
-    messages: data.messages || [],
-    has_more: !!data.has_more,
-    history_sync: data.history_sync ?? null
-  };
-}
-
-/** Replaces the loaded messages with the newest page. */
-export async function loadChatMessages(ref: ChatRef) {
-  try {
-    const page = await fetchMessagePage(ref, {});
-    if (!page || !isLoaded(ref)) return;
-    setChatMessages(mergeMessages([], page.messages));
-    setChatHasMore(page.has_more);
-  } catch (e: unknown) {
-    console.error('Error fetching chat messages', e);
-  } finally {
-    if (isLoaded(ref)) setChatMessagesLoaded(true);
-  }
-}
-
-/** Signal reads lag writes until the flush, so scroll bursts are deduplicated with a plain flag. */
-let olderLoadInFlight = false;
-
-/** Pages one step back through the stored history. */
-export async function loadOlderChatMessages() {
-  const ref = loadedChat;
-  const oldest = chatMessages()[0];
-  if (!ref || !oldest || olderLoadInFlight) return;
-  olderLoadInFlight = true;
-  setChatOlderLoading(true);
-  try {
-    // One past the oldest timestamp, so rows sharing its millisecond are not skipped; the merge
-    // drops the repeats.
-    const page = await fetchMessagePage(ref, { before: oldest.timestamp_ms + 1 });
-    if (!page || !isLoaded(ref)) return;
-    setChatMessages((prev) => mergeMessages(prev, page.messages));
-    setChatHasMore(page.has_more);
-  } catch (e: unknown) {
-    showToast(`Could not load older messages: ${errorText(e)}`, 'error');
-  } finally {
-    olderLoadInFlight = false;
-    setChatOlderLoading(false);
-  }
-}
-
-/** Appends messages newer than the newest loaded one (live events and sent rows). */
-export async function pollChatMessages() {
-  const ref = loadedChat;
-  if (!ref) return;
-  const current = chatMessages();
-  const newest = current[current.length - 1];
-  if (!newest) return loadChatMessages(ref);
-  try {
-    const page = await fetchMessagePage(ref, {
-      after: newest.timestamp_ms - 1,
-      limit: 200
-    });
-    if (!page || !isLoaded(ref)) return;
-    const merged = mergeMessages(chatMessages(), page.messages);
-    if (merged.length !== chatMessages().length) setChatMessages(merged);
-  } catch (e: unknown) {
-    console.error('Error polling chat messages', e);
-  }
-}
-
-/** While a history sync is pending: checks whether the phone answered and shows what it sent. */
-async function pollHistorySync() {
-  const ref = loadedChat;
-  const sync = historySync();
-  if (!ref || sync.status !== 'waiting') return;
-  try {
-    const page = await fetchMessagePage(ref, { before: sync.anchorMs, limit: 1 });
-    if (!page || !isLoaded(ref) || historySync() !== sync) return;
-    const answer = page.history_sync;
-    if (answer?.answered_at_ms == null) {
-      if (Date.now() - sync.since > HISTORY_SYNC_TIMEOUT_MS) setHistorySync({ status: 'timeout' });
-      return;
-    }
-    if (answer.received === 0) {
-      setHistorySync({ status: 'empty', reason: answer.status });
-      return;
-    }
-    // The chat pane loads the delivered page when it sees `delivered`, keeping its place.
-    setChatHasMore(page.messages.length > 0);
-    setHistorySync({ status: 'delivered', received: answer.received });
-  } catch (e: unknown) {
-    console.error('Error polling history sync', e);
-  }
-}
-
-/** Asks the linked phone for older messages of the open chat (on-demand history sync). */
-export async function requestChatHistorySync() {
-  const ref = loadedChat;
-  if (!ref) return;
-  setHistorySync({ status: 'requesting' });
-  try {
-    const res = await fetch(`${chatApi(ref)}/history/sync`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ count: MESSAGE_PAGE })
-    });
-    const data = await readJsonBody<{
-      anchor_timestamp_ms: number;
-      error: string;
-      code: string;
-    }>(res);
-    if (!isLoaded(ref)) return;
-    if (res.ok) {
-      setHistorySync({
-        status: 'waiting',
-        anchorMs: data.anchor_timestamp_ms ?? chatMessages()[0]?.timestamp_ms ?? Date.now(),
-        since: Date.now()
-      });
-    } else if (data.code === 'no_anchor') {
-      setHistorySync({ status: 'no_anchor' });
-    } else if (data.code === 'offline') {
-      setHistorySync({ status: 'offline' });
-    } else {
-      setHistorySync({ status: 'error', message: data.error || `HTTP ${res.status}` });
-    }
-  } catch (e: unknown) {
-    if (isLoaded(ref)) setHistorySync({ status: 'error', message: errorText(e) });
-  }
-}
-
 /** Sends to the chat from its linked number; true when WhatsApp accepted it. */
 export async function sendChatMessage(
   ref: ChatRef,
@@ -1729,7 +1976,7 @@ export async function sendChatMessage(
   try {
     const { res, data } = await postMessageSend(ref.jid, ref.accountId, message, attachments);
     if (res.ok && data.success !== false) {
-      if (isLoaded(ref)) await pollChatMessages();
+      await paneOf(ref)?.session.pollMessages();
       return true;
     }
     const reason: ChatSendBlockReason | undefined =
@@ -1741,7 +1988,7 @@ export async function sendChatMessage(
     if (reason) {
       showToast(sendBlockMessage(reason, ref.accountId), 'error');
       // The block reason changed since the details were loaded.
-      if (isLoaded(ref)) fetchChatDetail(ref);
+      paneOf(ref)?.session.fetchDetail();
     } else {
       showToast(`Could not send the message: ${data.error || `HTTP ${res.status}`}`, 'error');
     }
@@ -1751,17 +1998,9 @@ export async function sendChatMessage(
   return false;
 }
 
-/** The Chats page's share of the poll: both lists, then new rows of the open chat. */
+/** The Chats page's share of the poll: both lists, then every open pane. */
 async function pollChats() {
-  const ref = loadedChat;
-  await Promise.all([fetchChats(), pollChatMessages(), pollHistorySync()]);
-  // The account connected or dropped since the details loaded: its send state changed.
-  const detail = chatDetail();
-  if (ref && detail && isLoaded(ref)) {
-    const account = accounts().find((a) => a.account_id === ref.accountId);
-    const connected = !!account && getAccountStatusState(account.status) === 'Connected';
-    if (connected !== detail.connected) await fetchChatDetail(ref);
-  }
+  await Promise.all([fetchChats(), ...panesNow.map((p) => p.session.tick())]);
 }
 
 /** Opens the Contacts page on every account, searching for `query` within `groupId` (or all). */

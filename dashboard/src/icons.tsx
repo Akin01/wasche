@@ -1520,3 +1520,22 @@ export const User = createIcon([
   ['path', { d: 'M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2', key: '975kel' }],
   ['circle', { cx: '12', cy: '7', r: '4', key: '17ys0d' }]
 ]);
+export const Pin = createIcon([
+  ['path', { d: 'M12 17v5', key: 'bb1du9' }],
+  [
+    'path',
+    {
+      d: 'M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z',
+      key: '1nkz8b'
+    }
+  ]
+]);
+export const Columns2 = createIcon([
+  ['rect', { width: '18', height: '18', x: '3', y: '3', rx: '2', key: 'afitv7' }],
+  ['path', { d: 'M12 3v18', key: '108xh3' }]
+]);
+export const Info = createIcon([
+  ['circle', { cx: '12', cy: '12', r: '10', key: '1mglay' }],
+  ['path', { d: 'M12 16v-4', key: '1dtifu' }],
+  ['path', { d: 'M12 8h.01', key: 'e9boi3' }]
+]);

@@ -1,18 +1,18 @@
-import { Show } from 'solid-js';
-import { chatDetailError } from '../store';
+import { createUniqueId, Show } from 'solid-js';
 import type { GroupChatDetail } from '../types';
 import { MaskedPhone } from '../MaskedPhone';
 import { formatDateTime, formatDisappearing, phoneLabel, ROLE_LABEL } from './format';
 import { INFO_CARD, INFO_CARD_TITLE, InfoRows } from './InfoRows';
 
-/** Description, metadata and settings of the open group. */
-export default function GroupChatInfo(props: { detail: GroupChatDetail | null }) {
+/** Description, metadata and settings of the open group; `failed`: details failed, none cached. */
+export default function GroupChatInfo(props: { detail: GroupChatDetail | null; failed: boolean }) {
+  const id = createUniqueId();
   return (
     <Show
       when={props.detail}
       fallback={
         <p class="py-10 text-center text-xs text-text-muted" role="status">
-          {chatDetailError()
+          {props.failed
             ? 'Group details are unavailable until they load.'
             : 'Loading group details…'}
         </p>
@@ -23,9 +23,9 @@ export default function GroupChatInfo(props: { detail: GroupChatDetail | null })
           name ||
           (phone ? <MaskedPhone value={phoneLabel(phone)} /> : jid ? jid.split('@')[0] : null);
         return (
-          <div class="grid gap-4 p-5 max-[900px]:p-3 sm:grid-cols-2 content-start">
-            <section class={`${INFO_CARD} sm:col-span-2`} aria-labelledby="gc-info-description">
-              <h3 id="gc-info-description" class={INFO_CARD_TITLE}>
+          <div class="grid gap-3 p-4 content-start">
+            <section class={INFO_CARD} aria-labelledby={`${id}-description`}>
+              <h3 id={`${id}-description`} class={INFO_CARD_TITLE}>
                 Group description
               </h3>
               <Show
@@ -48,8 +48,8 @@ export default function GroupChatInfo(props: { detail: GroupChatDetail | null })
               </Show>
             </section>
 
-            <section class={INFO_CARD} aria-labelledby="gc-info-metadata">
-              <h3 id="gc-info-metadata" class={INFO_CARD_TITLE}>
+            <section class={INFO_CARD} aria-labelledby={`${id}-metadata`}>
+              <h3 id={`${id}-metadata`} class={INFO_CARD_TITLE}>
                 Group metadata
               </h3>
               <InfoRows
@@ -69,8 +69,8 @@ export default function GroupChatInfo(props: { detail: GroupChatDetail | null })
               />
             </section>
 
-            <section class={INFO_CARD} aria-labelledby="gc-info-settings">
-              <h3 id="gc-info-settings" class={INFO_CARD_TITLE}>
+            <section class={INFO_CARD} aria-labelledby={`${id}-settings`}>
+              <h3 id={`${id}-settings`} class={INFO_CARD_TITLE}>
                 Settings &amp; role
               </h3>
               <InfoRows
@@ -92,7 +92,7 @@ export default function GroupChatInfo(props: { detail: GroupChatDetail | null })
 
             <Show when={d().metadata_fetched_at}>
               {(t) => (
-                <p class="sm:col-span-2 text-[11px] text-text-muted">
+                <p class="text-[11px] text-text-muted">
                   Details fetched {formatDateTime(t())}
                   {d().connected ? '' : ' · number offline, showing cached details'}
                 </p>

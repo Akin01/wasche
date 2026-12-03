@@ -23,17 +23,12 @@ import {
 } from '../../icons';
 import {
   accounts,
+  chatKey,
   chatKindOf,
-  chatHasMore,
   chatMediaUrl,
-  chatMessages,
-  chatMessagesLoaded,
-  chatOlderLoading,
-  historySync,
-  loadOlderChatMessages,
-  requestChatHistorySync,
   showToast,
-  type ChatRef
+  type ChatRef,
+  type ChatSession
 } from '../store';
 import { getAccountStatusState, type ChatMessage, type LinkPreview } from '../types';
 import { MaskedPhone, phoneText } from '../MaskedPhone';
@@ -459,7 +454,8 @@ function MessageRow(props: {
  * Stored history of the open chat, newest at the bottom. Scrolling to the top pages back through
  * the local archive; once it runs out, "Sync from phone" asks the linked phone for older messages.
  */
-export default function ChatMessages(props: { chat: ChatRef }) {
+export default function ChatMessages(props: { session: ChatSession }) {
+  const chat = () => props.session.ref;
   let scroller: HTMLDivElement | undefined;
   /** Follow new rows only while the reader is at the bottom. */
   let atBottom = true;
@@ -492,7 +488,7 @@ export default function ChatMessages(props: { chat: ChatRef }) {
     if (!scroller) return;
     const prevHeight = scroller.scrollHeight;
     const prevTop = scroller.scrollTop;
-    await loadOlderChatMessages();
+    await props.session.loadOlder();
     // Keep the rows on screen where they were once the older page lands above them.
     requestAnimationFrame(() => {
       if (scroller) scroller.scrollTop = scroller.scrollHeight - prevHeight + prevTop;
@@ -519,7 +515,7 @@ export default function ChatMessages(props: { chat: ChatRef }) {
     try {
       let row = find();
       // At most 40 pages (2000 messages) back, so a reply to an unstored message stops.
-      for (let page = 0; !row && chatHasMore() && page < 40; page++) {
+      for (let page = 0; !row && props.session.hasMore() && page < 40; page++) {
         await loadOlder();
         await nextFrame();
         await nextFrame();
@@ -541,45 +537,47 @@ export default function ChatMessages(props: { chat: ChatRef }) {
   };
 
   /** Reactions show on the message they react to, not as rows of their own. */
-  const visibleMessages = createMemo(() => chatMessages().filter((m) => m.kind !== 'reaction'));
-  const reactions = createMemo(() => reactionsByMessage(chatMessages()));
+  const visibleMessages = createMemo(() =>
+    props.session.messages().filter((m) => m.kind !== 'reaction')
+  );
+  const reactions = createMemo(() => reactionsByMessage(props.session.messages()));
 
   const [viewing, setViewing] = createSignal<ChatMessage | null>(null);
   const actions: RowActions = {
     get chat() {
-      return props.chat;
+      return chat();
     },
     get group() {
-      return chatKindOf(props.chat.jid) === 'group';
+      return chatKindOf(chat().jid) === 'group';
     },
     openMedia: setViewing,
     jumpTo
   };
 
   const onScroll = () => {
-    if (!scroller || pinnedChat !== `${props.chat.accountId}\n${props.chat.jid}`) return;
+    if (!scroller || pinnedChat !== chatKey(chat())) return;
     // A pin's scroll event can arrive after a preview grew the rows: it is not the reader leaving.
     atBottom =
       scroller.scrollTop === pinnedTop ||
       scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 80;
-    if (scroller.scrollTop >= 48 || chatOlderLoading()) return;
-    if (chatHasMore()) {
+    if (scroller.scrollTop >= 48 || props.session.olderLoading()) return;
+    if (props.session.hasMore()) {
       loadOlder();
     } else if (autoSync()) {
       // Past the stored history: ask the phone, as long as it keeps sending pages.
-      requestChatHistorySync();
+      props.session.requestHistorySync();
     }
   };
 
   /** Scrolling past the archive asks the phone again only after a page that may have more. */
   const autoSync = () => {
-    const s = historySync().status;
+    const s = props.session.historySync().status;
     return accountOnline() && (s === 'idle' || s === 'delivered');
   };
 
   // The phone's page landed: show it above the rows, keeping the reader's place.
   createEffect(
-    () => historySync(),
+    () => props.session.historySync(),
     (s) => {
       if (s.status === 'delivered') loadOlder();
     }
@@ -588,11 +586,9 @@ export default function ChatMessages(props: { chat: ChatRef }) {
   /** Changes when another chat opens or a newer message arrives, not when older pages load. */
   const newest = createMemo(
     () => {
-      const list = chatMessages();
+      const list = props.session.messages();
       const last = list[list.length - 1];
-      return last
-        ? { chat: `${props.chat.accountId}\n${props.chat.jid}`, id: last.id, mine: last.from_me }
-        : null;
+      return last ? { chat: chatKey(chat()), id: last.id, mine: last.from_me } : null;
     },
     { equals: (a, b) => a?.chat === b?.chat && a?.id === b?.id }
   );
@@ -610,23 +606,23 @@ export default function ChatMessages(props: { chat: ChatRef }) {
   });
 
   const accountOnline = () => {
-    const account = accounts().find((a) => a.account_id === props.chat.accountId);
+    const account = accounts().find((a) => a.account_id === chat().accountId);
     return !!account && getAccountStatusState(account.status) === 'Connected';
   };
   const syncBusy = () => {
-    const s = historySync().status;
+    const s = props.session.historySync().status;
     return s === 'requesting' || s === 'waiting';
   };
   const syncNote = () => {
-    const s = historySync();
+    const s = props.session.historySync();
     if (!accountOnline() && s.status === 'idle') {
-      return `${props.chat.accountId} is offline. Connect it to sync history from the phone.`;
+      return `${chat().accountId} is offline. Connect it to sync history from the phone.`;
     }
     switch (s.status) {
       case 'no_anchor':
         return 'History can be synced once the first new message of this chat is stored.';
       case 'offline':
-        return `${props.chat.accountId} is offline. Connect it to sync history from the phone.`;
+        return `${chat().accountId} is offline. Connect it to sync history from the phone.`;
       case 'timeout':
         return "The phone hasn't answered. Keep WhatsApp open on the phone and try again.";
       case 'delivered':
@@ -651,11 +647,11 @@ export default function ChatMessages(props: { chat: ChatRef }) {
       ref={scroller}
       onScroll={onScroll}
       class="isolate flex-1 min-h-0 overflow-y-auto bg-bg px-6 py-2.5 max-[900px]:px-3"
-      aria-busy={chatMessagesLoaded() ? 'false' : 'true'}
+      aria-busy={props.session.messagesLoaded() ? 'false' : 'true'}
     >
       <div ref={content} class="min-h-full flex flex-col">
         <Show
-          when={chatMessagesLoaded()}
+          when={props.session.messagesLoaded()}
           fallback={
             <p class="py-10 text-center text-xs text-text-muted" role="status">
               Loading messages…
@@ -663,7 +659,7 @@ export default function ChatMessages(props: { chat: ChatRef }) {
           }
         >
           <Show
-            when={chatMessages().length > 0}
+            when={props.session.messages().length > 0}
             fallback={
               <div class="flex-1 min-h-48 flex items-center justify-center py-10">
                 <div class="max-w-xs text-center space-y-2">
@@ -686,15 +682,15 @@ export default function ChatMessages(props: { chat: ChatRef }) {
                   <button
                     type="button"
                     class="h-6 px-1.5! gap-1! border-none! bg-transparent! text-[11px]! font-bold! text-[#d1d7db]! hover:text-text-main! disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer rounded-md! outline-none focus-visible:ring-2 focus-visible:ring-accent/70"
-                    disabled={!chatHasMore() || chatOlderLoading()}
+                    disabled={!props.session.hasMore() || props.session.olderLoading()}
                     title={
-                      chatHasMore()
+                      props.session.hasMore()
                         ? 'Load older stored messages'
                         : 'Every stored message is loaded; sync from the phone for older ones'
                     }
                     onClick={loadOlder}
                   >
-                    <Show when={chatOlderLoading()} fallback={<ArrowUp size={11} />}>
+                    <Show when={props.session.olderLoading()} fallback={<ArrowUp size={11} />}>
                       <RefreshCw size={11} class="animate-spin" />
                     </Show>
                     Load older
@@ -707,12 +703,12 @@ export default function ChatMessages(props: { chat: ChatRef }) {
                     class="h-6 px-1.5! gap-1! border-none! bg-transparent! text-[11px]! font-bold! text-info! hover:text-[#7fd0f2]! disabled:opacity-70 disabled:cursor-not-allowed cursor-pointer rounded-md! outline-none focus-visible:ring-2 focus-visible:ring-accent/70"
                     disabled={syncBusy() || !accountOnline()}
                     title="Ask the linked phone for older messages of this chat"
-                    onClick={requestChatHistorySync}
+                    onClick={() => props.session.requestHistorySync()}
                   >
                     <RefreshCw size={11} class={syncBusy() ? 'animate-spin' : ''} />
-                    {historySync().status === 'waiting'
+                    {props.session.historySync().status === 'waiting'
                       ? 'Requested, waiting for phone…'
-                      : historySync().status === 'requesting'
+                      : props.session.historySync().status === 'requesting'
                         ? 'Requesting…'
                         : 'Sync from phone'}
                   </button>
@@ -720,7 +716,8 @@ export default function ChatMessages(props: { chat: ChatRef }) {
                 <p
                   role="status"
                   class={`max-w-md text-center text-[11px] leading-4 ${
-                    historySync().status === 'error' || historySync().status === 'offline'
+                    props.session.historySync().status === 'error' ||
+                    props.session.historySync().status === 'offline'
                       ? 'text-danger'
                       : 'text-text-muted'
                   }`}
@@ -765,7 +762,7 @@ export default function ChatMessages(props: { chat: ChatRef }) {
         </Show>
       </div>
       <ChatMediaViewer
-        chat={props.chat}
+        chat={chat()}
         message={viewing()}
         sender={(() => {
           const m = viewing();

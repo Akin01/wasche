@@ -1,16 +1,26 @@
-import { createSignal, Match, Show, Switch } from 'solid-js';
-import { AlertTriangle, ArrowLeft, FileUp, RefreshCw, Search, User } from '../../icons';
+import { createSignal, createUniqueId, Show } from 'solid-js';
 import {
-  chatDetail,
-  chatDetailError,
-  chatDetailLoading,
+  AlertTriangle,
+  ArrowLeft,
+  FileUp,
+  Info,
+  Pin,
+  RefreshCw,
+  Search,
+  User,
+  X
+} from '../../icons';
+import {
   chatKindOf,
-  fetchChatDetail,
+  closeChatPane,
+  focusChatPane,
   groupChats,
+  isChatPinned,
+  openChat,
   personalChats,
-  pollChatMessages,
-  selectChat,
-  type ChatRef
+  showChatList,
+  toggleChatPin,
+  type ChatPane
 } from '../store';
 import type { GroupChatDetail, PersonalChatDetail } from '../types';
 import { MaskedPhone } from '../MaskedPhone';
@@ -22,19 +32,45 @@ import GroupChatMembers from './GroupChatMembers';
 import GroupChatInfo from './GroupChatInfo';
 import PersonalChatInfo from './PersonalChatInfo';
 import ChatAvatar from './ChatAvatar';
+import { carriesChat, ChatDropOverlay, createChatDrop } from './chatDrag';
 
-type Tab = 'chat' | 'members' | 'info';
-
-const HEADER_ICON_BTN =
-  'w-10 h-10 p-0! shrink-0 rounded-lg! flex items-center justify-center bg-[#202c33]! border! border-border-light! text-[#d1d7db]! hover:text-text-main! hover:bg-[#2a3942]! disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-accent/70';
+/** Icon buttons of the pane header: 32 px beside the title, 40 px touch targets on phones. */
+const PANE_BTN =
+  'w-8 h-8 max-[900px]:w-10 max-[900px]:h-10 p-0! shrink-0 rounded-lg! flex items-center justify-center border-none! bg-transparent! text-text-muted! hover:text-text-main! hover:bg-[#2a3942]! aria-pressed:text-accent! aria-pressed:bg-[#202c33]! aria-expanded:text-accent! aria-expanded:bg-[#202c33]! disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-transparent! cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-accent/70';
 
 /**
- * The open chat: header, tabs (groups: Chat / Members / Info, people: Chat / Info) and the
- * composer. Switching chats keeps the tab, except Members, which only groups have.
+ * One chat pane: a one-row header (Pin, Refresh, Info, Close pane), the messages and the
+ * composer. Info opens a drawer over this pane only: members and group info, or the person's
+ * contact info. Chats dragged from the list drop here to replace this chat or to split beside it.
  */
-export default function ChatDetail(props: { chat: ChatRef; class?: string }) {
-  const [tab, setTab] = createSignal<Tab>('chat');
+export default function ChatDetail(props: {
+  pane: ChatPane;
+  focused: boolean;
+  /** More than one pane is open: the focused one gets a ring, and each a Close pane button. */
+  multiple: boolean;
+  class?: string;
+}) {
+  const session = () => props.pane.session;
+  const chat = () => props.pane.session.ref;
+  const drawerId = createUniqueId();
+  const [infoOpen, setInfoOpen] = createSignal(false);
+  /** The drawer's content mounts on first open and stays, so reopening is instant. */
+  const [infoUsed, setInfoUsed] = createSignal(false);
+  const [infoTab, setInfoTab] = createSignal<'members' | 'info'>('members');
   const [memberFilter, setMemberFilter] = createSignal('');
+  let section: HTMLElement | undefined;
+  let infoBtn: HTMLButtonElement | undefined;
+  let drawer: HTMLElement | undefined;
+
+  const openInfo = () => {
+    setInfoUsed(true);
+    setInfoOpen(true);
+    requestAnimationFrame(() => drawer?.focus({ preventScroll: true }));
+  };
+  const closeInfo = () => {
+    setInfoOpen(false);
+    infoBtn?.focus();
+  };
 
   // Files dragged over the chat: the composer stages them on drop. The depth counter keeps the
   // overlay up while the pointer crosses child elements, which each fire enter/leave.
@@ -42,21 +78,23 @@ export default function ChatDetail(props: { chat: ChatRef; class?: string }) {
   let dragDepth = 0;
   const [dragging, setDragging] = createSignal(false);
   const carriesFiles = (e: DragEvent) => !!e.dataTransfer?.types.includes('Files');
-  const canDrop = () => !!stageDrop && !detail()?.send_block_reason;
+  const canDrop = () => !!stageDrop && !detail()?.send_block_reason && !infoOpen();
   const endDrag = () => {
     dragDepth = 0;
     setDragging(false);
   };
 
-  const isGroup = () => chatKindOf(props.chat.jid) === 'group';
-  const shownTab = (): Tab => (tab() === 'members' && !isGroup() ? 'chat' : tab());
-  const isThisChat = (c: { account_id: string; jid: string }) =>
-    c.jid === props.chat.jid && c.account_id === props.chat.accountId;
+  const chatDrop = createChatDrop({
+    el: () => section,
+    splittable: true,
+    onDrop: (ref, zone) => openChat(ref, { paneId: props.pane.id, side: zone })
+  });
 
-  const detail = () => {
-    const d = chatDetail();
-    return d && isThisChat(d) ? d : null;
-  };
+  const isGroup = () => chatKindOf(chat().jid) === 'group';
+  const isThisChat = (c: { account_id: string; jid: string }) =>
+    c.jid === chat().jid && c.account_id === chat().accountId;
+
+  const detail = () => session().detail();
   const groupDetail = (): GroupChatDetail | null => {
     const d = detail();
     return d?.kind === 'group' ? d : null;
@@ -72,11 +110,11 @@ export default function ChatDetail(props: { chat: ChatRef; class?: string }) {
   /** The person's number: from the list or details, else the user part of a phone-number JID. */
   const phone = () =>
     personalSummary()?.phone_number ??
-    (props.chat.jid.endsWith('@s.whatsapp.net') ? `+${props.chat.jid.split('@')[0]}` : null);
+    (chat().jid.endsWith('@s.whatsapp.net') ? `+${chat().jid.split('@')[0]}` : null);
   const title = () => {
     if (isGroup()) {
       const g = groupSummary();
-      return g ? groupTitle(g) : props.chat.jid;
+      return g ? groupTitle(g) : chat().jid;
     }
     return personalTitle({ name: personalSummary()?.name ?? null, phone_number: phone() });
   };
@@ -84,16 +122,19 @@ export default function ChatDetail(props: { chat: ChatRef; class?: string }) {
     groupDetail()?.participants.length ?? groupSummary()?.participant_count ?? null;
   const connected = () => detail()?.connected ?? true;
   const role = () => groupSummary()?.self_role;
+  const pinned = () => isChatPinned(chat());
+  const loading = () => session().detailLoading();
+  const infoLabel = () => (isGroup() ? 'Group info' : 'Contact info');
 
   const refresh = () => {
-    fetchChatDetail(props.chat, true);
-    pollChatMessages();
+    session().fetchDetail(true);
+    session().pollMessages();
   };
 
   const back = () => {
     // Opened from the list: going back keeps browser history in step.
     if (window.history.state?.fromList) window.history.back();
-    else selectChat(null);
+    else showChatList();
   };
 
   const parent = () => {
@@ -104,30 +145,32 @@ export default function ChatDetail(props: { chat: ChatRef; class?: string }) {
     return { jid, name: d.parent_subject || (listed ? groupTitle(listed) : jid), listed: !!listed };
   };
 
-  const memberSearch = (cls: string) => (
-    <div class={`search-input-wrap min-w-0 ${cls}`}>
-      <Search size={14} class="search-icon" />
-      <input
-        type="search"
-        placeholder="Filter members by name or number"
-        aria-label="Filter members"
-        class="search-input w-full!"
-        value={memberFilter()}
-        onInput={(e) => setMemberFilter(e.currentTarget.value)}
-      />
-    </div>
-  );
+  const onKeyDown = (e: KeyboardEvent) => {
+    if (e.key !== 'Escape' || !infoOpen() || e.defaultPrevented) return;
+    // A search field's Escape clears it first.
+    const t = e.target;
+    if (t instanceof HTMLInputElement && t.type === 'search' && t.value) return;
+    e.preventDefault();
+    closeInfo();
+  };
 
   return (
     <section
+      ref={section}
       aria-label={title()}
-      class={`card flex flex-col min-h-0 overflow-hidden ${props.class ?? ''}`}
+      class={`card relative flex flex-col min-h-0 overflow-hidden ${
+        props.multiple && props.focused ? 'border-accent/60!' : ''
+      } ${props.class ?? ''}`}
+      onPointerDown={() => focusChatPane(props.pane.id)}
+      onFocusIn={() => focusChatPane(props.pane.id)}
+      onKeyDown={onKeyDown}
+      {...chatDrop.handlers}
     >
-      {/* Header */}
-      <div class="flex items-center gap-3 px-5 py-3.5 max-[900px]:px-3 max-[900px]:py-3 border-b border-border">
+      {/* Header: one row */}
+      <div class="flex items-center gap-2.5 pl-4 pr-2.5 py-2.5 max-[900px]:px-3 border-b border-border">
         <button
           type="button"
-          class={`${HEADER_ICON_BTN} min-[901px]:hidden!`}
+          class={`${PANE_BTN} min-[901px]:hidden!`}
           aria-label="Back to chats"
           title="Back to chats"
           onClick={back}
@@ -137,15 +180,15 @@ export default function ChatDetail(props: { chat: ChatRef; class?: string }) {
         <div class="max-[900px]:hidden">
           {/* Initials when the chat has no picture; a person known only by number gets an icon. */}
           <ChatAvatar
-            chat={props.chat}
-            size={40}
+            chat={chat()}
+            size={36}
             class="border border-border-light"
             fallback={
               <div
                 aria-hidden="true"
-                class="w-10 h-10 shrink-0 rounded-full bg-[#202c33] border border-border-light flex items-center justify-center text-xs font-bold text-accent"
+                class="w-9 h-9 shrink-0 rounded-full bg-[#202c33] border border-border-light flex items-center justify-center text-[11px] font-bold text-accent"
               >
-                <Show when={isGroup() || personalSummary()?.name} fallback={<User size={18} />}>
+                <Show when={isGroup() || personalSummary()?.name} fallback={<User size={16} />}>
                   {initials(title())}
                 </Show>
               </div>
@@ -154,7 +197,7 @@ export default function ChatDetail(props: { chat: ChatRef; class?: string }) {
         </div>
         <div class="flex-1 min-w-0">
           <div class="flex items-center gap-2 min-w-0">
-            <h2 class="text-base max-[900px]:text-[15px] font-bold text-text-main truncate leading-[22px]">
+            <h2 class="text-sm max-[900px]:text-[15px] font-bold text-text-main truncate leading-5">
               {title()}
             </h2>
             <Show when={role() === 'admin' || role() === 'superadmin'}>
@@ -167,17 +210,17 @@ export default function ChatDetail(props: { chat: ChatRef; class?: string }) {
               <span class={`${ROLE_BADGE.offline} shrink-0`}>Offline</span>
             </Show>
           </div>
-          <p class="text-[11px] leading-[14px] text-text-muted truncate mt-[3px] tabular-nums">
-            {props.chat.accountId}
+          <p class="text-[11px] leading-[14px] text-text-muted truncate mt-0.5 tabular-nums">
+            {chat().accountId}
             <Show
               when={isGroup()}
               fallback={
                 <Show
                   when={phone()}
                   fallback={
-                    <span class="max-[900px]:hidden" title={props.chat.jid}>
+                    <span class="max-[900px]:hidden" title={chat().jid}>
                       {' · '}
-                      <span class="font-mono">{props.chat.jid}</span>
+                      <span class="font-mono">{chat().jid}</span>
                     </span>
                   }
                 >
@@ -194,81 +237,72 @@ export default function ChatDetail(props: { chat: ChatRef; class?: string }) {
                 {' · '}
                 {memberCount()} member{memberCount() === 1 ? '' : 's'}
               </Show>
-              <span class="max-[900px]:hidden" title={props.chat.jid}>
+              <span class="max-[900px]:hidden" title={chat().jid}>
                 {' · '}
-                <span class="font-mono">{props.chat.jid}</span>
+                <span class="font-mono">{chat().jid}</span>
               </span>
             </Show>
           </p>
         </div>
-        <button
-          type="button"
-          class={`${HEADER_ICON_BTN} min-[901px]:w-auto! min-[901px]:h-8! min-[901px]:px-2.5! min-[901px]:gap-1.5! min-[901px]:text-xs! min-[901px]:font-semibold! min-[901px]:text-text-main!`}
-          aria-label={isGroup() ? 'Refresh group details' : 'Refresh chat'}
-          title={
-            connected()
-              ? 'Fetch the latest details and messages'
-              : `${props.chat.accountId} is offline; showing cached details`
-          }
-          disabled={!connected() || chatDetailLoading()}
-          onClick={refresh}
-        >
-          <RefreshCw size={13} class={chatDetailLoading() ? 'animate-spin' : ''} />
-          <span class="max-[900px]:hidden">Refresh</span>
-        </button>
-      </div>
-
-      {/* Tabs */}
-      <div class="flex items-center justify-between gap-3 px-5 py-2.5 max-[900px]:px-3 bg-sidebar border-b border-border">
-        <Segmented
-          mode="tabs"
-          size="md"
-          label={isGroup() ? 'Group chat sections' : 'Chat sections'}
-          class="max-sm:flex-1 max-sm:*:flex-1"
-          options={
-            isGroup()
-              ? [
-                  { value: 'chat' as const, label: 'Chat' },
-                  {
-                    value: 'members' as const,
-                    label: memberCount() !== null ? `Members (${memberCount()})` : 'Members'
-                  },
-                  { value: 'info' as const, label: 'Info' }
-                ]
-              : [
-                  { value: 'chat' as const, label: 'Chat' },
-                  { value: 'info' as const, label: 'Info' }
-                ]
-          }
-          value={shownTab()}
-          onChange={setTab}
-        />
-        <Switch>
-          <Match when={shownTab() === 'members'}>
-            <div class="max-[900px]:hidden min-w-0">{memberSearch('w-56')}</div>
-          </Match>
-          <Match when={shownTab() === 'info' && parent()}>
-            {(p) => (
-              <button
-                type="button"
-                class="max-sm:hidden! p-0! border-none! bg-transparent! text-[11px]! font-bold! text-info! hover:underline disabled:no-underline disabled:cursor-not-allowed truncate cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-accent/70 rounded"
-                disabled={!p().listed}
-                title={p().listed ? 'Open the community' : undefined}
-                onClick={() => selectChat({ accountId: props.chat.accountId, jid: p().jid })}
-              >
-                Community: {p().name}
-              </button>
-            )}
-          </Match>
-        </Switch>
+        <div class="flex items-center gap-0.5 shrink-0">
+          <button
+            type="button"
+            class={PANE_BTN}
+            aria-label="Pin chat"
+            aria-pressed={pinned() ? 'true' : 'false'}
+            title={
+              pinned() ? 'Unpin from the top of the chat list' : 'Pin to the top of the chat list'
+            }
+            onClick={() => toggleChatPin(chat())}
+          >
+            <Pin size={15} fill={pinned() ? 'currentColor' : 'none'} />
+          </button>
+          <button
+            type="button"
+            class={PANE_BTN}
+            aria-label={isGroup() ? 'Refresh group details' : 'Refresh chat'}
+            title={
+              connected()
+                ? 'Fetch the latest details and messages'
+                : `${chat().accountId} is offline; showing cached details`
+            }
+            disabled={!connected() || loading()}
+            onClick={refresh}
+          >
+            <RefreshCw size={15} class={loading() ? 'animate-spin' : ''} />
+          </button>
+          <button
+            ref={infoBtn}
+            type="button"
+            class={PANE_BTN}
+            aria-label={infoLabel()}
+            aria-expanded={infoOpen() ? 'true' : 'false'}
+            aria-controls={drawerId}
+            title={infoOpen() ? `Close ${infoLabel().toLowerCase()}` : infoLabel()}
+            onClick={() => (infoOpen() ? closeInfo() : openInfo())}
+          >
+            <Info size={16} />
+          </button>
+          <Show when={props.multiple}>
+            <button
+              type="button"
+              class={`${PANE_BTN} max-[900px]:hidden!`}
+              aria-label="Close pane"
+              title="Close this pane"
+              onClick={() => closeChatPane(props.pane.id)}
+            >
+              <X size={16} />
+            </button>
+          </Show>
+        </div>
       </div>
 
       {/* Detail problems */}
-      <Show when={chatDetailError() || groupDetail()?.fetch_error}>
+      <Show when={session().detailError() || groupDetail()?.fetch_error}>
         {(err) => (
           <div
             role="alert"
-            class="flex items-center gap-2.5 px-5 py-2 max-[900px]:px-3 bg-warning-dim border-b border-border text-xs text-warning"
+            class="flex items-center gap-2.5 px-4 py-2 max-[900px]:px-3 bg-warning-dim border-b border-border text-xs text-warning"
           >
             <AlertTriangle size={14} class="shrink-0" />
             <span class="flex-1 min-w-0 truncate" title={err()}>
@@ -282,8 +316,8 @@ export default function ChatDetail(props: { chat: ChatRef; class?: string }) {
             <button
               type="button"
               class="btn-secondary h-7! px-2.5! text-xs! font-medium rounded-md shrink-0 cursor-pointer disabled:opacity-50"
-              disabled={chatDetailLoading() || (!!detail() && !connected())}
-              onClick={() => fetchChatDetail(props.chat, !!detail())}
+              disabled={loading() || (!!detail() && !connected())}
+              onClick={() => session().fetchDetail(!!detail())}
             >
               Retry
             </button>
@@ -291,37 +325,39 @@ export default function ChatDetail(props: { chat: ChatRef; class?: string }) {
         )}
       </Show>
 
-      <Switch>
-        <Match when={shownTab() === 'chat'}>
-          <div
-            role="tabpanel"
-            aria-label="Chat"
-            class="relative flex-1 min-h-0 flex flex-col"
-            onDragEnter={(e) => {
-              if (!carriesFiles(e)) return;
-              e.preventDefault();
-              dragDepth++;
-              setDragging(true);
-            }}
-            onDragOver={(e) => {
-              if (!carriesFiles(e)) return;
-              e.preventDefault();
-              e.dataTransfer!.dropEffect = canDrop() ? 'copy' : 'none';
-            }}
-            onDragLeave={(e) => {
-              if (carriesFiles(e) && --dragDepth <= 0) endDrag();
-            }}
-            onDrop={(e) => {
-              if (!carriesFiles(e)) return;
-              e.preventDefault();
-              endDrag();
-              if (canDrop()) stageDrop!(Array.from(e.dataTransfer!.files));
-            }}
-          >
-            <ChatMessages chat={props.chat} />
-            <Show when={`${props.chat.accountId}\n${props.chat.jid}`} keyed>
+      <div class="relative flex-1 min-h-0 flex flex-col">
+        {/* Covered by the drawer while it is open, so it leaves the tab order too. */}
+        <div
+          inert={infoOpen()}
+          class="relative flex-1 min-h-0 flex flex-col"
+          onDragEnter={(e) => {
+            if (!carriesFiles(e) || carriesChat(e)) return;
+            e.preventDefault();
+            dragDepth++;
+            setDragging(true);
+          }}
+          onDragOver={(e) => {
+            if (!carriesFiles(e) || carriesChat(e)) return;
+            e.preventDefault();
+            e.dataTransfer!.dropEffect = canDrop() ? 'copy' : 'none';
+          }}
+          onDragLeave={(e) => {
+            if (carriesFiles(e) && !carriesChat(e) && --dragDepth <= 0) endDrag();
+          }}
+          onDrop={(e) => {
+            if (!carriesFiles(e) || carriesChat(e)) return;
+            e.preventDefault();
+            endDrag();
+            if (canDrop()) stageDrop!(Array.from(e.dataTransfer!.files));
+          }}
+        >
+          <Show when={session()} keyed>
+            {(s) => <ChatMessages session={s} />}
+          </Show>
+          <Show when={session()} keyed>
+            {(s) => (
               <ChatComposer
-                chat={props.chat}
+                chat={s.ref}
                 title={title()}
                 detail={detail()}
                 bindDrop={(stage) => {
@@ -331,47 +367,139 @@ export default function ChatDetail(props: { chat: ChatRef; class?: string }) {
                   };
                 }}
               />
-            </Show>
-            <Show when={dragging() && canDrop()}>
-              <div
-                aria-hidden="true"
-                class="pointer-events-none absolute inset-2 z-30 rounded-xl border-2 border-dashed border-accent bg-bg/85 flex flex-col items-center justify-center gap-2 text-center px-6 animate-fade"
-              >
-                <FileUp size={28} class="text-accent" />
-                <p class="text-sm font-semibold text-text-main">Drop to attach to {title()}</p>
-                <p class="text-xs text-text-muted">
-                  Photos and videos are sent as media, other files as documents.
-                </p>
-              </div>
-            </Show>
-          </div>
-        </Match>
-        <Match when={shownTab() === 'members'}>
-          <div role="tabpanel" aria-label="Members" class="flex-1 min-h-0 flex flex-col">
-            <div class="min-[901px]:hidden flex items-center gap-3 px-3 py-3 border-b border-border">
-              {memberSearch('flex-1')}
+            )}
+          </Show>
+          <Show when={dragging() && canDrop()}>
+            <div
+              aria-hidden="true"
+              class="pointer-events-none absolute inset-2 z-30 rounded-xl border-2 border-dashed border-accent bg-bg/85 flex flex-col items-center justify-center gap-2 text-center px-6 animate-fade"
+            >
+              <FileUp size={28} class="text-accent" />
+              <p class="text-sm font-semibold text-text-main">Drop to attach to {title()}</p>
+              <p class="text-xs text-text-muted">
+                Photos and videos are sent as media, other files as documents.
+              </p>
             </div>
-            <GroupChatMembers detail={groupDetail()} filter={memberFilter()} />
-          </div>
-        </Match>
-        <Match when={shownTab() === 'info'}>
-          <div role="tabpanel" aria-label="Info" class="flex-1 min-h-0 overflow-y-auto">
+          </Show>
+        </div>
+
+        {/* Info drawer: over this pane's messages and composer, not a modal. */}
+        <aside
+          ref={drawer}
+          id={drawerId}
+          role="complementary"
+          aria-label={infoLabel()}
+          tabindex="-1"
+          inert={!infoOpen()}
+          class={`absolute inset-y-0 right-0 z-20 w-[min(380px,90%)] flex flex-col bg-sidebar border-l border-border-light shadow-[-16px_0_24px_-16px_rgba(0,0,0,0.6)] outline-none duration-180 ease-out motion-reduce:transition-none ${
+            // Visible at once on open (so it takes focus); hidden only after the fade on close.
+            infoOpen()
+              ? 'transition-[translate,opacity] translate-x-0 opacity-100 visible'
+              : 'transition-[translate,opacity,visibility] translate-x-3 opacity-0 invisible'
+          }`}
+        >
+          <Show when={infoUsed()}>
+            <div class="flex items-center gap-2 pl-4 pr-2.5 h-12 shrink-0 border-b border-border">
+              <h3 class="flex-1 min-w-0 truncate text-sm font-semibold text-text-main">
+                {infoLabel()}
+              </h3>
+              <button
+                type="button"
+                class={PANE_BTN}
+                aria-label={`Close ${infoLabel().toLowerCase()}`}
+                title="Close (Esc)"
+                onClick={closeInfo}
+              >
+                <X size={16} />
+              </button>
+            </div>
             <Show
               when={isGroup()}
               fallback={
-                <PersonalChatInfo
-                  chat={props.chat}
-                  detail={personalDetail()}
-                  name={personalSummary()?.name ?? null}
-                  phone={phone()}
-                />
+                <div class="flex-1 min-h-0 overflow-y-auto">
+                  <PersonalChatInfo
+                    chat={chat()}
+                    detail={personalDetail()}
+                    name={personalSummary()?.name ?? null}
+                    phone={phone()}
+                    failed={!!session().detailError()}
+                  />
+                </div>
               }
             >
-              <GroupChatInfo detail={groupDetail()} />
+              <div class="px-4 pt-3 pb-2 shrink-0">
+                <Segmented
+                  mode="tabs"
+                  size="sm"
+                  fill
+                  label="Group info sections"
+                  class="w-full"
+                  options={[
+                    {
+                      value: 'members' as const,
+                      label: memberCount() !== null ? `Members (${memberCount()})` : 'Members'
+                    },
+                    { value: 'info' as const, label: 'Info' }
+                  ]}
+                  value={infoTab()}
+                  onChange={setInfoTab}
+                />
+              </div>
+              <Show
+                when={infoTab() === 'members'}
+                fallback={
+                  <div role="tabpanel" aria-label="Info" class="flex-1 min-h-0 overflow-y-auto">
+                    <Show when={parent()}>
+                      {(p) => (
+                        <div class="px-4 pt-2">
+                          <button
+                            type="button"
+                            class="max-w-full p-0! border-none! bg-transparent! text-[11px]! font-bold! text-info! hover:underline disabled:no-underline disabled:cursor-not-allowed truncate cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-accent/70 rounded"
+                            disabled={!p().listed}
+                            title={p().listed ? 'Open the community in this pane' : undefined}
+                            onClick={() =>
+                              openChat(
+                                { accountId: chat().accountId, jid: p().jid },
+                                { paneId: props.pane.id }
+                              )
+                            }
+                          >
+                            Community: {p().name}
+                          </button>
+                        </div>
+                      )}
+                    </Show>
+                    <GroupChatInfo detail={groupDetail()} failed={!!session().detailError()} />
+                  </div>
+                }
+              >
+                <div role="tabpanel" aria-label="Members" class="flex-1 min-h-0 flex flex-col">
+                  <div class="px-4 pb-2.5 border-b border-border">
+                    <div class="search-input-wrap min-w-0">
+                      <Search size={14} class="search-icon" />
+                      <input
+                        type="search"
+                        placeholder="Filter members by name or number"
+                        aria-label="Filter members"
+                        class="search-input w-full!"
+                        value={memberFilter()}
+                        onInput={(e) => setMemberFilter(e.currentTarget.value)}
+                      />
+                    </div>
+                  </div>
+                  <GroupChatMembers
+                    detail={groupDetail()}
+                    filter={memberFilter()}
+                    failed={!!session().detailError()}
+                  />
+                </div>
+              </Show>
             </Show>
-          </div>
-        </Match>
-      </Switch>
+          </Show>
+        </aside>
+      </div>
+
+      <Show when={chatDrop.zone()}>{(zone) => <ChatDropOverlay zone={zone()} splittable />}</Show>
     </section>
   );
 }

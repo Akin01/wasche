@@ -1,6 +1,6 @@
-import { For, Show } from 'solid-js';
+import { createUniqueId, For, Show } from 'solid-js';
 import { Users } from '../../icons';
-import { chatDetailError, openContacts, type ChatRef } from '../store';
+import { openContacts, type ChatRef } from '../store';
 import type { PersonalChatDetail } from '../types';
 import { MaskedPhone } from '../MaskedPhone';
 import { groupChipStyle } from '../groups';
@@ -14,7 +14,10 @@ export default function PersonalChatInfo(props: {
   /** From the chat list while the details load. */
   name: string | null;
   phone: string | null;
+  /** The details failed to load and nothing is cached. */
+  failed: boolean;
 }) {
+  const id = createUniqueId();
   /** The Contacts search that finds this person: their number's digits, else their name. */
   const contactQuery = () => props.phone?.replace(/\D/g, '') || props.name?.trim() || '';
 
@@ -23,17 +26,17 @@ export default function PersonalChatInfo(props: {
       when={props.detail}
       fallback={
         <p class="py-10 text-center text-xs text-text-muted" role="status">
-          {chatDetailError()
+          {props.failed
             ? 'Contact details are unavailable until they load.'
             : 'Loading contact details…'}
         </p>
       }
     >
       {(d) => (
-        <div class="grid gap-4 p-5 max-[900px]:p-3 sm:grid-cols-2 content-start">
-          <section class={`${INFO_CARD} sm:col-span-2`} aria-labelledby="pc-info-contact">
+        <div class="grid gap-3 p-4 content-start">
+          <section class={INFO_CARD} aria-labelledby={`${id}-contact`}>
             <div class="flex items-center justify-between gap-3">
-              <h3 id="pc-info-contact" class={`${INFO_CARD_TITLE} mb-0!`}>
+              <h3 id={`${id}-contact`} class={`${INFO_CARD_TITLE} mb-0!`}>
                 Contact
               </h3>
               <button
@@ -73,8 +76,8 @@ export default function PersonalChatInfo(props: {
             />
           </section>
 
-          <section class={INFO_CARD} aria-labelledby="pc-info-groups">
-            <h3 id="pc-info-groups" class={INFO_CARD_TITLE}>
+          <section class={INFO_CARD} aria-labelledby={`${id}-groups`}>
+            <h3 id={`${id}-groups`} class={INFO_CARD_TITLE}>
               Contact groups
             </h3>
             <Show
@@ -101,8 +104,8 @@ export default function PersonalChatInfo(props: {
             </Show>
           </section>
 
-          <section class={INFO_CARD} aria-labelledby="pc-info-history">
-            <h3 id="pc-info-history" class={INFO_CARD_TITLE}>
+          <section class={INFO_CARD} aria-labelledby={`${id}-history`}>
+            <h3 id={`${id}-history`} class={INFO_CARD_TITLE}>
               Stored history
             </h3>
             <InfoRows
@@ -119,7 +122,7 @@ export default function PersonalChatInfo(props: {
           </section>
 
           <Show when={!d().connected}>
-            <p class="sm:col-span-2 text-[11px] text-text-muted">
+            <p class="text-[11px] text-text-muted">
               {props.chat.accountId} is offline, showing stored details.
             </p>
           </Show>
