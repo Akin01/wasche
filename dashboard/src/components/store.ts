@@ -1977,6 +1977,29 @@ export async function fetchChats(refresh = false) {
   }
 }
 
+/**
+ * Personal chats are built from stored messages; their names come from the contacts store.
+ * Refreshing asks every connected number to resync its contact names from WhatsApp, which
+ * lands in the background, then reloads the lists.
+ */
+export async function refreshPersonalChats() {
+  setChatsRefreshing(true);
+  try {
+    const res = await fetch('/api/contacts/sync', { method: 'POST' });
+    const data = await readJsonBody<{ success?: boolean; error?: string }>(res);
+    if (!res.ok || !data.success) {
+      showToast(`Could not refresh contact names: ${data.error || `HTTP ${res.status}`}`, 'error');
+      return;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 1500));
+    await fetchChats();
+  } catch (e: unknown) {
+    showToast(`Could not refresh contact names: ${errorText(e)}`, 'error');
+  } finally {
+    setChatsRefreshing(false);
+  }
+}
+
 /** Sends to the chat from its linked number; true when WhatsApp accepted it. */
 export async function sendChatMessage(
   ref: ChatRef,
