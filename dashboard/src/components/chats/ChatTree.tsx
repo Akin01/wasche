@@ -49,6 +49,7 @@ import Segmented from '../Segmented';
 import { groupTitle, listTime, personalTitle } from './format';
 import ChatAvatar, { avatarMissing } from './ChatAvatar';
 import { startChatDrag } from './chatDrag';
+import TipButton from '../TipButton';
 
 const collapsedStorageKey = (kind: ChatKind) => `wasche_chat_tree_collapsed_${kind}`;
 
@@ -224,6 +225,7 @@ const KIND_TEXT = {
   group: {
     tree: 'Group chats by linked number',
     filter: 'Filter groups by subject',
+    placeholder: 'Search groups…',
     noneOnline: 'No group chats',
     noneOffline: 'No cached group chats',
     noMatch: 'No groups match',
@@ -233,6 +235,7 @@ const KIND_TEXT = {
   personal: {
     tree: 'Personal chats by linked number',
     filter: 'Filter by name or number',
+    placeholder: 'Search people…',
     noneOnline: 'No personal chats stored yet',
     noneOffline: 'No personal chats stored yet',
     noMatch: 'No personal chats match',
@@ -455,7 +458,7 @@ export default function ChatTree(props: {
   };
 
   const refreshTitle = () =>
-    anyConnected() ? 'Refresh group chats from WhatsApp' : 'No linked number is connected';
+    anyConnected() ? 'Refresh chats from WhatsApp' : 'No linked number is connected';
 
   return (
     <section
@@ -472,24 +475,23 @@ export default function ChatTree(props: {
           label="Chat type"
           class="flex-1 min-w-0"
           options={[
-            { value: 'group' as const, label: 'Groups' },
-            { value: 'personal' as const, label: 'Personal' }
+            { value: 'group' as const, label: 'Groups', icon: Users },
+            { value: 'personal' as const, label: 'Personal', icon: User }
           ]}
           value={chatTab()}
           onChange={switchChatTab}
         />
         <Show when={props.onCollapse}>
           {(collapse) => (
-            <button
-              type="button"
+            <TipButton
               class={`${ICON_BTN} max-[900px]:hidden!`}
               data-panel-collapse
               aria-label="Collapse chat list"
-              title="Collapse chat list"
+              tip="Collapse chat list"
               onClick={() => collapse()()}
             >
               <PanelLeftClose size={14} />
-            </button>
+            </TipButton>
           )}
         </Show>
       </div>
@@ -500,25 +502,22 @@ export default function ChatTree(props: {
             <Search size={14} class="search-icon" />
             <input
               type="search"
-              placeholder={`${text().filter}…`}
+              placeholder={text().placeholder}
               aria-label={text().filter}
               class="search-input w-full! max-[900px]:h-10! max-[900px]:rounded-[10px]!"
               value={query()}
               onInput={(e) => setQuery(e.currentTarget.value)}
             />
           </div>
-          <Show when={chatTab() === 'group'}>
-            <button
-              type="button"
-              class="w-10 h-10 min-[901px]:w-8 min-[901px]:h-8 p-0! shrink-0 rounded-[10px]! min-[901px]:rounded-lg! flex items-center justify-center bg-card! border! border-border-light! text-text-muted! hover:text-text-main! disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-accent/70"
-              aria-label={refreshTitle()}
-              title={refreshTitle()}
-              disabled={!anyConnected() || chatsRefreshing()}
-              onClick={() => fetchChats(true)}
-            >
-              <RefreshCw size={14} class={chatsRefreshing() ? 'animate-spin' : ''} />
-            </button>
-          </Show>
+          <TipButton
+            class="w-10 h-10 min-[901px]:w-8 min-[901px]:h-8 p-0! shrink-0 rounded-[10px]! min-[901px]:rounded-lg! flex items-center justify-center bg-card! border! border-border-light! text-text-muted! hover:text-text-main! aria-disabled:opacity-40 aria-disabled:cursor-not-allowed aria-disabled:hover:text-text-muted! cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-accent/70"
+            aria-label={refreshTitle()}
+            aria-disabled={!anyConnected() || chatsRefreshing() ? 'true' : undefined}
+            tip={refreshTitle()}
+            onClick={() => anyConnected() && !chatsRefreshing() && fetchChats(true)}
+          >
+            <RefreshCw size={14} class={chatsRefreshing() ? 'animate-spin' : ''} />
+          </TipButton>
         </div>
 
         {/* `isolate`: keeps hover transitions elsewhere from re-recording every row's paint. */}

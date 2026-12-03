@@ -1953,7 +1953,7 @@ export async function fetchChats(refresh = false) {
     }>(res);
     if (!res.ok) {
       if (refresh)
-        showToast(`Could not refresh group chats: ${data.error || `HTTP ${res.status}`}`, 'error');
+        showToast(`Could not refresh chats: ${data.error || `HTTP ${res.status}`}`, 'error');
       return;
     }
     const groups: GroupChat[] = [];
@@ -1969,7 +1969,7 @@ export async function fetchChats(refresh = false) {
       showToast(`Could not refresh ${err.account_id}: ${err.error}`, 'error');
     }
   } catch (e: unknown) {
-    if (refresh) showToast(`Could not refresh group chats: ${errorText(e)}`, 'error');
+    if (refresh) showToast(`Could not refresh chats: ${errorText(e)}`, 'error');
     else console.error('Error fetching chats', e);
   } finally {
     setChatsLoaded(true);
