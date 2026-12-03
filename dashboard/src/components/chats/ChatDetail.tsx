@@ -1,4 +1,4 @@
-import { createSignal, createUniqueId, Show } from 'solid-js';
+import { createSignal, createUniqueId, onSettled, Show } from 'solid-js';
 import {
   AlertTriangle,
   ArrowLeft,
@@ -86,6 +86,20 @@ export default function ChatDetail(props: {
     setInfoOpen(false);
     infoBtn?.focus();
   };
+  // A press anywhere outside the drawer closes it; the Info button toggles it itself. Focus stays
+  // with what was pressed, unlike Escape and the Close button.
+  onSettled(() => {
+    const onPointerDown = (e: PointerEvent) => {
+      if (!infoOpen() || e.button !== 0) return;
+      const t = e.target;
+      if (!(t instanceof Node) || drawer?.contains(t) || infoBtn?.contains(t)) return;
+      // Popups portalled out of the drawer (tooltips) belong to it.
+      if (t instanceof Element && t.closest('[data-kb-popper-content-wrapper]')) return;
+      setInfoOpen(false);
+    };
+    document.addEventListener('pointerdown', onPointerDown, true);
+    return () => document.removeEventListener('pointerdown', onPointerDown, true);
+  });
 
   // Files dragged over the chat: the composer stages them on drop. The depth counter keeps the
   // overlay up while the pointer crosses child elements, which each fire enter/leave.
