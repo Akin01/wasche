@@ -8,8 +8,11 @@ use std::sync::Arc;
 use tokio::sync::RwLock;
 use tracing::{error, info, warn};
 
-use crate::archive::{Archive, GroupChat, GroupChatDetail, GroupSendBlock, MessageAnchor};
-use crate::whatsapp::{ConnectionStatus, GroupChatError, WhatsAppEngine};
+use crate::archive::{
+    Archive, ChatDetail, ChatKind, ChatListItem, GroupChatDetail, GroupSendBlock, MessageAnchor,
+    PersonalChatDetail, chat_kind,
+};
+use crate::whatsapp::{ChatError, ConnectionStatus, WhatsAppEngine, chat_jid_from_input};
 
 /// Cached group chat metadata younger than this is served without asking WhatsApp.
 const GROUP_METADATA_TTL_SECS: i64 = 600;
@@ -25,16 +28,17 @@ pub struct AccountSummary {
 
 /// A failed `?refresh=1` of one account's group chat list.
 #[derive(Clone, Debug, Serialize, PartialEq, Eq)]
-pub struct GroupChatRefreshError {
+pub struct ChatRefreshError {
     pub account_id: String,
     pub error: String,
 }
 
+/// Group chats, then personal chats, each tagged with its `kind`.
 #[derive(Clone, Debug, Serialize, PartialEq, Eq)]
-pub struct GroupChatList {
-    pub groups: Vec<GroupChat>,
+pub struct ChatList {
+    pub chats: Vec<ChatListItem>,
     pub total: usize,
-    pub refresh_errors: Vec<GroupChatRefreshError>,
+    pub refresh_errors: Vec<ChatRefreshError>,
 }
 
 pub struct AccountManager {
@@ -523,45 +527,120 @@ impl AccountManager {
         Ok(None)
     }
 
-    /// Stored group chats of one account (`None` / `"all"` = every account). With `refresh`,
-    /// each selected connected account lists its groups from WhatsApp first; disconnected
-    /// accounts are served from the cache.
-    pub async fn list_group_chats(
+    /// The canonical chat JID `raw` names (a chat JID or a phone number): a LID becomes the
+    /// phone-number JID when the account knows it. `None` when `raw` names no chat.
+    pub async fn resolve_chat_jid(&self, account_id: &str, raw: &str) -> Option<String> {
+        let jid = chat_jid_from_input(raw)?;
+        if jid.ends_with("@lid")
+            && let Ok(engine) = self.get_account(Some(account_id)).await
+            && let Some((pn, _)) = engine.resolve_contact_identity(&jid)
+        {
+            return Some(pn);
+        }
+        Some(jid)
+    }
+
+    /// Stored chats of one account (`None` / `"all"` = every account): group chats, then
+    /// personal chats, or only the given `kind`. With `refresh`, each selected connected
+    /// account lists its groups from WhatsApp first; disconnected accounts are served from the
+    /// cache.
+    pub async fn list_chats(
         &self,
         account_id: Option<&str>,
+        kind: Option<ChatKind>,
         query: Option<&str>,
         refresh: bool,
-    ) -> Result<GroupChatList> {
+    ) -> Result<ChatList> {
         let account = account_id
             .map(str::trim)
             .filter(|a| !a.is_empty() && *a != "all");
         let mut refresh_errors = Vec::new();
-        if refresh {
-            let targets = match account {
-                Some(a) => vec![a.to_string()],
-                None => self.archive.get_managed_accounts()?,
-            };
-            for id in targets {
-                let Ok(engine) = self.get_account(Some(&id)).await else {
-                    continue;
+        let mut chats = Vec::new();
+        if kind != Some(ChatKind::Personal) {
+            if refresh {
+                let targets = match account {
+                    Some(a) => vec![a.to_string()],
+                    None => self.archive.get_managed_accounts()?,
                 };
-                if !engine.is_connected().await {
-                    continue;
-                }
-                if let Err(e) = engine.list_group_chats().await {
-                    refresh_errors.push(GroupChatRefreshError {
-                        account_id: id,
-                        error: e.to_string(),
-                    });
+                for id in targets {
+                    let Ok(engine) = self.get_account(Some(&id)).await else {
+                        continue;
+                    };
+                    if !engine.is_connected().await {
+                        continue;
+                    }
+                    if let Err(e) = engine.refresh_group_chats().await {
+                        refresh_errors.push(ChatRefreshError {
+                            account_id: id,
+                            error: e.to_string(),
+                        });
+                    }
                 }
             }
+            let groups = self.archive.group_chats(account, query)?;
+            chats.extend(groups.into_iter().map(ChatListItem::Group));
         }
-        let groups = self.archive.list_group_chats(account, query)?;
-        Ok(GroupChatList {
-            total: groups.len(),
-            groups,
+        if kind != Some(ChatKind::Group) {
+            let personal = self.archive.personal_chats(account, query)?;
+            chats.extend(personal.into_iter().map(ChatListItem::Personal));
+        }
+        Ok(ChatList {
+            total: chats.len(),
+            chats,
             refresh_errors,
         })
+    }
+
+    /// A group or personal chat's detail, see [`Self::group_chat_detail`] and
+    /// [`Self::personal_chat_detail`].
+    pub async fn chat_detail(
+        &self,
+        account_id: &str,
+        jid: &str,
+        refresh: bool,
+    ) -> Result<ChatDetail> {
+        Ok(match chat_kind(jid) {
+            Some(ChatKind::Personal) => {
+                ChatDetail::Personal(self.personal_chat_detail(account_id, jid).await?)
+            }
+            _ => ChatDetail::Group(Box::new(
+                self.group_chat_detail(account_id, jid, refresh).await?,
+            )),
+        })
+    }
+
+    /// A personal chat with its contact details. A chat with no stored message yet is
+    /// returned empty; this number's own JID and unknown accounts are not found.
+    pub async fn personal_chat_detail(
+        &self,
+        account_id: &str,
+        jid: &str,
+    ) -> Result<PersonalChatDetail> {
+        let not_found =
+            || ChatError::NotFound(format!("Chat '{jid}' not found for account '{account_id}'"));
+        if chat_kind(jid) != Some(ChatKind::Personal)
+            || !self
+                .archive
+                .get_managed_accounts()?
+                .iter()
+                .any(|a| a == account_id)
+        {
+            return Err(not_found().into());
+        }
+        let engine = self.get_account(Some(account_id)).await.ok();
+        let connected = match &engine {
+            Some(engine) => {
+                if engine.self_jids().await.iter().any(|s| s == jid) {
+                    return Err(not_found().into());
+                }
+                engine.is_connected().await
+            }
+            None => false,
+        };
+        let mut detail = self.archive.get_personal_chat_detail(account_id, jid)?;
+        detail.connected = connected;
+        detail.send_block_reason = (!connected).then_some("offline");
+        Ok(detail)
     }
 
     /// A group chat with metadata and members. Metadata is fetched from WhatsApp when the
@@ -574,7 +653,7 @@ impl AccountManager {
         refresh: bool,
     ) -> Result<GroupChatDetail> {
         let not_found = || {
-            GroupChatError::NotFound(format!(
+            ChatError::NotFound(format!(
                 "Group chat '{jid}' not found for account '{account_id}'"
             ))
         };
@@ -613,7 +692,7 @@ impl AccountManager {
             .get_group_chat_detail(account_id, jid, &self_jids)?
         else {
             return Err(match fetch_error {
-                Some(error) => GroupChatError::FetchFailed(error),
+                Some(error) => ChatError::FetchFailed(error),
                 None => not_found(),
             }
             .into());
@@ -630,9 +709,9 @@ impl AccountManager {
         Ok(detail)
     }
 
-    /// Asks the account's primary phone for older history of a group chat, anchored on the
-    /// oldest stored message. A managed account without a running engine counts as offline.
-    pub async fn request_group_history(
+    /// Asks the account's primary phone for older history of a chat, anchored on the oldest
+    /// stored message. A managed account without a running engine counts as offline.
+    pub async fn request_chat_history(
         &self,
         account_id: &str,
         jid: &str,
@@ -643,27 +722,35 @@ impl AccountManager {
             Err(e) => {
                 let managed = self.archive.get_managed_accounts()?;
                 return Err(if managed.iter().any(|a| a == account_id) {
-                    GroupChatError::Offline
+                    ChatError::Offline
                 } else {
-                    GroupChatError::NotFound(e.to_string())
+                    ChatError::NotFound(e.to_string())
                 }
                 .into());
             }
         };
-        engine.request_group_history(jid, count).await
+        engine.request_chat_history(jid, count).await
     }
 
-    /// Avatar URL of a group chat: the one cached in `wa_group_chats` unless `refresh`, else a
-    /// lookup through the account while it is connected (cached when found). CDN URLs expire,
-    /// so callers refresh when a cached one stops loading.
-    pub async fn group_chat_avatar_url(
+    /// Avatar URL of a chat: the cached one (`wa_group_chats` for a group, the contact for a
+    /// person) unless `refresh`, else a lookup through the account while it is connected
+    /// (cached when found). CDN URLs expire, so callers refresh when a cached one stops loading.
+    pub async fn chat_avatar_url(
         &self,
         account_id: &str,
         jid: &str,
         refresh: bool,
     ) -> Result<Option<String>> {
-        if !refresh && let Some(url) = self.archive.group_chat_avatar(account_id, jid)? {
-            return Ok(Some(url));
+        let group = chat_kind(jid) == Some(ChatKind::Group);
+        if !refresh {
+            let cached = if group {
+                self.archive.group_chat_avatar(account_id, jid)?
+            } else {
+                self.archive.get_contact_avatar(jid)?
+            };
+            if cached.is_some() {
+                return Ok(cached);
+            }
         }
         let Ok(engine) = self.get_account(Some(account_id)).await else {
             return Ok(None);
@@ -671,16 +758,17 @@ impl AccountManager {
         if !engine.is_connected().await {
             return Ok(None);
         }
+        // A person's avatar is cached on the contact by the lookup itself.
         let url = engine.get_contact_avatar_url(jid).await?;
-        if let Some(url) = &url {
+        if group && let Some(url) = &url {
             self.archive.set_group_chat_avatar(account_id, jid, url)?;
         }
         Ok(url)
     }
 
-    /// A stored group message's attachment or preview picture, through the account's engine
-    /// (cached downloads are served while it is offline). No running engine counts as offline.
-    pub async fn group_chat_media(
+    /// A stored message's attachment or preview picture, through the account's engine (cached
+    /// downloads are served while it is offline). No running engine counts as offline.
+    pub async fn chat_media(
         &self,
         account_id: &str,
         jid: &str,
@@ -690,7 +778,7 @@ impl AccountManager {
         let engine = self
             .get_account(Some(account_id))
             .await
-            .map_err(|_| GroupChatError::Offline)?;
+            .map_err(|_| ChatError::Offline)?;
         engine.chat_media(jid, message_id, preview).await
     }
 

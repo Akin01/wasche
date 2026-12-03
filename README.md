@@ -94,7 +94,7 @@ The daemon keeps running after the MCP client that started it exits, so the dash
 
 Data lives in the platform's app data directory (`%APPDATA%\wasche\wasche\data` on Windows, `~/.local/share/wasche` on Linux, `~/Library/Application Support/com.wasche.wasche` on macOS). Set `WASCHE_DATA_DIR` to use another path.
 
-Message bodies of WhatsApp group chats, with their senders and embedded media thumbnails, are stored locally in `archive.db` so the dashboard can show group chat history.
+Message bodies of WhatsApp chats, both group chats and personal 1:1 chats, with their senders and embedded media thumbnails, are stored locally in `archive.db` so the dashboard can show chat history. Personal chats are private: the dashboard listens on `127.0.0.1` only, so it is reachable from this computer alone.
 
 ## Documentation
 

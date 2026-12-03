@@ -27,27 +27,27 @@ use whatsapp_rust::{
 };
 
 use crate::archive::{
-    Archive, ChatMessageRow, Contact, GroupChatHistoryInfo, GroupChatMetadata, GroupChatOverview,
-    GroupChatParticipantRow, GroupSendBlock, MessageAnchor, MessageOrigin, StoredMedia,
-    shown_content, shown_message,
+    Archive, ChatKind, ChatMessageRow, Contact, GroupChatHistoryInfo, GroupChatMetadata,
+    GroupChatOverview, GroupChatParticipantRow, GroupSendBlock, MessageAnchor, MessageOrigin,
+    StoredMedia, chat_kind, shown_content, shown_message,
 };
 
-/// Group-chat failures that callers surface as distinct HTTP statuses / tool errors.
+/// Chat failures that callers surface as distinct HTTP statuses / tool errors.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum GroupChatError {
+pub enum ChatError {
     /// The account is not connected to WhatsApp (409).
     Offline,
     /// No message of the chat is stored, so there is no anchor for a history request (422).
     NoAnchor,
     /// Sending to the group chat is not allowed for this number (403).
     SendBlocked(GroupSendBlock),
-    /// The group chat is neither cached nor fetchable (404).
+    /// The chat is neither stored nor fetchable (404).
     NotFound(String),
     /// Fetching from WhatsApp failed and nothing is cached (502).
     FetchFailed(String),
 }
 
-impl GroupChatError {
+impl ChatError {
     /// Stable machine-readable code for API responses.
     pub fn code(&self) -> &'static str {
         match self {
@@ -60,12 +60,12 @@ impl GroupChatError {
     }
 }
 
-impl std::fmt::Display for GroupChatError {
+impl std::fmt::Display for ChatError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Offline => f.write_str("The WhatsApp account is not connected"),
             Self::NoAnchor => f.write_str(
-                "No message of this group chat is stored yet; history becomes syncable after the first new message arrives",
+                "No message of this chat is stored yet; history becomes syncable after the first new message arrives",
             ),
             Self::SendBlocked(GroupSendBlock::Left) => {
                 f.write_str("This number has left the group chat")
@@ -81,7 +81,7 @@ impl std::fmt::Display for GroupChatError {
     }
 }
 
-impl std::error::Error for GroupChatError {}
+impl std::error::Error for ChatError {}
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(tag = "state", content = "details")]
@@ -335,6 +335,8 @@ impl WhatsAppEngine {
                     });
                 }
                 self.spawn_group_list_refresh();
+                let this = Arc::clone(self);
+                tokio::task::spawn_blocking(move || this.merge_resolved_lid_chats());
             }
             E::ContactUpdate(update) => {
                 let raw_jid = update.jid.to_string();
@@ -376,6 +378,16 @@ impl WhatsAppEngine {
                     groups: Vec::new(),
                 };
                 let _ = self.archive.upsert_contact(&contact);
+                // The phone number of a LID: a chat stored under that LID joins the number's.
+                if let Some(lid) = normalize_user_jid(&raw_jid).filter(|j| j.ends_with("@lid"))
+                    && chat_kind(&contact.id) == Some(ChatKind::Personal)
+                    && contact.id.ends_with("@s.whatsapp.net")
+                    && let Err(e) =
+                        self.archive
+                            .merge_personal_chat(&self.account_id(), &lid, &contact.id)
+                {
+                    warn!("Failed to merge chat {lid} into {}: {e}", contact.id);
+                }
             }
             E::Messages(batch) => {
                 let now = std::time::SystemTime::now()
@@ -404,7 +416,8 @@ impl WhatsAppEngine {
                         }
                     }
                 }
-                self.store_live_group_messages(&batch.messages);
+                let self_jids = self.self_jids().await;
+                self.store_live_chat_messages(&batch.messages, &self_jids);
             }
             E::HistorySync(_) => {
                 let self_jids = self.self_jids().await;
@@ -418,11 +431,9 @@ impl WhatsAppEngine {
                 .await;
                 match ingested {
                     Ok(Ok(0)) => {}
-                    Ok(Ok(stored)) => {
-                        info!("Stored {stored} group chat messages from a history sync")
-                    }
-                    Ok(Err(e)) => warn!("Group chat history sync ingestion failed: {e}"),
-                    Err(e) => warn!("Group chat history sync task failed: {e}"),
+                    Ok(Ok(stored)) => info!("Stored {stored} chat messages from a history sync"),
+                    Ok(Err(e)) => warn!("Chat history sync ingestion failed: {e}"),
+                    Err(e) => warn!("Chat history sync task failed: {e}"),
                 }
             }
             E::GroupUpdate(update) => {
@@ -648,7 +659,7 @@ impl WhatsAppEngine {
             .and_then(|s| whatsapp_rust::MessageId::try_from(s.to_string()).ok())
             .unwrap_or_else(|| client.generate_message_id());
         let options = SendOptions::default().with_message_id(message_id.clone());
-        let sent_row = self.sent_group_row(&client, &jid, &message, message_id.as_str());
+        let sent_row = self.sent_chat_row(&client, &jid, &message, message_id.as_str());
 
         let req = whatsapp_rust::SendRequest::new(&jid, message).with_options(options);
         client
@@ -749,7 +760,7 @@ impl WhatsAppEngine {
             .and_then(|s| whatsapp_rust::MessageId::try_from(s.to_string()).ok())
             .unwrap_or_else(|| client.generate_message_id());
         let options = SendOptions::default().with_message_id(message_id.clone());
-        let sent_row = self.sent_group_row(&client, &jid, &message, message_id.as_str());
+        let sent_row = self.sent_chat_row(&client, &jid, &message, message_id.as_str());
         let req = whatsapp_rust::SendRequest::new(&jid, message).with_options(options);
         client
             .send(req)
@@ -841,12 +852,12 @@ impl WhatsAppEngine {
     }
 }
 
-/// Group chats (`…@g.us`): listing, metadata, history and the send guard.
+/// Group and personal chats: group listing and metadata, chat history, media and the send guard.
 impl WhatsAppEngine {
-    /// The client, or [`GroupChatError::Offline`] when the account is not connected.
+    /// The client, or [`ChatError::Offline`] when the account is not connected.
     async fn connected_client(&self) -> Result<Arc<Client>> {
         if !self.is_connected().await {
-            return Err(GroupChatError::Offline.into());
+            return Err(ChatError::Offline.into());
         }
         self.get_client().await
     }
@@ -879,7 +890,7 @@ impl WhatsAppEngine {
             if !this.is_connected().await {
                 return;
             }
-            if let Err(e) = this.list_group_chats().await {
+            if let Err(e) = this.refresh_group_chats().await {
                 warn!("Group chat list refresh failed: {e}");
             }
         });
@@ -887,7 +898,7 @@ impl WhatsAppEngine {
 
     /// Lists every group chat this number participates in and stores the list; groups no
     /// longer returned get `left_at`.
-    pub async fn list_group_chats(&self) -> Result<Vec<GroupOverview>> {
+    pub async fn refresh_group_chats(&self) -> Result<Vec<GroupOverview>> {
         let client = self.connected_client().await?;
         let groups = client
             .groups()
@@ -928,22 +939,22 @@ impl WhatsAppEngine {
     /// the account folder; expired media opened full size is re-uploaded by the phone.
     pub async fn chat_media(
         &self,
-        group_jid: &str,
+        chat_jid: &str,
         message_id: &str,
         preview: bool,
     ) -> Result<(Vec<u8>, String)> {
-        let jid = parse_group_jid(group_jid)?;
+        let jid = parse_chat_jid(chat_jid)?;
         let stored = self
             .archive
             .chat_message_media(&self.account_id(), &jid.to_string(), message_id)?
-            .ok_or_else(|| GroupChatError::NotFound("The message is not stored".into()))?;
+            .ok_or_else(|| ChatError::NotFound("The message is not stored".into()))?;
         let message = stored
             .raw
             .as_deref()
             .and_then(|raw| codec::message_decode(raw).ok());
         let base = message.as_ref().map(shown_message);
         let not_found = |what: &str| -> anyhow::Error {
-            GroupChatError::NotFound(format!("This message has no {what}")).into()
+            ChatError::NotFound(format!("This message has no {what}")).into()
         };
         if !preview {
             let media = base
@@ -1001,7 +1012,7 @@ impl WhatsAppEngine {
         }
         if !reupload && self.media_misses.lock().unwrap().contains(&cache) {
             return Err(
-                GroupChatError::FetchFailed("WhatsApp no longer serves this file".into()).into(),
+                ChatError::FetchFailed("WhatsApp no longer serves this file".into()).into(),
             );
         }
         let client = self.connected_client().await?;
@@ -1030,17 +1041,17 @@ impl WhatsAppEngine {
                         media,
                     )
                     .await
-                    .map_err(|e| GroupChatError::FetchFailed(format!("{first}; re-upload: {e}")))?;
+                    .map_err(|e| ChatError::FetchFailed(format!("{first}; re-upload: {e}")))?;
                 media
                     .download(&client, &direct_path)
                     .await
-                    .map_err(|e| GroupChatError::FetchFailed(e.to_string()))?
+                    .map_err(|e| ChatError::FetchFailed(e.to_string()))?
             }
             Err(e) => {
                 if !reupload {
                     self.media_misses.lock().unwrap().insert(cache);
                 }
-                return Err(GroupChatError::FetchFailed(e.to_string()).into());
+                return Err(ChatError::FetchFailed(e.to_string()).into());
             }
         };
         if let Some(dir) = cache.parent() {
@@ -1067,7 +1078,7 @@ impl WhatsAppEngine {
             return Ok(bytes);
         }
         if self.media_misses.lock().unwrap().contains(&frame) {
-            return Err(GroupChatError::FetchFailed("No preview frame".into()).into());
+            return Err(ChatError::FetchFailed("No preview frame".into()).into());
         }
         let result = async {
             if media.length > VIDEO_PREVIEW_MAX_BYTES {
@@ -1153,22 +1164,18 @@ impl WhatsAppEngine {
 
     /// Asks the primary phone for up to `count` messages older than the oldest stored one.
     /// Returns as soon as the request is sent; the answer arrives as a history sync.
-    pub async fn request_group_history(
-        &self,
-        group_jid: &str,
-        count: i32,
-    ) -> Result<MessageAnchor> {
+    pub async fn request_chat_history(&self, chat_jid: &str, count: i32) -> Result<MessageAnchor> {
         let client = self.connected_client().await?;
-        let jid = parse_group_jid(group_jid)?;
+        let jid = parse_chat_jid(chat_jid)?;
         let account_id = self.account_id();
         let chat_jid = jid.to_string();
         // Without an anchor the phone leaves the request unanswered.
         let anchor = self
             .archive
             .oldest_chat_message(&account_id, &chat_jid)?
-            .ok_or(GroupChatError::NoAnchor)?;
+            .ok_or(ChatError::NoAnchor)?;
         self.archive
-            .mark_group_history_requested(&account_id, &chat_jid, now_millis())?;
+            .mark_history_requested(&account_id, &chat_jid, now_millis())?;
         client
             // Despite its `Ms` name the field takes unix seconds (whatsmeow 5465030); with
             // milliseconds the phone answers with an empty page.
@@ -1191,7 +1198,7 @@ impl WhatsAppEngine {
             return Ok(());
         }
         if !self.is_connected().await {
-            return Err(GroupChatError::Offline.into());
+            return Err(ChatError::Offline.into());
         }
         let account_id = self.account_id();
         let group = jid.to_string();
@@ -1199,7 +1206,7 @@ impl WhatsAppEngine {
             .archive
             .group_chat_fetched_at(&account_id, &group)?
             .is_none()
-            && let Err(e) = self.list_group_chats().await
+            && let Err(e) = self.refresh_group_chats().await
         {
             warn!("Group chat list refresh before send failed: {e}");
         }
@@ -1216,24 +1223,30 @@ impl WhatsAppEngine {
             }
         }
         match block {
-            Some(reason) => Err(GroupChatError::SendBlocked(reason).into()),
+            Some(reason) => Err(ChatError::SendBlocked(reason).into()),
             None => Ok(()),
         }
     }
 
-    /// The chat-message row for an outgoing group message, stored once the send succeeds.
-    fn sent_group_row(
+    /// The chat-message row for an outgoing message to a group or personal chat, stored once
+    /// the send succeeds.
+    fn sent_chat_row(
         &self,
         client: &Client,
         jid: &Jid,
         message: &wa::Message,
         message_id: &str,
     ) -> Option<ChatMessageRow> {
-        if !jid.is_group() {
-            return None;
-        }
+        let own: Vec<String> = client
+            .pn()
+            .map(|pn| format!("{}@s.whatsapp.net", pn.user))
+            .into_iter()
+            .chain(client.lid().map(|lid| format!("{}@lid", lid.user)))
+            .collect();
+        let mut resolver = JidResolver::new(self);
+        let chat_jid = Self::sent_chat_jid(jid, &own, &mut resolver)?;
         let envelope = MessageEnvelope {
-            chat_jid: jid.to_string(),
+            chat_jid,
             message_id: message_id.to_string(),
             sender_jid: client.pn().map(|pn| format!("{}@s.whatsapp.net", pn.user)),
             push_name: Some(client.push_name()).filter(|n| !n.trim().is_empty()),
@@ -1241,7 +1254,25 @@ impl WhatsAppEngine {
             timestamp_ms: now_millis(),
             origin: MessageOrigin::Sent,
         };
-        message_to_row(message, envelope, &mut JidResolver::new(self))
+        message_to_row(message, envelope, &mut resolver)
+    }
+
+    /// The chat an outgoing message to `jid` is stored in: the group, or the recipient's personal
+    /// chat keyed by their phone-number JID when it is known. `None` for what is not a chat and for
+    /// this number itself (`self_jids`).
+    fn sent_chat_jid(
+        jid: &Jid,
+        self_jids: &[String],
+        resolver: &mut JidResolver,
+    ) -> Option<String> {
+        let raw = jid.to_non_ad_string();
+        match stored_chat_kind(&raw, self_jids)? {
+            ChatKind::Group => Some(raw),
+            ChatKind::Personal => {
+                let chat = resolver.participant(jid, None).0;
+                (!self_jids.contains(&chat)).then_some(chat)
+            }
+        }
     }
 
     fn store_sent_row(&self, row: Option<ChatMessageRow>) {
@@ -1250,21 +1281,48 @@ impl WhatsAppEngine {
             .archive
             .insert_chat_messages(&self.account_id(), std::slice::from_ref(&row))
         {
-            warn!("Failed to store sent group chat message: {e}");
+            warn!("Failed to store sent chat message: {e}");
         }
     }
 
-    /// Stores live group messages (`origin = 'live'`); an unknown group triggers a list refresh.
-    fn store_live_group_messages(self: &Arc<Self>, messages: &[wa_events::InboundMessage]) {
+    /// Stores live group and personal messages (`origin = 'live'`). A personal chat is keyed by
+    /// the person's phone-number JID when it is known, and a chat stored under their LID so far
+    /// is merged into it. An unknown group triggers a list refresh.
+    fn store_live_chat_messages(
+        self: &Arc<Self>,
+        messages: &[wa_events::InboundMessage],
+        self_jids: &[String],
+    ) {
         let mut resolver = JidResolver::new(self);
+        // (LID chat, phone-number chat) pairs learned from this batch.
+        let mut merges = HashSet::new();
         let rows: Vec<ChatMessageRow> = messages
             .iter()
-            // Status updates arrive flagged as group messages too; only `@g.us` chats are kept.
-            .filter(|m| m.info.source.is_group && m.info.source.chat.is_group())
             .filter_map(|m| {
                 let source = &m.info.source;
+                let raw_chat = source.chat.to_non_ad_string();
+                let chat_jid = match stored_chat_kind(&raw_chat, self_jids)? {
+                    ChatKind::Group => raw_chat,
+                    ChatKind::Personal => {
+                        // The phone-number alias of the other person: the sender's, or for
+                        // this number's own messages the recipient's.
+                        let alt = if source.is_from_me {
+                            source.recipient_alt.as_ref()
+                        } else {
+                            source.sender_alt.as_ref()
+                        };
+                        let chat = resolver.participant(&source.chat, alt).0;
+                        if self_jids.contains(&chat) {
+                            return None;
+                        }
+                        if chat != raw_chat {
+                            merges.insert((raw_chat, chat.clone()));
+                        }
+                        chat
+                    }
+                };
                 let envelope = MessageEnvelope {
-                    chat_jid: source.chat.to_non_ad_string(),
+                    chat_jid,
                     message_id: m.info.id.as_str().to_string(),
                     sender_jid: Some(
                         resolver
@@ -1284,12 +1342,21 @@ impl WhatsAppEngine {
         }
         let account_id = self.account_id();
         if let Err(e) = self.archive.insert_chat_messages(&account_id, &rows) {
-            warn!("Failed to store live group chat messages: {e}");
+            warn!("Failed to store live chat messages: {e}");
             return;
         }
+        for (lid, pn) in merges {
+            if let Err(e) = self.archive.merge_personal_chat(&account_id, &lid, &pn) {
+                warn!("Failed to merge chat {lid} into {pn}: {e}");
+            }
+        }
         let now = now_secs();
-        let chats: HashSet<&str> = rows.iter().map(|r| r.chat_jid.as_str()).collect();
-        let inserted = chats
+        let groups: HashSet<&str> = rows
+            .iter()
+            .map(|r| r.chat_jid.as_str())
+            .filter(|jid| chat_kind(jid) == Some(ChatKind::Group))
+            .collect();
+        let inserted = groups
             .into_iter()
             .filter(|jid| {
                 self.archive
@@ -1303,15 +1370,15 @@ impl WhatsAppEngine {
         }
     }
 
-    /// Stores the group conversations of a history sync (initial or on-demand). Blocking:
-    /// inflates and decodes the payload. Returns how many messages were new.
+    /// Stores the group and personal conversations of a history sync (initial or on-demand),
+    /// then merges LID chats whose phone number is now known. Blocking: inflates and decodes
+    /// the payload. Returns how many messages were new.
     fn ingest_history_sync(
         &self,
         sync: &wa_events::LazyHistorySync,
         self_jids: &[String],
     ) -> Result<usize> {
         let account_id = self.account_id();
-        let now = now_secs();
         let mut resolver = JidResolver::new(self);
         let mut stream = sync.stream();
         let mut stored = 0;
@@ -1319,8 +1386,11 @@ impl WhatsAppEngine {
             .next_conversation_bytes()
             .map_err(|e| anyhow!("History sync decode failed: {e}"))?
         {
-            // Skip 1:1 chats without decoding their messages.
-            if let Some(id) = conversation_id(bytes).filter(|id| !id.ends_with("@g.us")) {
+            // Skip what is not a chat (status, broadcast lists, newsletters, this number
+            // itself) without decoding its messages.
+            if let Some(id) = conversation_id(bytes)
+                && stored_chat_kind(id, self_jids).is_none()
+            {
                 debug!(
                     "History sync (type {}): skipping chat {id}",
                     sync.sync_type()
@@ -1329,36 +1399,108 @@ impl WhatsAppEngine {
             }
             let conversation = codec::conversation_decode(bytes)
                 .map_err(|e| anyhow!("History sync conversation decode failed: {e}"))?;
-            if !conversation.id.ends_with("@g.us") {
-                continue;
-            }
-            let (info, rows) = history_conversation_rows(&conversation, self_jids, &mut resolver);
-            let inserted =
-                self.archive
-                    .ingest_group_chat_history(&account_id, &info, &rows, now)?;
-            let status = conversation
-                .end_of_history_transfer_type
-                .map(history_status_name);
-            debug!(
-                "History sync (type {}) for {}: {} messages, {} new, end of transfer: {:?}",
+            stored += self.ingest_history_conversation(
+                &account_id,
+                &conversation,
                 sync.sync_type(),
-                conversation.id,
-                conversation.messages.len(),
-                inserted,
-                status
-            );
-            if sync.sync_type() == wa::history_sync::HistorySyncType::ON_DEMAND as i32 {
-                self.archive.record_group_history_answer(
-                    &account_id,
-                    &conversation.id,
-                    now_millis(),
-                    inserted,
-                    status,
-                )?;
-            }
-            stored += inserted;
+                self_jids,
+                &mut resolver,
+            )?;
         }
+        self.merge_resolved_lid_chats();
         Ok(stored)
+    }
+
+    /// Stores one history-sync conversation. Returns how many messages were new.
+    fn ingest_history_conversation(
+        &self,
+        account_id: &str,
+        conversation: &wa::Conversation,
+        sync_type: i32,
+        self_jids: &[String],
+        resolver: &mut JidResolver,
+    ) -> Result<usize> {
+        let (chat_jid, inserted) = match stored_chat_kind(&conversation.id, self_jids) {
+            None => return Ok(0),
+            Some(ChatKind::Group) => {
+                let info = history_group_info(conversation, self_jids, resolver);
+                let rows =
+                    history_message_rows(conversation, &conversation.id, None, self_jids, resolver);
+                let inserted =
+                    self.archive
+                        .ingest_group_chat_history(account_id, &info, &rows, now_secs())?;
+                (conversation.id.clone(), inserted)
+            }
+            Some(ChatKind::Personal) => {
+                let pn = conversation
+                    .pn_jid
+                    .as_deref()
+                    .and_then(normalize_user_jid)
+                    .filter(|j| j.ends_with("@s.whatsapp.net"))
+                    .filter(|j| chat_kind(j) == Some(ChatKind::Personal));
+                let chat_jid = pn.unwrap_or_else(|| resolver.canonical(&conversation.id).0);
+                if self_jids.contains(&chat_jid) {
+                    return Ok(0);
+                }
+                let rows = history_message_rows(
+                    conversation,
+                    &chat_jid,
+                    Some(&chat_jid),
+                    self_jids,
+                    resolver,
+                );
+                let name = [&conversation.name, &conversation.display_name]
+                    .into_iter()
+                    .filter_map(|n| n.as_deref().map(str::trim))
+                    .find(|n| !n.is_empty());
+                let inserted = self
+                    .archive
+                    .ingest_personal_chat_history(account_id, &chat_jid, name, &rows)?;
+                if chat_jid != conversation.id {
+                    self.archive
+                        .merge_personal_chat(account_id, &conversation.id, &chat_jid)?;
+                }
+                (chat_jid, inserted)
+            }
+        };
+        let status = conversation
+            .end_of_history_transfer_type
+            .map(history_status_name);
+        debug!(
+            "History sync (type {sync_type}) for {chat_jid}: {} messages, {inserted} new, end of transfer: {status:?}",
+            conversation.messages.len(),
+        );
+        if sync_type == wa::history_sync::HistorySyncType::ON_DEMAND as i32 {
+            self.archive.record_history_answer(
+                account_id,
+                &chat_jid,
+                now_millis(),
+                inserted,
+                status,
+            )?;
+        }
+        Ok(inserted)
+    }
+
+    /// Merges every stored LID chat whose phone number is now known (`lid_pn_mapping`) into
+    /// that number's chat.
+    fn merge_resolved_lid_chats(&self) {
+        let account_id = self.account_id();
+        let lids = match self.archive.lid_personal_chats(&account_id) {
+            Ok(lids) => lids,
+            Err(e) => {
+                warn!("Failed to list LID chats: {e}");
+                return;
+            }
+        };
+        for lid in lids {
+            let Some((pn, _)) = self.resolve_contact_identity(&lid) else {
+                continue;
+            };
+            if let Err(e) = self.archive.merge_personal_chat(&account_id, &lid, &pn) {
+                warn!("Failed to merge chat {lid} into {pn}: {e}");
+            }
+        }
     }
 }
 
@@ -1654,12 +1796,12 @@ fn conversation_id(bytes: &[u8]) -> Option<&str> {
     std::str::from_utf8(rest.get(read..read.checked_add(len)?)?).ok()
 }
 
-/// Group info and message rows of one history-sync group conversation.
-fn history_conversation_rows(
+/// Group info of one history-sync group conversation.
+fn history_group_info(
     conversation: &wa::Conversation,
     self_jids: &[String],
     resolver: &mut JidResolver,
-) -> (GroupChatHistoryInfo, Vec<ChatMessageRow>) {
+) -> GroupChatHistoryInfo {
     use wa::group_participant::Rank;
 
     let mut self_role = None;
@@ -1685,7 +1827,7 @@ fn history_conversation_rows(
         })
         .collect();
     let non_empty = |s: &Option<String>| s.clone().filter(|s| !s.trim().is_empty());
-    let info = GroupChatHistoryInfo {
+    GroupChatHistoryInfo {
         jid: conversation.id.clone(),
         subject: non_empty(&conversation.name),
         description: non_empty(&conversation.description),
@@ -1695,18 +1837,29 @@ fn history_conversation_rows(
         creation_time: conversation.created_at.and_then(|t| i64::try_from(t).ok()),
         participants,
         self_role,
-    };
-    let rows = conversation
+    }
+}
+
+/// Message rows of one history-sync conversation, stored under `chat_jid`. `peer` is the
+/// person of a personal chat: the sender of its incoming messages, which name no participant.
+fn history_message_rows(
+    conversation: &wa::Conversation,
+    chat_jid: &str,
+    peer: Option<&str>,
+    self_jids: &[String],
+    resolver: &mut JidResolver,
+) -> Vec<ChatMessageRow> {
+    conversation
         .messages
         .iter()
         .filter_map(|m| m.message.as_option())
-        .filter_map(|m| history_message_row(&conversation.id, m, self_jids, resolver))
-        .collect();
-    (info, rows)
+        .filter_map(|m| history_message_row(chat_jid, peer, m, self_jids, resolver))
+        .collect()
 }
 
 fn history_message_row(
     chat_jid: &str,
+    peer: Option<&str>,
     info: &wa::WebMessageInfo,
     self_jids: &[String],
     resolver: &mut JidResolver,
@@ -1725,6 +1878,7 @@ fn history_message_row(
             .or(key.participant.as_deref())
             .filter(|p| !p.is_empty())
             .map(|p| resolver.canonical(p).0)
+            .or_else(|| peer.map(str::to_string))
     };
     let envelope = MessageEnvelope {
         chat_jid: chat_jid.to_string(),
@@ -1864,6 +2018,38 @@ fn parse_group_jid(raw: &str) -> Result<Jid> {
     Ok(jid)
 }
 
+/// A group or personal chat JID.
+fn parse_chat_jid(raw: &str) -> Result<Jid> {
+    let raw = raw.trim();
+    if chat_kind(raw).is_none() {
+        return Err(anyhow!(
+            "'{raw}' is not a chat JID (…@g.us, …@s.whatsapp.net or …@lid)"
+        ));
+    }
+    Jid::from_str(raw).map_err(|e| anyhow!("Invalid chat JID '{raw}': {e}"))
+}
+
+/// The kind of chat to store for `jid`: `None` for what is not a chat (status updates,
+/// broadcast lists, newsletters) and for this number's own JIDs.
+fn stored_chat_kind(jid: &str, self_jids: &[String]) -> Option<ChatKind> {
+    let kind = chat_kind(jid)?;
+    (kind == ChatKind::Group || !self_jids.iter().any(|s| s == jid)).then_some(kind)
+}
+
+/// The chat a caller names: a group or personal chat JID (a device suffix is dropped), or a
+/// phone number for that person's personal chat. `None` when it names no chat.
+pub fn chat_jid_from_input(raw: &str) -> Option<String> {
+    let raw = raw.trim();
+    let jid = if raw.ends_with("@g.us") {
+        raw.to_string()
+    } else if raw.contains('@') {
+        normalize_user_jid(raw)?
+    } else {
+        crate::pacing::normalize_phone_number(raw)?.1
+    };
+    chat_kind(&jid).is_some().then_some(jid)
+}
+
 fn now_secs() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -1966,4 +2152,288 @@ pub fn normalize_user_jid(jid_str: &str) -> Option<String> {
         None => user_part,
     };
     Some(format!("{}@{}", clean_user, server_part))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use whatsapp_rust::types::message::{MessageInfo, MessageSource};
+    use whatsapp_rust::waproto::buffa;
+
+    const GROUP: &str = "120363000000000001@g.us";
+    const SELF_PN: &str = "628999@s.whatsapp.net";
+    const SELF_LID: &str = "77000@lid";
+    const BUDI: &str = "628111@s.whatsapp.net";
+
+    fn self_jids() -> Vec<String> {
+        vec![SELF_PN.to_string(), SELF_LID.to_string()]
+    }
+
+    fn engine(dir: &Path) -> (Arc<WhatsAppEngine>, Archive) {
+        let archive = Archive::in_memory().unwrap();
+        let (engine, _events) =
+            WhatsAppEngine::new("work", dir.join("session.db"), archive.clone());
+        (engine, archive)
+    }
+
+    /// Records a LID → phone number mapping in the account's session store.
+    fn map_lid(dir: &Path, lid_user: &str, phone: &str) {
+        let conn = rusqlite::Connection::open(dir.join("session.db")).unwrap();
+        conn.execute_batch(
+            "CREATE TABLE IF NOT EXISTS lid_pn_mapping (lid TEXT PRIMARY KEY, phone_number TEXT)",
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT OR REPLACE INTO lid_pn_mapping (lid, phone_number) VALUES (?1, ?2)",
+            rusqlite::params![lid_user, phone],
+        )
+        .unwrap();
+    }
+
+    fn jid(raw: &str) -> Jid {
+        Jid::from_str(raw).unwrap()
+    }
+
+    /// A live message in `chat` from `sender`; `alt` is the other person's phone-number alias.
+    fn inbound(
+        id: &str,
+        chat: &str,
+        sender: &str,
+        from_me: bool,
+        alt: Option<&str>,
+    ) -> wa_events::InboundMessage {
+        let source = MessageSource {
+            chat: jid(chat),
+            sender: jid(sender),
+            is_from_me: from_me,
+            is_group: chat.ends_with("@g.us") || chat == "status@broadcast",
+            sender_alt: alt.filter(|_| !from_me).map(jid),
+            recipient_alt: alt.filter(|_| from_me).map(jid),
+            ..Default::default()
+        };
+        let info = MessageInfo {
+            source,
+            id: id.into(),
+            push_name: "Budi".into(),
+            ..Default::default()
+        };
+        wa_events::InboundMessage::builder()
+            .message(Arc::new(wa::Message::text(format!("text {id}"))))
+            .info(Arc::new(info))
+            .build()
+    }
+
+    fn conversation(id: &str, messages: &[(&str, bool)]) -> wa::Conversation {
+        let mut conversation = wa::Conversation::default();
+        conversation.id = id.to_string();
+        for (i, (message_id, from_me)) in messages.iter().enumerate() {
+            let mut key = wa::MessageKey::default();
+            key.remote_jid = Some(id.to_string());
+            key.id = Some(message_id.to_string());
+            key.from_me = Some(*from_me);
+            let mut info = wa::WebMessageInfo::default();
+            info.key = buffa::MessageField::some(key);
+            info.message_timestamp = Some(1_000 + i as u64);
+            info.message =
+                buffa::MessageField::some(wa::Message::text(format!("text {message_id}")));
+            let mut entry = wa::HistorySyncMsg::default();
+            entry.message = buffa::MessageField::some(info);
+            conversation.messages.push(entry);
+        }
+        conversation
+    }
+
+    fn stored(archive: &Archive, chat: &str) -> Vec<(String, Option<String>)> {
+        archive
+            .list_chat_messages("work", chat, None, None, 50)
+            .unwrap()
+            .messages
+            .into_iter()
+            .map(|m| (m.message_id, m.sender_jid))
+            .collect()
+    }
+
+    fn personal_jids(archive: &Archive) -> Vec<String> {
+        let mut jids: Vec<_> = archive
+            .personal_chats(Some("work"), None)
+            .unwrap()
+            .into_iter()
+            .map(|c| c.jid)
+            .collect();
+        jids.sort();
+        jids
+    }
+
+    #[tokio::test]
+    async fn test_live_messages_store_personal_chats_and_skip_non_chats() {
+        let dir = tempfile::tempdir().unwrap();
+        let (engine, archive) = engine(dir.path());
+        engine.store_live_chat_messages(
+            &[
+                inbound("G1", GROUP, BUDI, false, None),
+                inbound("P1", BUDI, "628111:3@s.whatsapp.net", false, None),
+                inbound("P2", BUDI, SELF_PN, true, None),
+                // A LID sender with its phone number alongside joins the phone-number chat.
+                inbound("P3", "55001@lid", "55001@lid", false, Some(BUDI)),
+                // No phone number known: kept as a LID chat.
+                inbound("L1", "55002@lid", "55002@lid", false, None),
+                inbound("S1", "status@broadcast", BUDI, false, None),
+                inbound("B1", "1234567890@broadcast", SELF_PN, true, None),
+                inbound("N1", "120363000000000009@newsletter", BUDI, false, None),
+                inbound("O1", SELF_PN, SELF_PN, true, None),
+                inbound("O2", SELF_LID, SELF_LID, false, None),
+            ],
+            &self_jids(),
+        );
+
+        assert_eq!(personal_jids(&archive), ["55002@lid", BUDI]);
+        let budi = stored(&archive, BUDI);
+        let ids: Vec<_> = budi.iter().map(|(id, _)| id.as_str()).collect();
+        assert_eq!(ids, ["P3", "P2", "P1"]);
+        assert!(
+            budi.iter()
+                .any(|(id, s)| id == "P3" && s.as_deref() == Some(BUDI))
+        );
+        assert!(
+            budi.iter()
+                .any(|(id, s)| id == "P1" && s.as_deref() == Some(BUDI))
+        );
+        assert!(
+            budi.iter()
+                .any(|(id, s)| id == "P2" && s.as_deref() == Some(SELF_PN))
+        );
+        assert_eq!(stored(&archive, GROUP).len(), 1);
+        assert_eq!(archive.group_chats(Some("work"), None).unwrap().len(), 1);
+        for skipped in [
+            "status@broadcast",
+            "1234567890@broadcast",
+            SELF_PN,
+            SELF_LID,
+        ] {
+            assert!(stored(&archive, skipped).is_empty(), "{skipped}");
+        }
+
+        // The LID's phone number becomes known: its chat joins that number's chat.
+        map_lid(dir.path(), "55002", "6284445555");
+        engine.merge_resolved_lid_chats();
+        assert_eq!(personal_jids(&archive), [BUDI, "6284445555@s.whatsapp.net"]);
+        assert_eq!(
+            stored(&archive, "6284445555@s.whatsapp.net"),
+            [(
+                "L1".to_string(),
+                Some("6284445555@s.whatsapp.net".to_string())
+            )]
+        );
+    }
+
+    #[test]
+    fn test_history_conversations_store_personal_chats() {
+        let dir = tempfile::tempdir().unwrap();
+        let (engine, archive) = engine(dir.path());
+        let self_jids = self_jids();
+        let mut resolver = JidResolver::new(&engine);
+        let mut ingest = |conversation: &wa::Conversation| {
+            engine
+                .ingest_history_conversation("work", conversation, 0, &self_jids, &mut resolver)
+                .unwrap()
+        };
+
+        let mut lid_chat = conversation("55003@lid", &[("H1", false), ("H2", true)]);
+        lid_chat.pn_jid = Some("628555@s.whatsapp.net".to_string());
+        lid_chat.name = Some("Rina".to_string());
+        assert_eq!(ingest(&lid_chat), 2);
+        assert_eq!(ingest(&conversation(BUDI, &[("H3", false)])), 1);
+        for skipped in [
+            "status@broadcast",
+            "1234567890@broadcast",
+            "120363000000000009@newsletter",
+            SELF_PN,
+            SELF_LID,
+        ] {
+            assert_eq!(
+                ingest(&conversation(skipped, &[("X", false)])),
+                0,
+                "{skipped}"
+            );
+        }
+
+        assert_eq!(personal_jids(&archive), [BUDI, "628555@s.whatsapp.net"]);
+        let chats = archive.personal_chats(Some("work"), None).unwrap();
+        let rina = chats
+            .iter()
+            .find(|c| c.jid == "628555@s.whatsapp.net")
+            .unwrap();
+        assert_eq!(rina.name.as_deref(), Some("Rina"));
+        assert_eq!(rina.message_count, 2);
+        assert_eq!(
+            stored(&archive, "628555@s.whatsapp.net"),
+            [
+                ("H2".to_string(), Some(SELF_PN.to_string())),
+                ("H1".to_string(), Some("628555@s.whatsapp.net".to_string())),
+            ]
+        );
+        assert_eq!(
+            archive
+                .list_chat_messages("work", "X", None, None, 1)
+                .unwrap()
+                .messages
+                .len(),
+            0
+        );
+        assert_eq!(
+            archive
+                .personal_chats(None, None)
+                .unwrap()
+                .iter()
+                .map(|c| c.message_count)
+                .sum::<i64>(),
+            3
+        );
+    }
+
+    #[test]
+    fn test_sent_messages_are_keyed_by_the_recipient_chat() {
+        let dir = tempfile::tempdir().unwrap();
+        let (engine, _archive) = engine(dir.path());
+        map_lid(dir.path(), "55004", "6286667777");
+        let self_jids = self_jids();
+        let mut resolver = JidResolver::new(&engine);
+        let mut key =
+            |raw: &str| WhatsAppEngine::sent_chat_jid(&jid(raw), &self_jids, &mut resolver);
+        assert_eq!(key(BUDI).as_deref(), Some(BUDI));
+        assert_eq!(key("628111:2@s.whatsapp.net").as_deref(), Some(BUDI));
+        assert_eq!(
+            key("55004@lid").as_deref(),
+            Some("6286667777@s.whatsapp.net")
+        );
+        assert_eq!(key(GROUP).as_deref(), Some(GROUP));
+        for none in [
+            SELF_PN,
+            SELF_LID,
+            "status@broadcast",
+            "1234567890@broadcast",
+        ] {
+            assert_eq!(key(none), None, "{none}");
+        }
+    }
+
+    #[test]
+    fn test_chat_jid_from_input() {
+        assert_eq!(chat_jid_from_input(" +62 811-1 ").as_deref(), None);
+        assert_eq!(
+            chat_jid_from_input("+62 812-3456-789").as_deref(),
+            Some("628123456789@s.whatsapp.net")
+        );
+        assert_eq!(
+            chat_jid_from_input("628111:4@s.whatsapp.net").as_deref(),
+            Some(BUDI)
+        );
+        assert_eq!(chat_jid_from_input(GROUP).as_deref(), Some(GROUP));
+        assert_eq!(
+            chat_jid_from_input("55001@lid").as_deref(),
+            Some("55001@lid")
+        );
+        assert_eq!(chat_jid_from_input("status@broadcast"), None);
+        assert_eq!(chat_jid_from_input("1@newsletter"), None);
+    }
 }

@@ -13,12 +13,16 @@ use std::sync::{Arc, Mutex};
 use tracing::warn;
 
 mod group_chats;
+mod personal_chats;
 
 pub use group_chats::{
-    ChatMessage, ChatMessagePage, ChatMessageRow, GroupChat, GroupChatDetail, GroupChatHistoryInfo,
-    GroupChatMetadata, GroupChatOverview, GroupChatParticipant, GroupChatParticipantRow,
-    GroupSendBlock, MessageAnchor, MessageOrigin, ShownContent, StoredMedia, shown_content,
-    shown_message,
+    ChatHistorySync, ChatKind, ChatMessage, ChatMessagePage, ChatMessageRow, GroupChat,
+    GroupChatDetail, GroupChatHistoryInfo, GroupChatMetadata, GroupChatOverview,
+    GroupChatParticipant, GroupChatParticipantRow, GroupSendBlock, MessageAnchor, MessageOrigin,
+    ShownContent, StoredMedia, chat_kind, shown_content, shown_message,
+};
+pub use personal_chats::{
+    ChatContactGroup, ChatDetail, ChatListItem, PersonalChat, PersonalChatDetail,
 };
 
 pub const SCHEMA: &str = "
@@ -203,6 +207,22 @@ CREATE TABLE IF NOT EXISTS chat_messages (
 
 CREATE INDEX IF NOT EXISTS idx_chat_messages_chat_ts
     ON chat_messages (account_id, chat_jid, timestamp_ms DESC);
+
+CREATE TABLE IF NOT EXISTS wa_personal_chats (
+    account_id           TEXT NOT NULL,
+    jid                  TEXT NOT NULL,   -- canonical: <digits>@s.whatsapp.net, or …@lid until resolved
+    display_name         TEXT,            -- history sync conversation name, else a push name
+    last_message_ms      INTEGER,         -- newest stored message, for sorting
+    history_requested_at INTEGER,                   -- ms; last on-demand history request
+    history_answered_at  INTEGER,                   -- ms; the phone's answer to it, if any
+    history_received     INTEGER NOT NULL DEFAULT 0, -- new messages in that answer
+    history_status       TEXT,                       -- end-of-history state of that answer
+    updated_at           INTEGER NOT NULL,
+    PRIMARY KEY (account_id, jid)
+);
+
+CREATE INDEX IF NOT EXISTS idx_personal_chats_recent
+    ON wa_personal_chats (account_id, last_message_ms DESC);
 ";
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -2165,6 +2185,10 @@ impl Archive {
             params![account_id],
         )?;
         tx.execute(
+            "DELETE FROM wa_personal_chats WHERE account_id = ?1",
+            params![account_id],
+        )?;
+        tx.execute(
             "DELETE FROM chat_messages WHERE account_id = ?1",
             params![account_id],
         )?;
@@ -2194,6 +2218,11 @@ impl Archive {
         // Participants follow their group chats (ON UPDATE CASCADE).
         tx.execute(
             "UPDATE wa_group_chats SET account_id = ?1 WHERE account_id = ?2",
+            params![new_id, old_id],
+        )?;
+
+        tx.execute(
+            "UPDATE wa_personal_chats SET account_id = ?1 WHERE account_id = ?2",
             params![new_id, old_id],
         )?;
 

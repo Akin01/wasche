@@ -1,12 +1,12 @@
-//! WhatsApp group chats (`…@g.us`) per managed account: overviews, metadata, participants and
-//! the locally stored chat history. Everything is keyed by `account_id`, because membership and
-//! history belong to one linked number.
+//! WhatsApp group chats (`…@g.us`) per managed account: overviews, metadata, participants, and
+//! the locally stored chat history shared with personal chats. Everything is keyed by
+//! `account_id`, because membership and history belong to one linked number.
 
 use anyhow::Result;
 use base64::Engine as _;
 use rusqlite::{OptionalExtension, Transaction, params};
 use serde::Serialize;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use whatsapp_rust::prelude::MessageExt;
 use whatsapp_rust::prelude::wa;
 use whatsapp_rust::waproto::codec;
@@ -50,6 +50,42 @@ impl MessageOrigin {
             Self::History => "history",
             Self::Sent => "sent",
         }
+    }
+}
+
+/// The two kinds of chat stored in the archive.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ChatKind {
+    /// A group chat (`…@g.us`).
+    Group,
+    /// A 1:1 chat with a person (`…@s.whatsapp.net`, or `…@lid` until resolved).
+    Personal,
+}
+
+impl ChatKind {
+    pub fn parse(raw: &str) -> Option<Self> {
+        match raw.trim() {
+            "group" => Some(Self::Group),
+            "personal" => Some(Self::Personal),
+            _ => None,
+        }
+    }
+}
+
+/// The kind of chat a JID names, or `None` for JIDs that are not chats: status updates,
+/// broadcast lists, newsletters, device JIDs (`user:device@…`) and anything else.
+pub fn chat_kind(jid: &str) -> Option<ChatKind> {
+    let (user, server) = jid.split_once('@')?;
+    if user.is_empty() || user.contains(':') {
+        return None;
+    }
+    match server {
+        "g.us" => Some(ChatKind::Group),
+        "s.whatsapp.net" | "lid" if user.bytes().all(|b| b.is_ascii_digit()) => {
+            Some(ChatKind::Personal)
+        }
+        _ => None,
     }
 }
 
@@ -474,12 +510,12 @@ pub struct ChatMessagePage {
     /// More rows older than the last returned one are stored locally.
     pub has_more: bool,
     /// The last on-demand history request of this chat; `None` when none was sent.
-    pub history_sync: Option<GroupHistorySync>,
+    pub history_sync: Option<ChatHistorySync>,
 }
 
 /// The last on-demand history request of a chat and the phone's answer to it.
 #[derive(Clone, Debug, Serialize, PartialEq, Eq)]
-pub struct GroupHistorySync {
+pub struct ChatHistorySync {
     pub requested_at_ms: i64,
     /// When the phone answered the request; `None` while it has not.
     pub answered_at_ms: Option<i64>,
@@ -498,20 +534,19 @@ pub struct MessageAnchor {
     pub timestamp_ms: i64,
 }
 
-/// Display name of a joined `contacts` row, with the precedence the contacts list uses. Blank
-/// names and names that are only a phone number (address-book entries saved without a name)
-/// count as missing, so the UI shows the masked number instead of the number in clear.
+/// `expr` trimmed, or NULL when it is blank or only a phone number (address-book entries saved
+/// without a name), so the UI shows the masked number instead of the number in clear.
+pub(super) fn shown_name_sql(expr: &str) -> String {
+    format!("CASE WHEN TRIM({expr}, '+0123456789 -().') = '' THEN NULL ELSE TRIM({expr}) END")
+}
+
+/// Display name of a joined `contacts` row, with the precedence the contacts list uses.
 fn contact_name(alias: &str) -> String {
-    let name = |field: &str| {
-        format!(
-            "CASE WHEN TRIM({alias}.{field}, '+0123456789 -().') = '' THEN NULL ELSE TRIM({alias}.{field}) END"
-        )
-    };
     format!(
         "COALESCE({}, {}, {})",
-        name("full_name"),
-        name("first_name"),
-        name("push_name")
+        shown_name_sql(&format!("{alias}.full_name")),
+        shown_name_sql(&format!("{alias}.first_name")),
+        shown_name_sql(&format!("{alias}.push_name"))
     )
 }
 
@@ -578,19 +613,28 @@ fn replace_participants(
     Ok(())
 }
 
+/// The table holding the list row (and on-demand history state) of a chat.
+fn chat_table(jid: &str) -> &'static str {
+    match chat_kind(jid) {
+        Some(ChatKind::Group) => "wa_group_chats",
+        _ => "wa_personal_chats",
+    }
+}
+
 fn history_sync_state(
     conn: &rusqlite::Connection,
     account_id: &str,
     jid: &str,
-) -> Result<Option<GroupHistorySync>> {
+) -> Result<Option<ChatHistorySync>> {
     let state = conn
-        .prepare_cached(
+        .prepare_cached(&format!(
             "SELECT history_requested_at, history_answered_at, history_received, history_status
-             FROM wa_group_chats
+             FROM {}
              WHERE account_id = ?1 AND jid = ?2 AND history_requested_at IS NOT NULL",
-        )?
+            chat_table(jid)
+        ))?
         .query_row(params![account_id, jid], |r| {
-            Ok(GroupHistorySync {
+            Ok(ChatHistorySync {
                 requested_at_ms: r.get(0)?,
                 answered_at_ms: r.get(1)?,
                 received: r.get(2)?,
@@ -601,7 +645,11 @@ fn history_sync_state(
     Ok(state)
 }
 
-fn insert_messages(tx: &Transaction, account_id: &str, rows: &[ChatMessageRow]) -> Result<usize> {
+pub(super) fn insert_messages(
+    tx: &Transaction,
+    account_id: &str,
+    rows: &[ChatMessageRow],
+) -> Result<usize> {
     let mut insert = tx.prepare_cached(
         "INSERT INTO chat_messages
             (account_id, chat_jid, message_id, sender_jid, push_name, from_me, timestamp_ms, kind,
@@ -632,7 +680,61 @@ fn insert_messages(tx: &Transaction, account_id: &str, rows: &[ChatMessageRow]) 
             r.origin.as_str(),
         ])?;
     }
+    touch_personal_chats(tx, account_id, rows)?;
     Ok(inserted)
+}
+
+/// Keeps the list rows of the personal chats in `rows` current: creates missing ones, moves
+/// `last_message_ms` forward and names a nameless chat after the newest incoming push name.
+fn touch_personal_chats(tx: &Transaction, account_id: &str, rows: &[ChatMessageRow]) -> Result<()> {
+    /// A personal chat's newest message, and its newest incoming message with a push name.
+    struct Touched<'a> {
+        last_ms: i64,
+        push: Option<(i64, &'a str)>,
+    }
+    let mut chats: HashMap<&str, Touched> = HashMap::new();
+    for r in rows
+        .iter()
+        .filter(|r| chat_kind(&r.chat_jid) == Some(ChatKind::Personal))
+    {
+        let chat = chats.entry(r.chat_jid.as_str()).or_insert(Touched {
+            last_ms: r.timestamp_ms,
+            push: None,
+        });
+        chat.last_ms = chat.last_ms.max(r.timestamp_ms);
+        if let Some(push) = r.push_name.as_deref().filter(|_| !r.from_me)
+            && chat.push.is_none_or(|(ts, _)| r.timestamp_ms >= ts)
+        {
+            chat.push = Some((r.timestamp_ms, push));
+        }
+    }
+    if chats.is_empty() {
+        return Ok(());
+    }
+    let mut upsert = tx.prepare_cached(
+        "INSERT INTO wa_personal_chats (account_id, jid, display_name, last_message_ms, updated_at)
+         VALUES (?1, ?2, ?3, ?4, ?5)
+         ON CONFLICT(account_id, jid) DO UPDATE SET
+            display_name = coalesce(wa_personal_chats.display_name, excluded.display_name),
+            last_message_ms = CASE
+                WHEN wa_personal_chats.last_message_ms IS NULL
+                    OR excluded.last_message_ms > wa_personal_chats.last_message_ms
+                THEN excluded.last_message_ms ELSE wa_personal_chats.last_message_ms END,
+            updated_at = excluded.updated_at",
+    )?;
+    let now = now_secs();
+    for (jid, chat) in chats {
+        let push = chat.push.map(|(_, p)| p);
+        upsert.execute(params![account_id, jid, push, chat.last_ms, now])?;
+    }
+    Ok(())
+}
+
+pub(super) fn now_secs() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs() as i64
 }
 
 impl Archive {
@@ -889,7 +991,7 @@ impl Archive {
 
     /// Group chats of one account (or all), ordered by account, then subject (case-insensitive).
     /// `query` matches the subject or the JID.
-    pub fn list_group_chats(
+    pub fn group_chats(
         &self,
         account_id: Option<&str>,
         query: Option<&str>,
@@ -1172,17 +1274,15 @@ impl Archive {
     }
 
     /// Notes an on-demand history request sent at `at_ms`, clearing the previous answer.
-    pub fn mark_group_history_requested(
-        &self,
-        account_id: &str,
-        jid: &str,
-        at_ms: i64,
-    ) -> Result<()> {
+    pub fn mark_history_requested(&self, account_id: &str, jid: &str, at_ms: i64) -> Result<()> {
         let conn = self.conn.lock().unwrap();
         conn.execute(
-            "UPDATE wa_group_chats SET history_requested_at = ?3, history_answered_at = NULL,
-                history_received = 0, history_status = NULL
-             WHERE account_id = ?1 AND jid = ?2",
+            &format!(
+                "UPDATE {} SET history_requested_at = ?3, history_answered_at = NULL,
+                    history_received = 0, history_status = NULL
+                 WHERE account_id = ?1 AND jid = ?2",
+                chat_table(jid)
+            ),
             params![account_id, jid, at_ms],
         )?;
         Ok(())
@@ -1190,7 +1290,7 @@ impl Archive {
 
     /// Records one on-demand answer chunk: `received` new messages and the phone's
     /// end-of-history state. Chunks of one answer add up.
-    pub fn record_group_history_answer(
+    pub fn record_history_answer(
         &self,
         account_id: &str,
         jid: &str,
@@ -1200,10 +1300,13 @@ impl Archive {
     ) -> Result<()> {
         let conn = self.conn.lock().unwrap();
         conn.execute(
-            "UPDATE wa_group_chats SET history_answered_at = ?3,
-                history_received = history_received + ?4,
-                history_status = coalesce(?5, history_status)
-             WHERE account_id = ?1 AND jid = ?2",
+            &format!(
+                "UPDATE {} SET history_answered_at = ?3,
+                    history_received = history_received + ?4,
+                    history_status = coalesce(?5, history_status)
+                 WHERE account_id = ?1 AND jid = ?2",
+                chat_table(jid)
+            ),
             params![account_id, jid, at_ms, received as i64, status],
         )?;
         Ok(())
@@ -1441,7 +1544,7 @@ mod tests {
             .sync_group_chat_overviews("work", &[overview(other, "Alpha")], 2)
             .unwrap();
 
-        let chats = archive.list_group_chats(Some("work"), None).unwrap();
+        let chats = archive.group_chats(Some("work"), None).unwrap();
         let subjects: Vec<_> = chats
             .iter()
             .map(|c| c.subject.as_deref().unwrap())
@@ -1451,10 +1554,7 @@ mod tests {
         assert_eq!(chats[1].left_at, Some(2));
         assert_eq!(chats[1].message_count, 1);
         assert_eq!(chats[1].last_message_at, Some(10));
-        assert_eq!(
-            archive.list_group_chats(None, Some("alp")).unwrap().len(),
-            1
-        );
+        assert_eq!(archive.group_chats(None, Some("alp")).unwrap().len(), 1);
 
         // Listed again: back in.
         archive
@@ -1464,7 +1564,7 @@ mod tests {
     }
 
     #[test]
-    fn test_rename_and_remove_account_cover_group_chats() {
+    fn test_rename_and_remove_account_cover_chats() {
         let archive = Archive::in_memory().unwrap();
         archive.add_managed_account("work", 1).unwrap();
         archive.add_managed_account("sales", 1).unwrap();
@@ -1485,35 +1585,42 @@ mod tests {
                     1,
                 )
                 .unwrap();
+            let mut personal = message("P", 20, MessageOrigin::Sent);
+            personal.chat_jid = "628333@s.whatsapp.net".to_string();
             archive
-                .insert_chat_messages(account, &[message("A", 10, MessageOrigin::Live)])
+                .insert_chat_messages(account, &[message("A", 10, MessageOrigin::Live), personal])
                 .unwrap();
         }
 
         archive.rename_managed_account("work", "office").unwrap();
-        assert!(
-            archive
-                .list_group_chats(Some("work"), None)
-                .unwrap()
-                .is_empty()
-        );
+        assert!(archive.group_chats(Some("work"), None).unwrap().is_empty());
         let detail = archive
             .get_group_chat_detail("office", GROUP, &[])
             .unwrap()
             .unwrap();
         assert_eq!(detail.participants.len(), 2);
         assert_eq!(detail.chat.message_count, 1);
+        let personal = archive.personal_chats(Some("office"), None).unwrap();
+        assert_eq!(personal.len(), 1);
+        assert_eq!(personal[0].message_count, 1);
+        assert!(
+            archive
+                .personal_chats(Some("work"), None)
+                .unwrap()
+                .is_empty()
+        );
 
         archive.remove_managed_account("office").unwrap();
         assert!(
             archive
-                .list_group_chats(Some("office"), None)
+                .group_chats(Some("office"), None)
                 .unwrap()
                 .is_empty()
         );
         assert_eq!(count(&archive, "wa_group_chats"), 1);
         assert_eq!(count(&archive, "wa_group_participants"), 2);
-        assert_eq!(count(&archive, "chat_messages"), 1);
+        assert_eq!(count(&archive, "wa_personal_chats"), 1);
+        assert_eq!(count(&archive, "chat_messages"), 2);
     }
 
     #[test]
@@ -1650,17 +1757,17 @@ mod tests {
         assert_eq!(state(), None);
 
         archive
-            .mark_group_history_requested("work", GROUP, 1_000)
+            .mark_history_requested("work", GROUP, 1_000)
             .unwrap();
         archive
-            .record_group_history_answer("work", GROUP, 2_000, 3, Some("more_available"))
+            .record_history_answer("work", GROUP, 2_000, 3, Some("more_available"))
             .unwrap();
         archive
-            .record_group_history_answer("work", GROUP, 2_500, 2, None)
+            .record_history_answer("work", GROUP, 2_500, 2, None)
             .unwrap();
         assert_eq!(
             state(),
-            Some(GroupHistorySync {
+            Some(ChatHistorySync {
                 requested_at_ms: 1_000,
                 answered_at_ms: Some(2_500),
                 received: 5,
@@ -1670,11 +1777,11 @@ mod tests {
 
         // A new request forgets the previous answer until the phone answers it.
         archive
-            .mark_group_history_requested("work", GROUP, 3_000)
+            .mark_history_requested("work", GROUP, 3_000)
             .unwrap();
         assert_eq!(
             state(),
-            Some(GroupHistorySync {
+            Some(ChatHistorySync {
                 requested_at_ms: 3_000,
                 answered_at_ms: None,
                 received: 0,
