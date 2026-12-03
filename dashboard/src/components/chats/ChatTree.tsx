@@ -457,8 +457,9 @@ export default function ChatTree(props: {
     e.preventDefault();
   };
 
+  /** Refresh asks WhatsApp for each number's groups; personal chats come from stored messages. */
   const refreshTitle = () =>
-    anyConnected() ? 'Refresh chats from WhatsApp' : 'No linked number is connected';
+    anyConnected() ? 'Refresh group chats from WhatsApp' : 'No linked number is connected';
 
   return (
     <section
@@ -509,15 +510,17 @@ export default function ChatTree(props: {
               onInput={(e) => setQuery(e.currentTarget.value)}
             />
           </div>
-          <TipButton
-            class="w-10 h-10 min-[901px]:w-8 min-[901px]:h-8 p-0! shrink-0 rounded-[10px]! min-[901px]:rounded-lg! flex items-center justify-center bg-card! border! border-border-light! text-text-muted! hover:text-text-main! aria-disabled:opacity-40 aria-disabled:cursor-not-allowed aria-disabled:hover:text-text-muted! cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-accent/70"
-            aria-label={refreshTitle()}
-            aria-disabled={!anyConnected() || chatsRefreshing() ? 'true' : undefined}
-            tip={refreshTitle()}
-            onClick={() => anyConnected() && !chatsRefreshing() && fetchChats(true)}
-          >
-            <RefreshCw size={14} class={chatsRefreshing() ? 'animate-spin' : ''} />
-          </TipButton>
+          <Show when={chatTab() === 'group'}>
+            <TipButton
+              class="w-10 h-10 min-[901px]:w-8 min-[901px]:h-8 p-0! shrink-0 rounded-[10px]! min-[901px]:rounded-lg! flex items-center justify-center bg-card! border! border-border-light! text-text-muted! hover:text-text-main! aria-disabled:opacity-40 aria-disabled:cursor-not-allowed aria-disabled:hover:text-text-muted! cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-accent/70"
+              aria-label={refreshTitle()}
+              aria-disabled={!anyConnected() || chatsRefreshing() ? 'true' : undefined}
+              tip={refreshTitle()}
+              onClick={() => anyConnected() && !chatsRefreshing() && fetchChats(true)}
+            >
+              <RefreshCw size={14} class={chatsRefreshing() ? 'animate-spin' : ''} />
+            </TipButton>
+          </Show>
         </div>
 
         {/* `isolate`: keeps hover transitions elsewhere from re-recording every row's paint. */}
