@@ -1857,6 +1857,16 @@ export function closeChatPane(id: number) {
   replaceChatsUrl();
 }
 
+/** Moves a pane to index `to` of the row, keeping every pane's chat and the focus. */
+export function moveChatPane(id: number, to: number) {
+  const from = panesNow.findIndex((p) => p.id === id);
+  const at = Math.max(0, Math.min(to, panesNow.length - 1));
+  if (from < 0 || from === at) return;
+  const panes = panesNow.filter((p) => p.id !== id);
+  panes.splice(at, 0, panesNow[from]);
+  commitPanes(panes, focusedNow);
+}
+
 /** At 900 px and below: shows the list in place of the open chat (its Back button). */
 export function showChatList() {
   setListShown(true);

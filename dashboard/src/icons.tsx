@@ -1530,6 +1530,12 @@ export const Pin = createIcon([
     }
   ]
 ]);
+export const ArrowLeftRight = createIcon([
+  ['path', { d: 'M8 3 4 7l4 4', key: '9rb6wj' }],
+  ['path', { d: 'M4 7h16', key: '6tx8e3' }],
+  ['path', { d: 'm16 21 4-4-4-4', key: '1lwnk5' }],
+  ['path', { d: 'M20 17H4', key: 'h6l3hr' }]
+]);
 export const Columns2 = createIcon([
   ['rect', { width: '18', height: '18', x: '3', y: '3', rx: '2', key: 'afitv7' }],
   ['path', { d: 'M12 3v18', key: '108xh3' }]

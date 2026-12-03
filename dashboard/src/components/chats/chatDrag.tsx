@@ -1,5 +1,5 @@
 import { createSignal, onSettled, Show } from 'solid-js';
-import { Columns2, MessagesSquare } from '../../icons';
+import { ArrowLeftRight, Columns2, MessagesSquare } from '../../icons';
 import { canSplitChats, MAX_CHAT_PANES, chatPanes, type ChatRef } from '../store';
 
 /** Drag data of a chat row (tree or pinned): `{accountId, jid}` as JSON. */
@@ -131,6 +131,130 @@ export function createChatDrop(options: {
             options.onDrop({ accountId: ref.accountId, jid: ref.jid }, z);
           }
         } catch {}
+      }
+    }
+  };
+}
+
+/** Drag data of a pane dragged by its header: the pane id. */
+const PANE_TYPE = 'application/x-wasche-pane';
+
+// Drag data is unreadable until the drop, so the dragged pane is kept here for dragover.
+let draggedPaneNow: number | null = null;
+const [draggedPane, setDraggedPane] = createSignal<number | null>(null);
+/** The pane being dragged by its header, dimmed while it moves. */
+export { draggedPane };
+
+/** Starts dragging a pane by its header. */
+export function startPaneDrag(e: DragEvent, id: number) {
+  if (!e.dataTransfer) return;
+  e.dataTransfer.setData(PANE_TYPE, String(id));
+  e.dataTransfer.effectAllowed = 'move';
+  draggedPaneNow = id;
+  setDraggedPane(id);
+}
+
+export function endPaneDrag() {
+  draggedPaneNow = null;
+  setDraggedPane(null);
+}
+
+export const carriesPane = (e: DragEvent) => !!e.dataTransfer?.types.includes(PANE_TYPE);
+
+/** The index a pane takes in the row when it lands on a side of another pane. */
+export function paneMoveIndex(id: number, targetId: number, side: 'left' | 'right') {
+  const ids = chatPanes().map((p) => p.id);
+  const from = ids.indexOf(id);
+  const target = ids.indexOf(targetId);
+  if (from < 0 || target < 0 || from === target) return null;
+  let at = target + (side === 'right' ? 1 : 0);
+  if (from < at) at--;
+  return at === from ? null : at;
+}
+
+/** Where a dragged pane lands: the half of the target pane it is over. */
+export function PaneMoveOverlay(props: { side: 'left' | 'right' }) {
+  return (
+    <div aria-hidden="true" class="pointer-events-none absolute inset-0 z-40">
+      <div
+        class={`absolute inset-y-2 ${
+          props.side === 'left' ? 'left-2' : 'right-2'
+        } w-[calc(50%-0.75rem)] rounded-xl border-2 border-dashed border-accent bg-bg/85 flex flex-col items-center justify-center gap-2 text-center px-3`}
+      >
+        <ArrowLeftRight size={24} class="text-accent" />
+        <p class="text-sm font-semibold text-text-main">Move here</p>
+      </div>
+    </div>
+  );
+}
+
+/**
+ * A drop target for panes dragged by their header: the left or right half of this pane puts the
+ * dragged pane on that side of it. Drops that would not change the order are not offered.
+ */
+export function createPaneMove(options: {
+  el: () => HTMLElement | undefined;
+  paneId: () => number;
+  onMove: (id: number, to: number) => void;
+}) {
+  const [side, setSide] = createSignal<'left' | 'right' | null>(null);
+  let sideNow: 'left' | 'right' | null = null;
+  let depth = 0;
+  const show = (s: 'left' | 'right' | null) => {
+    if (s === sideNow) return;
+    sideNow = s;
+    setSide(s);
+  };
+  const clear = () => {
+    depth = 0;
+    show(null);
+  };
+  const accepts = (e: DragEvent) =>
+    carriesPane(e) && draggedPaneNow !== null && draggedPaneNow !== options.paneId();
+  const target = (e: DragEvent) => {
+    const el = options.el();
+    if (!el || draggedPaneNow === null) return null;
+    const rect = el.getBoundingClientRect();
+    const s: 'left' | 'right' = e.clientX - rect.left < rect.width / 2 ? 'left' : 'right';
+    const to = paneMoveIndex(draggedPaneNow, options.paneId(), s);
+    return to === null ? null : { side: s, to };
+  };
+
+  onSettled(() => {
+    window.addEventListener('dragend', clear);
+    window.addEventListener('drop', clear);
+    return () => {
+      window.removeEventListener('dragend', clear);
+      window.removeEventListener('drop', clear);
+    };
+  });
+
+  return {
+    side,
+    handlers: {
+      onDragEnter: (e: DragEvent) => {
+        if (!accepts(e)) return;
+        e.preventDefault();
+        depth++;
+      },
+      onDragOver: (e: DragEvent) => {
+        if (!accepts(e)) return;
+        const t = target(e);
+        show(t?.side ?? null);
+        if (!t) return;
+        e.preventDefault();
+        e.dataTransfer!.dropEffect = 'move';
+      },
+      onDragLeave: (e: DragEvent) => {
+        if (carriesPane(e) && --depth <= 0) clear();
+      },
+      onDrop: (e: DragEvent) => {
+        if (!accepts(e)) return;
+        e.preventDefault();
+        const t = target(e);
+        const id = draggedPaneNow;
+        clear();
+        if (t && id !== null) options.onMove(id, t.to);
       }
     }
   };

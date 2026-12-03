@@ -12,8 +12,10 @@ import {
 } from '../../icons';
 import {
   chatKindOf,
+  chatPanes,
   closeChatPane,
   focusChatPane,
+  moveChatPane,
   groupChats,
   isChatPinned,
   openChat,
@@ -32,7 +34,16 @@ import GroupChatMembers from './GroupChatMembers';
 import GroupChatInfo from './GroupChatInfo';
 import PersonalChatInfo from './PersonalChatInfo';
 import ChatAvatar from './ChatAvatar';
-import { carriesChat, ChatDropOverlay, createChatDrop } from './chatDrag';
+import {
+  carriesChat,
+  ChatDropOverlay,
+  createChatDrop,
+  createPaneMove,
+  draggedPane,
+  endPaneDrag,
+  PaneMoveOverlay,
+  startPaneDrag
+} from './chatDrag';
 
 /** Icon buttons of the pane header: 32 px beside the title, 40 px touch targets on phones. */
 const PANE_BTN =
@@ -41,7 +52,8 @@ const PANE_BTN =
 /**
  * One chat pane: a one-row header (Pin, Refresh, Info, Close pane), the messages and the
  * composer. Info opens a drawer over this pane only: members and group info, or the person's
- * contact info. Chats dragged from the list drop here to replace this chat or to split beside it.
+ * contact info. Chats dragged from the list drop here to replace this chat or to split beside it,
+ * and with several panes open the header drags the pane to another place in the row.
  */
 export default function ChatDetail(props: {
   pane: ChatPane;
@@ -89,6 +101,52 @@ export default function ChatDetail(props: {
     splittable: true,
     onDrop: (ref, zone) => openChat(ref, { paneId: props.pane.id, side: zone })
   });
+  const paneMove = createPaneMove({
+    el: () => section,
+    paneId: () => props.pane.id,
+    onMove: moveChatPane
+  });
+  /** Chat drags, pane drags and file drops each answer only their own drag type. */
+  const dropHandlers = {
+    onDragEnter: (e: DragEvent) => {
+      chatDrop.handlers.onDragEnter(e);
+      paneMove.handlers.onDragEnter(e);
+    },
+    onDragOver: (e: DragEvent) => {
+      chatDrop.handlers.onDragOver(e);
+      paneMove.handlers.onDragOver(e);
+    },
+    onDragLeave: (e: DragEvent) => {
+      chatDrop.handlers.onDragLeave(e);
+      paneMove.handlers.onDragLeave(e);
+    },
+    onDrop: (e: DragEvent) => {
+      chatDrop.handlers.onDrop(e);
+      paneMove.handlers.onDrop(e);
+    }
+  };
+  /** Alt+Shift+Left or Right moves the pane one place, outside text fields. */
+  const movePaneByKey = (e: KeyboardEvent) => {
+    if (!e.altKey || !e.shiftKey || e.ctrlKey || e.metaKey || !props.multiple) return false;
+    if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return false;
+    const t = e.target;
+    if (
+      t instanceof HTMLInputElement ||
+      t instanceof HTMLTextAreaElement ||
+      (t instanceof HTMLElement && t.isContentEditable)
+    ) {
+      return false;
+    }
+    e.preventDefault();
+    const at = chatPanes().findIndex((p) => p.id === props.pane.id);
+    // Moving the pane in the DOM can drop focus; put it back where it was.
+    const active = document.activeElement as HTMLElement | null;
+    moveChatPane(props.pane.id, at + (e.key === 'ArrowLeft' ? -1 : 1));
+    requestAnimationFrame(() => {
+      if (active && document.activeElement !== active) active.focus({ preventScroll: true });
+    });
+    return true;
+  };
 
   const isGroup = () => chatKindOf(chat().jid) === 'group';
   const isThisChat = (c: { account_id: string; jid: string }) =>
@@ -146,6 +204,7 @@ export default function ChatDetail(props: {
   };
 
   const onKeyDown = (e: KeyboardEvent) => {
+    if (movePaneByKey(e)) return;
     if (e.key !== 'Escape' || !infoOpen() || e.defaultPrevented) return;
     // A search field's Escape clears it first.
     const t = e.target;
@@ -158,13 +217,14 @@ export default function ChatDetail(props: {
     <section
       ref={section}
       aria-label={title()}
-      class={`card relative flex flex-col min-h-0 overflow-hidden ${
+      aria-keyshortcuts={props.multiple ? 'Alt+Shift+ArrowLeft Alt+Shift+ArrowRight' : undefined}
+      class={`card relative flex flex-col min-h-0 overflow-hidden transition-opacity ${
         props.multiple && props.focused ? 'border-accent/60!' : ''
-      } ${props.class ?? ''}`}
+      } ${draggedPane() === props.pane.id ? 'opacity-50' : ''} ${props.class ?? ''}`}
       onPointerDown={() => focusChatPane(props.pane.id)}
       onFocusIn={() => focusChatPane(props.pane.id)}
       onKeyDown={onKeyDown}
-      {...chatDrop.handlers}
+      {...dropHandlers}
     >
       {/* Header: one row */}
       <div class="flex items-center gap-2.5 pl-4 pr-2.5 py-2.5 max-[900px]:px-3 border-b border-border">
@@ -177,72 +237,87 @@ export default function ChatDetail(props: {
         >
           <ArrowLeft size={16} />
         </button>
-        <div class="max-[900px]:hidden">
-          {/* Initials when the chat has no picture; a person known only by number gets an icon. */}
-          <ChatAvatar
-            chat={chat()}
-            size={36}
-            class="border border-border-light"
-            fallback={
-              <div
-                aria-hidden="true"
-                class="w-9 h-9 shrink-0 rounded-full bg-[#202c33] border border-border-light flex items-center justify-center text-[11px] font-bold text-accent"
-              >
-                <Show when={isGroup() || personalSummary()?.name} fallback={<User size={16} />}>
-                  {initials(title())}
-                </Show>
-              </div>
-            }
-          />
-        </div>
-        <div class="flex-1 min-w-0">
-          <div class="flex items-center gap-2 min-w-0">
-            <h2 class="text-sm max-[900px]:text-[15px] font-bold text-text-main truncate leading-5">
-              {title()}
-            </h2>
-            <Show when={role() === 'admin' || role() === 'superadmin'}>
-              <span class={`${ROLE_BADGE[role()!]} shrink-0`}>{ROLE_LABEL[role()!]}</span>
-            </Show>
-            <Show when={groupSummary()?.left_at}>
-              <span class={`${ROLE_BADGE.left} shrink-0`}>Left</span>
-            </Show>
-            <Show when={!connected()}>
-              <span class={`${ROLE_BADGE.offline} shrink-0`}>Offline</span>
-            </Show>
-          </div>
-          <p class="text-[11px] leading-[14px] text-text-muted truncate mt-0.5 tabular-nums">
-            {chat().accountId}
-            <Show
-              when={isGroup()}
+        {/* Photo and name: the handle that drags this pane to another place in the row. */}
+        <div
+          class={`flex-1 min-w-0 flex items-center gap-2.5 ${
+            props.multiple ? 'min-[901px]:cursor-grab min-[901px]:active:cursor-grabbing' : ''
+          }`}
+          draggable={props.multiple ? 'true' : undefined}
+          title={props.multiple ? 'Drag to move this pane (or Alt+Shift+Left or Right)' : undefined}
+          onDragStart={(e) => {
+            // At 900 px and below one pane shows, so there is nowhere to move it.
+            if (window.matchMedia('(max-width: 900px)').matches) e.preventDefault();
+            else startPaneDrag(e, props.pane.id);
+          }}
+          onDragEnd={endPaneDrag}
+        >
+          <div class="max-[900px]:hidden">
+            {/* Initials when the chat has no picture; a person known only by number gets an icon. */}
+            <ChatAvatar
+              chat={chat()}
+              size={36}
+              class="border border-border-light"
               fallback={
-                <Show
-                  when={phone()}
-                  fallback={
-                    <span class="max-[900px]:hidden" title={chat().jid}>
-                      {' · '}
-                      <span class="font-mono">{chat().jid}</span>
-                    </span>
-                  }
+                <div
+                  aria-hidden="true"
+                  class="w-9 h-9 shrink-0 rounded-full bg-[#202c33] border border-border-light flex items-center justify-center text-[11px] font-bold text-accent"
                 >
-                  {(p) => (
-                    <>
-                      {' · '}
-                      <MaskedPhone value={p()} />
-                    </>
-                  )}
-                </Show>
+                  <Show when={isGroup() || personalSummary()?.name} fallback={<User size={16} />}>
+                    {initials(title())}
+                  </Show>
+                </div>
               }
-            >
-              <Show when={memberCount() !== null}>
-                {' · '}
-                {memberCount()} member{memberCount() === 1 ? '' : 's'}
+            />
+          </div>
+          <div class="flex-1 min-w-0">
+            <div class="flex items-center gap-2 min-w-0">
+              <h2 class="text-sm max-[900px]:text-[15px] font-bold text-text-main truncate leading-5">
+                {title()}
+              </h2>
+              <Show when={role() === 'admin' || role() === 'superadmin'}>
+                <span class={`${ROLE_BADGE[role()!]} shrink-0`}>{ROLE_LABEL[role()!]}</span>
               </Show>
-              <span class="max-[900px]:hidden" title={chat().jid}>
-                {' · '}
-                <span class="font-mono">{chat().jid}</span>
-              </span>
-            </Show>
-          </p>
+              <Show when={groupSummary()?.left_at}>
+                <span class={`${ROLE_BADGE.left} shrink-0`}>Left</span>
+              </Show>
+              <Show when={!connected()}>
+                <span class={`${ROLE_BADGE.offline} shrink-0`}>Offline</span>
+              </Show>
+            </div>
+            <p class="text-[11px] leading-[14px] text-text-muted truncate mt-0.5 tabular-nums">
+              {chat().accountId}
+              <Show
+                when={isGroup()}
+                fallback={
+                  <Show
+                    when={phone()}
+                    fallback={
+                      <span class="max-[900px]:hidden" title={chat().jid}>
+                        {' · '}
+                        <span class="font-mono">{chat().jid}</span>
+                      </span>
+                    }
+                  >
+                    {(p) => (
+                      <>
+                        {' · '}
+                        <MaskedPhone value={p()} />
+                      </>
+                    )}
+                  </Show>
+                }
+              >
+                <Show when={memberCount() !== null}>
+                  {' · '}
+                  {memberCount()} member{memberCount() === 1 ? '' : 's'}
+                </Show>
+                <span class="max-[900px]:hidden" title={chat().jid}>
+                  {' · '}
+                  <span class="font-mono">{chat().jid}</span>
+                </span>
+              </Show>
+            </p>
+          </div>
         </div>
         <div class="flex items-center gap-0.5 shrink-0">
           <button
@@ -500,6 +575,7 @@ export default function ChatDetail(props: {
       </div>
 
       <Show when={chatDrop.zone()}>{(zone) => <ChatDropOverlay zone={zone()} splittable />}</Show>
+      <Show when={paneMove.side()}>{(side) => <PaneMoveOverlay side={side()} />}</Show>
     </section>
   );
 }
