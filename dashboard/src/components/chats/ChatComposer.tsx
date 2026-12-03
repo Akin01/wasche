@@ -26,6 +26,7 @@ import {
   type ModalAttachment
 } from '../modals/shared';
 import { sendBlockMessage } from './format';
+import TipButton from '../TipButton';
 
 const TOOL_BTN =
   'w-10 h-10 p-0! shrink-0 rounded-lg! flex items-center justify-center bg-[#202c33]! border! border-border-light! text-[#d1d7db]! hover:text-text-main! hover:bg-[#2a3942]! disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-accent/70';
@@ -316,16 +317,15 @@ export default function ChatComposer(props: {
 
         <div class="flex items-end gap-2.5 @max-[480px]:gap-2">
           <div class="relative max-sm:hidden" ref={emojiWrap}>
-            <button
-              type="button"
+            <TipButton
               class={`${TOOL_BTN} ${emojiOpen() ? 'border-accent! text-accent!' : ''}`}
               aria-label="Insert emoji"
-              title="Emoji"
               aria-expanded={emojiOpen() ? 'true' : 'false'}
+              tip="Emoji"
               onClick={() => setEmojiOpen(!emojiOpen())}
             >
               <Smile size={16} />
-            </button>
+            </TipButton>
             <Show when={emojiOpen()}>
               <div class="absolute left-0 bottom-full mb-2 bg-card border border-border-light rounded-xl shadow-popover p-2.5 z-40 w-64 animate-popover">
                 <div class="grid grid-cols-6 gap-1">
@@ -347,24 +347,22 @@ export default function ChatComposer(props: {
               </div>
             </Show>
           </div>
-          <button
-            type="button"
+          <TipButton
             class={TOOL_BTN}
             aria-label="Attach photos or videos"
-            title="Photos and videos"
+            tip="Photos and videos"
             onClick={() => mediaInput?.click()}
           >
             <ImageIcon size={16} />
-          </button>
-          <button
-            type="button"
+          </TipButton>
+          <TipButton
             class={TOOL_BTN}
             aria-label="Attach documents"
-            title="Documents"
+            tip="Documents"
             onClick={() => docInput?.click()}
           >
             <Paperclip size={16} />
-          </button>
+          </TipButton>
           <textarea
             ref={textarea}
             id={textareaId}

@@ -35,6 +35,7 @@ import GroupChatMembers from './GroupChatMembers';
 import GroupChatInfo from './GroupChatInfo';
 import PersonalChatInfo from './PersonalChatInfo';
 import ChatAvatar from './ChatAvatar';
+import TipButton from '../TipButton';
 import {
   animatePaneMove,
   carriesChat,
@@ -49,7 +50,7 @@ import {
 
 /** Icon buttons of the pane header: 32 px beside the title, 40 px touch targets on phones. */
 const PANE_BTN =
-  'w-8 h-8 max-[900px]:w-10 max-[900px]:h-10 p-0! shrink-0 rounded-lg! flex items-center justify-center border-none! bg-transparent! text-text-muted! hover:text-text-main! hover:bg-[#2a3942]! aria-pressed:text-accent! aria-pressed:bg-[#202c33]! aria-expanded:text-accent! aria-expanded:bg-[#202c33]! disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-transparent! cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-accent/70';
+  'w-8 h-8 max-[900px]:w-10 max-[900px]:h-10 p-0! shrink-0 rounded-lg! flex items-center justify-center border-none! bg-transparent! text-text-muted! hover:text-text-main! hover:bg-[#2a3942]! aria-pressed:text-accent! aria-pressed:bg-[#202c33]! aria-expanded:text-accent! aria-expanded:bg-[#202c33]! disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-transparent! aria-disabled:opacity-40 aria-disabled:cursor-not-allowed aria-disabled:hover:bg-transparent! aria-disabled:hover:text-text-muted! cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-accent/70';
 
 /**
  * One chat pane: a one-row header (Pin, Refresh, Info, Close pane), the messages and the
@@ -342,54 +343,52 @@ export default function ChatDetail(props: {
           </div>
         </div>
         <div class="flex items-center gap-0.5 shrink-0">
-          <button
-            type="button"
+          <TipButton
+            placement="bottom"
             class={PANE_BTN}
             aria-label="Pin chat"
             aria-pressed={pinned() ? 'true' : 'false'}
-            title={
-              pinned() ? 'Unpin from the top of the chat list' : 'Pin to the top of the chat list'
-            }
+            tip={pinned() ? 'Unpin from the chat list' : 'Pin to the top of the chat list'}
             onClick={() => toggleChatPin(chat())}
           >
             <Pin size={15} fill={pinned() ? 'currentColor' : 'none'} />
-          </button>
-          <button
-            type="button"
+          </TipButton>
+          <TipButton
+            placement="bottom"
             class={PANE_BTN}
             aria-label={isGroup() ? 'Refresh group details' : 'Refresh chat'}
-            title={
+            aria-disabled={!connected() || loading() ? 'true' : undefined}
+            tip={
               connected()
-                ? 'Fetch the latest details and messages'
-                : `${chat().accountId} is offline; showing cached details`
+                ? 'Refresh details and messages'
+                : `${chat().accountId} is offline. Showing cached details`
             }
-            disabled={!connected() || loading()}
-            onClick={refresh}
+            onClick={() => connected() && !loading() && refresh()}
           >
             <RefreshCw size={15} class={loading() ? 'animate-spin' : ''} />
-          </button>
-          <button
+          </TipButton>
+          <TipButton
             ref={infoBtn}
-            type="button"
+            placement="bottom"
             class={PANE_BTN}
             aria-label={infoLabel()}
             aria-expanded={infoOpen() ? 'true' : 'false'}
             aria-controls={drawerId}
-            title={infoOpen() ? `Close ${infoLabel().toLowerCase()}` : infoLabel()}
+            tip={infoOpen() ? `Close ${infoLabel().toLowerCase()}` : infoLabel()}
             onClick={() => (infoOpen() ? closeInfo() : openInfo())}
           >
             <Info size={16} />
-          </button>
+          </TipButton>
           <Show when={props.multiple}>
-            <button
-              type="button"
+            <TipButton
+              placement="bottom"
               class={`${PANE_BTN} max-[900px]:hidden!`}
               aria-label="Close pane"
-              title="Close this pane"
+              tip="Close pane"
               onClick={() => closeChatPane(props.pane.id)}
             >
               <X size={16} />
-            </button>
+            </TipButton>
           </Show>
         </div>
       </div>

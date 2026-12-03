@@ -27,11 +27,9 @@ import ChatDetail from './ChatDetail';
 import ChatAvatar, { avatarMissing } from './ChatAvatar';
 import { ChatDropOverlay, createChatDrop, startChatDrag } from './chatDrag';
 import { Tooltip } from '@kobalte/core/tooltip';
+import { TIP_CLASS } from '../TipButton';
 
 const EMPTY_BTN = 'btn-secondary h-8 px-3 text-xs font-medium rounded-lg cursor-pointer';
-/** Same bubble as the main sidebar's tooltips. */
-const RAIL_TIP =
-  'bg-[#182229] border border-[#2a3942] text-xs px-2.5 py-1 rounded-lg text-[#e9edef] z-50 shadow-xl max-w-64';
 /** Narrowest a pane gets beside others, and the gap between panes (`gap-3`). */
 const PANE_MIN = 340;
 const PANE_GAP = 12;
@@ -124,7 +122,7 @@ export default function ChatsView() {
                 <PanelLeftOpen size={15} />
               </Tooltip.Trigger>
               <Tooltip.Portal>
-                <Tooltip.Content class={RAIL_TIP}>Expand chat list</Tooltip.Content>
+                <Tooltip.Content class={TIP_CLASS}>Expand chat list</Tooltip.Content>
               </Tooltip.Portal>
             </Tooltip>
             {/* Pinned chats: one click makes a chat the focused pane's, Ctrl/Cmd+click splits. */}
@@ -171,7 +169,7 @@ export default function ChatsView() {
                             />
                           </Tooltip.Trigger>
                           <Tooltip.Portal>
-                            <Tooltip.Content class={RAIL_TIP}>
+                            <Tooltip.Content class={TIP_CLASS}>
                               <span class="block font-medium">{name()}</span>
                               <span class="block text-[11px] text-text-muted">
                                 {selected()
