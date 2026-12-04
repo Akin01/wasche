@@ -19,6 +19,7 @@ use whatsapp_rust::store::SqliteStore;
 use whatsapp_rust::types::events as wa_events;
 use whatsapp_rust::wacore::stanza::groups::GroupNotificationAction;
 use whatsapp_rust::wacore::store::DevicePropsOverride;
+use whatsapp_rust::wacore::store::device::default_history_sync_config;
 use whatsapp_rust::wacore_binary::JidExt;
 use whatsapp_rust::waproto::codec;
 use whatsapp_rust::{
@@ -211,10 +212,22 @@ impl WhatsAppEngine {
 
         let bot = Bot::builder()
             .with_backend(store)
+            // Links as WhatsApp's Windows app, which asks the phone for a full history backfill
+            // (up to a year) at pairing and answers older-history requests; a browser link only
+            // gets recent messages. The library ties these four fields together, so the whole
+            // Windows row is set. They only take effect when a device is linked.
             .with_device_props(
                 DevicePropsOverride::new()
                     .with_os("Windows".to_string())
-                    .with_platform_type(wa::device_props::PlatformType::CHROME),
+                    .with_platform_type(wa::device_props::PlatformType::UWP)
+                    .with_require_full_sync(true)
+                    .with_history_sync_config({
+                        let mut config = default_history_sync_config();
+                        config.full_sync_days_limit = Some(365);
+                        config.on_demand_ready = Some(true);
+                        config.complete_on_demand_ready = Some(true);
+                        config
+                    }),
             )
             .with_event_handler(event_handler)
             .build()

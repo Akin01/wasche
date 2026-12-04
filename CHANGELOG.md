@@ -17,7 +17,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Messages are stored locally from live traffic and from WhatsApp history sync, and older ones can be requested from the phone per chat. Messages sent from the dashboard, the MCP send tools and campaigns appear in the recipient's chat. Status updates, broadcast lists and channels are not stored.
   - The composer sends text, photos, videos and documents. Files can be dropped onto the chat or pasted, photos edited and videos trimmed before sending. Photos, videos and stickers open in a viewer.
   - REST API under `/api/chats`, and MCP tools `whatsapp_list_chats`, `whatsapp_get_group_chat`, `whatsapp_get_chat_messages` and `whatsapp_sync_chat_history` (52 tools in total).
-  - WhatsApp only sends a number's full history right after pairing, so numbers paired before this release start with group history and new personal messages only.
+  - A newly linked number now asks the phone for up to a year of history, as WhatsApp's Windows app does, and shows as a Windows device in the phone's linked devices. WhatsApp only sends this history right after linking, so numbers linked before this release keep their group history and new personal messages; re-link one to load its personal chats.
 
 ## [0.4.0] - 2026-12-02
 
