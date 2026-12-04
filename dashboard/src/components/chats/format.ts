@@ -135,3 +135,17 @@ export function sendBlockMessage(reason: ChatSendBlockReason, accountId: string)
       return `${accountId} isn't a participant of this group, so it can't send messages here.`;
   }
 }
+
+/** A chat counts as unread with unread messages or when marked unread. */
+export const isUnread = (c: Pick<GroupChat, 'unread_count' | 'marked_unread'>) =>
+  (c.unread_count ?? 0) > 0 || !!c.marked_unread;
+
+/** A count on a badge: at most "99+". */
+export const badgeCount = (n: number) => (n > 99 ? '99+' : String(n));
+
+/** Spoken form of a chat's unread state, for its accessible name; empty when read. */
+export function unreadLabel(c: Pick<GroupChat, 'unread_count' | 'marked_unread'>): string {
+  const n = c.unread_count ?? 0;
+  if (n > 0) return `${n} unread message${n === 1 ? '' : 's'}`;
+  return c.marked_unread ? 'marked unread' : '';
+}

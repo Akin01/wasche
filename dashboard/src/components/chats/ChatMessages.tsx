@@ -11,7 +11,6 @@ import {
 import type { JSX } from '@solidjs/web';
 import {
   ArrowUp,
-  CheckCheck,
   ChevronDown,
   ExternalLink,
   FileText,
@@ -28,11 +27,17 @@ import {
   chatMediaUrl,
   type ChatRef,
   type ChatSession,
-  type MessageScrollTarget
+  type MessageScrollTarget,
+  chatListEntry,
+  chatReadBusy,
+  firstUnreadMessage,
+  markChatRead,
+  unreadStartKnown
 } from '../store';
 import { getAccountStatusState, type ChatMessage, type LinkPreview } from '../types';
 import { MaskedPhone, phoneText } from '../MaskedPhone';
 import { dayLabel, formatTime, KIND_LABEL, phoneLabel, senderColor } from './format';
+import MessageTicks from './MessageTicks';
 import ChatMediaViewer from './ChatMediaViewer';
 
 const KIND_ICON = {
@@ -54,6 +59,8 @@ interface RowActions {
   group: boolean;
   openMedia: (m: ChatMessage) => void;
   jumpTo: (messageId: string) => void;
+  /** Status and receipts with the polled changes applied. */
+  readState: (m: ChatMessage) => Pick<ChatMessage, 'status' | 'receipts'>;
 }
 
 const URL_PATTERN = /(https?:\/\/[^\s<>"]+[^\s<>".,:;'!?)\]}])/g;
@@ -490,7 +497,12 @@ function MessageRow(props: {
                   {formatTime(m().timestamp_ms)}
                 </time>
                 <Show when={m().from_me}>
-                  <CheckCheck size={13} class="text-info" aria-hidden="true" />
+                  <MessageTicks
+                    m={m()}
+                    state={props.actions.readState(m())}
+                    chat={props.actions.chat}
+                    group={props.actions.group}
+                  />
                 </Show>
               </span>
             </div>
@@ -544,6 +556,8 @@ export default function ChatMessages(props: { session: ChatSession }) {
   let ready = false;
   /** Where the last pin left the scroll position; scroll events at it are the pin's own. */
   let pinnedTop = -1;
+  /** Where the unread divider placement left the scroll position; its scroll events keep it. */
+  let placedTop = -1;
   /** Until then a smooth jump is scrolling: edge paging waits, so it does not cut the jump off. */
   let quietUntil = 0;
   /**
@@ -612,12 +626,35 @@ export default function ChatMessages(props: { session: ChatSession }) {
   let highlightTimer: number | undefined;
   let settleTimer: number | undefined;
 
-  /** Scrolls to where the store asked: the bottom, a jumped-to message, or a day's first row. */
+  /**
+   * Scrolls to where the store asked: the bottom, a jumped-to message, a day's first row, or the
+   * unread divider.
+   */
   const scrollToTarget = (target: MessageScrollTarget) => {
     if (!scroller || !rowsEl) return;
     ready = true;
     if (target.kind === 'bottom') {
       pinToBottom();
+      return;
+    }
+    if (target.kind === 'unread') {
+      const row = rowsEl.querySelector<HTMLElement>(`[data-row-id="${target.id}"]`);
+      if (!row) {
+        pinToBottom();
+        return;
+      }
+      // The divider stays where it lands while previews below it load; the list follows new
+      // messages again once the reader scrolls to the bottom.
+      const place = () => {
+        if (!scroller) return;
+        row.scrollIntoView({ block: 'start' });
+        atBottom = false;
+        placedTop = scroller.scrollTop;
+        captureAnchor();
+      };
+      place();
+      // Rows above render at their real height only now; place it once more.
+      requestAnimationFrame(place);
       return;
     }
     const row = rowsEl.querySelector<HTMLElement>(`[data-row-id="${target.id}"]`);
@@ -694,15 +731,36 @@ export default function ChatMessages(props: { session: ChatSession }) {
       return chatKindOf(chat().jid) === 'group';
     },
     openMedia: setViewing,
-    jumpTo: (messageId) => props.session.jumpToMessage(messageId)
+    jumpTo: (messageId) => props.session.jumpToMessage(messageId),
+    readState: (m) => props.session.readState(m)
   };
+
+  /**
+   * The "N unread messages" divider: above the first incoming message after the read point,
+   * once the window shows where the unread messages start.
+   */
+  const listed = createMemo(() => chatListEntry(chat()));
+  const unreadDivider = createMemo(() => {
+    const c = listed();
+    const count = c?.unread_count ?? 0;
+    if (!c || count <= 0) return null;
+    const readUpto = c.read_upto_ms ?? null;
+    const rows = props.session.messages();
+    if (!unreadStartKnown(rows, readUpto, props.session.hasMoreBefore())) return null;
+    const first = firstUnreadMessage(rows, readUpto);
+    return first ? { id: first.id, count } : null;
+  });
+  const readBlocked = () => !accountOnline() || chatReadBusy(chat());
 
   const onScroll = () => {
     if (!scroller || !ready) return;
     const { scrollTop, scrollHeight, clientHeight } = scroller;
     const fromBottom = scrollHeight - scrollTop - clientHeight;
     // A pin's scroll event can arrive after a preview grew the rows: it is not the reader leaving.
-    atBottom = scrollTop === pinnedTop || fromBottom < 80;
+    if (scrollTop !== placedTop) {
+      placedTop = -1;
+      atBottom = scrollTop === pinnedTop || fromBottom < 80;
+    }
     setAwayFromBottom(fromBottom > clientHeight);
     captureAnchor();
     if (performance.now() < quietUntil || props.session.jumpLoading()) return;
@@ -922,6 +980,33 @@ export default function ChatMessages(props: { session: ChatSession }) {
                             >
                               {dayLabel(m.timestamp_ms)}
                             </button>
+                          </div>
+                        </Show>
+                        <Show when={unreadDivider()?.id === m.id}>
+                          <div class="flex items-center gap-2.5 pt-1 pb-2">
+                            <span aria-hidden="true" class="h-px flex-1 bg-accent/35" />
+                            <span class="flex items-center gap-1 pl-3 pr-1 py-0.5 rounded-full bg-card border border-accent/45 text-[11px] leading-[14px] font-bold">
+                              <span class="text-accent-hover tabular-nums whitespace-nowrap">
+                                {`${unreadDivider()!.count} unread message${unreadDivider()!.count === 1 ? '' : 's'}`}
+                              </span>
+                              <span aria-hidden="true" class="text-text-muted">
+                                ·
+                              </span>
+                              <button
+                                type="button"
+                                title={
+                                  accountOnline()
+                                    ? 'Mark as read. Senders see blue ticks'
+                                    : `${chat().accountId} is offline. Connect it to mark as read`
+                                }
+                                aria-disabled={readBlocked() ? 'true' : undefined}
+                                class={`${HISTORY_BTN} text-text-main! hover:text-accent-hover! aria-disabled:opacity-50 aria-disabled:cursor-not-allowed aria-disabled:hover:text-text-main!`}
+                                onClick={() => !readBlocked() && markChatRead(chat())}
+                              >
+                                Mark as read
+                              </button>
+                            </span>
+                            <span aria-hidden="true" class="h-px flex-1 bg-accent/35" />
                           </div>
                         </Show>
                         <MessageRow

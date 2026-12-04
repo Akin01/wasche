@@ -164,6 +164,12 @@ export interface GroupChat {
   last_message_at: number | null;
   message_count: number;
   updated_at: number;
+  /** Incoming stored messages newer than `read_upto_ms`. Absent from older daemons. */
+  unread_count?: number;
+  /** Marked unread here or on the phone. */
+  marked_unread?: boolean;
+  /** The read point: incoming messages after it are unread. */
+  read_upto_ms?: number | null;
 }
 
 export interface GroupParticipant {
@@ -217,6 +223,12 @@ export interface PersonalChat {
   last_message_at: number | null;
   message_count: number;
   updated_at: number;
+  /** Incoming stored messages newer than `read_upto_ms`. Absent from older daemons. */
+  unread_count?: number;
+  /** Marked unread here or on the phone. */
+  marked_unread?: boolean;
+  /** The read point: incoming messages after it are unread. */
+  read_upto_ms?: number | null;
 }
 
 export interface PersonalChatDetail extends PersonalChat {
@@ -260,6 +272,37 @@ export interface ChatMessage {
   quoted_body: string | null;
   origin: 'live' | 'history' | 'sent';
   link: LinkPreview | null;
+  /** Own messages only; null (or absent from older daemons) when unknown. */
+  status?: MessageStatus | null;
+  /** Own messages in groups only: how many members got, read and played it. */
+  receipts?: MessageReceipts | null;
+}
+
+export type MessageStatus = 'pending' | 'sent' | 'delivered' | 'read' | 'played' | 'error';
+
+/** Cumulative counts: `delivered` includes members who read, `read` those who played. */
+export interface MessageReceipts {
+  delivered: number;
+  read: number;
+  played: number;
+  /** Group members other than you, when known. */
+  total: number | null;
+}
+
+/** One member's receipts for an own message. */
+export interface ReceiptMember {
+  jid: string;
+  phone: string | null;
+  name: string | null;
+  delivered_ms: number | null;
+  read_ms: number | null;
+  played_ms: number | null;
+}
+
+export interface MessageReceiptInfo {
+  message_id: string;
+  total: number | null;
+  members: ReceiptMember[];
 }
 
 /** The preview card WhatsApp attached to a text message's link. */
@@ -296,6 +339,8 @@ export interface ChatMessagePage {
   /** With `around` / `around_ms`: the row id of the message the page is centred on. */
   anchor_id?: number;
   history_sync: ChatHistorySync | null;
+  /** Server clock at the answer; the next `changed_since` poll starts there. */
+  now_ms?: number;
 }
 
 /**

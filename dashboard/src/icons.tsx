@@ -1551,3 +1551,13 @@ export const Info = createIcon([
   ['path', { d: 'M12 16v-4', key: '1dtifu' }],
   ['path', { d: 'M12 8h.01', key: 'e9boi3' }]
 ]);
+export const MessageSquareDot = createIcon([
+  [
+    'path',
+    {
+      d: 'M12.7 3H4a2 2 0 0 0-2 2v16.286a.71.71 0 0 0 1.212.502l2.202-2.202A2 2 0 0 1 6.828 19H20a2 2 0 0 0 2-2v-4.7',
+      key: '5xs2lx'
+    }
+  ],
+  ['circle', { cx: '19', cy: '6', r: '3', key: '1ydfu6' }]
+]);

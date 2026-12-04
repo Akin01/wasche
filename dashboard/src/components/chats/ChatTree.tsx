@@ -13,6 +13,7 @@ import {
   Building2,
   ChevronDown,
   Columns2,
+  MessageSquareDot,
   Hash,
   Megaphone,
   PanelLeftClose,
@@ -27,6 +28,8 @@ import {
 import {
   accounts,
   chatFilters,
+  chatUnreadOnly,
+  setChatUnreadOnly,
   chatKindOf,
   chatPins,
   chatsLoaded,
@@ -49,7 +52,7 @@ import {
 import { getAccountStatusState, type Chat, type ChatKind, type GroupChat } from '../types';
 import { phoneText } from '../MaskedPhone';
 import Segmented from '../Segmented';
-import { groupTitle, listTime, personalTitle } from './format';
+import { badgeCount, groupTitle, isUnread, listTime, personalTitle, unreadLabel } from './format';
 import ChatAvatar, { avatarMissing } from './ChatAvatar';
 import { startChatDrag } from './chatDrag';
 import MessageSearchResults from './MessageSearchResults';
@@ -79,7 +82,7 @@ interface Row {
   expandable: boolean;
   /** Set on account rows. `phone` is masked at render, not here, so a reveal does not
    *  rebuild the rows. */
-  account?: { id: string; phone: string | null; online: boolean; count: number };
+  account?: { id: string; phone: string | null; online: boolean; count: number; unread: number };
   /** Set on chat rows. */
   chat?: Chat;
 }
@@ -129,6 +132,32 @@ const ICON_BTN =
 const ROW_ACTION =
   'w-6 h-6 p-0! shrink-0 rounded-md! flex items-center justify-center border-none! bg-transparent! hover:bg-white/10! cursor-pointer';
 const ROW_ACTION_IDLE = 'text-text-muted! hover:text-text-main!';
+/** Buttons beside the list filter: 40 px touch targets on phones, 32 px beside the list. */
+const FILTER_BTN =
+  'w-10 h-10 min-[901px]:w-8 min-[901px]:h-8 p-0! shrink-0 rounded-[10px]! min-[901px]:rounded-lg! flex items-center justify-center bg-card! border! border-border-light! text-text-muted! hover:text-text-main! aria-disabled:opacity-40 aria-disabled:cursor-not-allowed aria-disabled:hover:text-text-muted! cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-accent/70';
+/** WhatsApp's unread count: accent with the page's dark text, which passes AA on it. */
+export const UNREAD_PILL =
+  'min-w-[18px] h-[18px] px-1 shrink-0 inline-flex items-center justify-center rounded-full bg-accent text-bg text-[11px] leading-none font-bold tabular-nums';
+/**
+ * A chat's unread count, or a dot when it is marked unread with none; its spoken form joins the
+ * row's accessible name.
+ */
+function UnreadBadge(props: { chat: Chat }) {
+  const count = () => props.chat.unread_count ?? 0;
+  return (
+    <Show when={isUnread(props.chat)}>
+      <span
+        aria-hidden="true"
+        title={unreadLabel(props.chat)}
+        class={count() > 0 ? UNREAD_PILL : 'w-2.5 h-2.5 mx-1 shrink-0 rounded-full bg-accent'}
+      >
+        {count() > 0 ? badgeCount(count()) : ''}
+      </span>
+      <span class="sr-only">, {unreadLabel(props.chat)}</span>
+    </Show>
+  );
+}
+
 /** Ctrl+click on Windows and Linux, Cmd+click on macOS: open in a new pane. */
 export const wantsSplit = (e: MouseEvent | KeyboardEvent) => e.ctrlKey || e.metaKey;
 
@@ -206,7 +235,12 @@ function PinnedChats() {
                         fallback={<ChatIcon chat={pin().chat} selected={selected()} />}
                       />
                     </span>
-                    <span class="flex-1 min-w-0 truncate">{titleOf(pin().chat)}</span>
+                    <span
+                      class={`flex-1 min-w-0 truncate ${isUnread(pin().chat) ? 'font-semibold text-text-main' : ''}`}
+                    >
+                      {titleOf(pin().chat)}
+                    </span>
+                    <UnreadBadge chat={pin().chat} />
                     <Show when={mixedKinds() && !avatarMissing(pin().ref)}>
                       <Show
                         when={pin().chat.kind === 'group'}
@@ -248,6 +282,7 @@ const KIND_TEXT = {
     noneOnline: 'No group chats',
     noneOffline: 'No cached group chats',
     noMatch: 'No groups match',
+    noUnreadMatch: 'No unread groups match',
     loading: 'Loading group chats…',
     count: (n: number) => `${n} group chat${n === 1 ? '' : 's'}`
   },
@@ -258,6 +293,7 @@ const KIND_TEXT = {
     noneOnline: 'No personal chats stored yet',
     noneOffline: 'No personal chats stored yet',
     noMatch: 'No personal chats match',
+    noUnreadMatch: 'No unread personal chats match',
     loading: 'Loading personal chats…',
     count: (n: number) => `${n} personal chat${n === 1 ? '' : 's'}`
   }
@@ -326,6 +362,50 @@ export default function ChatTree(props: {
 
   const text = () => KIND_TEXT[chatTab()];
   const query = () => chatFilters()[chatTab()];
+  const unreadOnly = () => chatUnreadOnly()[chatTab()];
+  const toggleUnreadOnly = () => {
+    const kind = chatTab();
+    setChatUnreadOnly((prev) => ({ ...prev, [kind]: !prev[kind] }));
+  };
+
+  /** Chats of each kind with unread messages or marked unread, for the tab badges. */
+  const unreadChats = createMemo(() => {
+    let group = 0;
+    let personal = 0;
+    for (const c of groupChats()) if (isUnread(c)) group++;
+    for (const c of personalChats()) if (isUnread(c)) personal++;
+    return { group, personal };
+  });
+  // The name truncates before the count does when the list is narrow.
+  const tabLabel = (label: string, kind: ChatKind) => (
+    <span class="flex items-center min-w-0">
+      <span class="truncate">{label}</span>
+      <Show when={unreadChats()[kind] > 0}>
+        <span aria-hidden="true" class={`${UNREAD_PILL} ml-1 min-w-4! h-4! text-[10px]!`}>
+          {badgeCount(unreadChats()[kind])}
+        </span>
+        <span class="sr-only">, {unreadChats()[kind]} unread</span>
+      </Show>
+    </span>
+  );
+  // Built once: a new label on every count change would remount the tabs and drop their focus.
+  // The badge takes the icon's place, so both names fit a narrow list.
+  const tabOptions = [
+    {
+      value: 'group' as const,
+      label: tabLabel('Groups', 'group'),
+      get icon() {
+        return unreadChats().group > 0 ? undefined : Users;
+      }
+    },
+    {
+      value: 'personal' as const,
+      label: tabLabel('Personal', 'personal'),
+      get icon() {
+        return unreadChats().personal > 0 ? undefined : User;
+      }
+    }
+  ];
   const setQuery = (value: string) => {
     const kind = chatTab();
     setChatFilters((prev) => ({ ...prev, [kind]: value }));
@@ -338,7 +418,12 @@ export default function ChatTree(props: {
   const allRows = createMemo(() => {
     const q = query().trim().toLowerCase();
     const digits = q.replace(/\D/g, '');
-    const matches = (c: Chat) => chatMatches(c, q, digits);
+    const only = unreadOnly();
+    const open = only ? focusedChat() : null;
+    // The Unread filter keeps the open chat listed after it is marked read.
+    const matches = (c: Chat) =>
+      chatMatches(c, q, digits) &&
+      (!only || isUnread(c) || (open?.accountId === c.account_id && open.jid === c.jid));
     const byAccount = new Map<string, Chat[]>();
     for (const c of chatTab() === 'group' ? groupChats() : personalChats()) {
       const list = byAccount.get(c.account_id);
@@ -369,7 +454,7 @@ export default function ChatTree(props: {
       const visibleTop = top.filter(
         (c) => matches(c) || (isParent(c) && children(c).some(matches))
       );
-      if (q && visibleTop.length === 0) continue;
+      if ((q || only) && visibleTop.length === 0) continue;
 
       const account = accounts().find((a) => a.account_id === id);
       const online = !!account && getAccountStatusState(account.status) === 'Connected';
@@ -385,13 +470,17 @@ export default function ChatTree(props: {
           id,
           phone: online && account?.phone_number ? `+${account.phone_number}` : null,
           online,
-          count: chats.length
+          count: chats.length,
+          unread: chats.reduce((n, c) => (isUnread(c) ? n + 1 : n), 0)
         }
       };
       accountRows.push(accountRow);
       rows.push(accountRow);
       visibleTop.forEach((c, i) => {
-        const kids = isParent(c) ? children(c).filter((k) => matches(c) || matches(k)) : [];
+        // A community matching the search lists all its sub-groups; unread ones only list theirs.
+        const kids = isParent(c)
+          ? children(c).filter((k) => matches(k) || (!only && matches(c)))
+          : [];
         rows.push({
           key: chatKey(c),
           level: 2,
@@ -422,7 +511,8 @@ export default function ChatTree(props: {
   });
 
   /** While filtering every branch is open, so matches are never hidden. */
-  const isOpen = (key: string) => !!query().trim() || !collapsed()[chatTab()].has(key);
+  const isOpen = (key: string) =>
+    !!query().trim() || unreadOnly() || !collapsed()[chatTab()].has(key);
 
   const visibleRows = createMemo(() => {
     const rows = allRows();
@@ -441,7 +531,7 @@ export default function ChatTree(props: {
 
   /** Accounts without chats get a placeholder line (not a tree item) one row tall. */
   const emptyAccount = (r: Row) =>
-    r.account && r.account.count === 0 && !query().trim() && isOpen(r.key);
+    r.account && r.account.count === 0 && !query().trim() && !unreadOnly() && isOpen(r.key);
 
   const indexByKey = createMemo(() => new Map(visibleRows().map((r, i) => [r.key, i])));
 
@@ -648,10 +738,7 @@ export default function ChatTree(props: {
           fill
           label="Chat type"
           class="flex-1 min-w-0"
-          options={[
-            { value: 'group' as const, label: 'Groups', icon: Users },
-            { value: 'personal' as const, label: 'Personal', icon: User }
-          ]}
+          options={tabOptions}
           value={chatTab()}
           onChange={switchChatTab}
         />
@@ -685,7 +772,16 @@ export default function ChatTree(props: {
             />
           </div>
           <TipButton
-            class="w-10 h-10 min-[901px]:w-8 min-[901px]:h-8 p-0! shrink-0 rounded-[10px]! min-[901px]:rounded-lg! flex items-center justify-center bg-card! border! border-border-light! text-text-muted! hover:text-text-main! aria-disabled:opacity-40 aria-disabled:cursor-not-allowed aria-disabled:hover:text-text-muted! cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-accent/70"
+            class={`${FILTER_BTN} aria-pressed:text-accent-hover! aria-pressed:border-accent/60! aria-pressed:bg-accent-dim!`}
+            aria-label="Unread only"
+            aria-pressed={unreadOnly() ? 'true' : 'false'}
+            tip={unreadOnly() ? 'Show all chats' : 'Show only unread chats'}
+            onClick={toggleUnreadOnly}
+          >
+            <MessageSquareDot size={14} />
+          </TipButton>
+          <TipButton
+            class={FILTER_BTN}
             aria-label={refreshTitle()}
             aria-disabled={!anyConnected() || chatsRefreshing() ? 'true' : undefined}
             tip={refreshTitle()}
@@ -709,7 +805,7 @@ export default function ChatTree(props: {
               when={visibleRows().length > 0}
               fallback={
                 <Show
-                  when={query().trim()}
+                  when={query().trim() || unreadOnly()}
                   fallback={
                     <div class="px-2 py-6 text-center space-y-3">
                       <p class="text-xs text-text-muted leading-relaxed">
@@ -726,7 +822,23 @@ export default function ChatTree(props: {
                   }
                 >
                   <p class="px-2 py-3 text-xs text-text-muted">
-                    {text().noMatch} “{query().trim()}”.
+                    <Show
+                      when={query().trim()}
+                      fallback={
+                        <span class="flex flex-col items-start gap-2">
+                          No unread chats.
+                          <button
+                            type="button"
+                            class="btn-secondary h-8 px-3 text-xs font-medium rounded-lg cursor-pointer"
+                            onClick={toggleUnreadOnly}
+                          >
+                            Show all chats
+                          </button>
+                        </span>
+                      }
+                    >
+                      {unreadOnly() ? text().noUnreadMatch : text().noMatch} “{query().trim()}”.
+                    </Show>
                   </p>
                 </Show>
               }
@@ -814,6 +926,12 @@ export default function ChatTree(props: {
                                       ? `${a().id} (${phoneText(a().phone!)})`
                                       : a().id}
                                 </span>
+                                <Show when={a().unread > 0}>
+                                  <span class="font-semibold tabular-nums text-[11px] text-accent-hover whitespace-nowrap">
+                                    {a().unread} unread
+                                    <span class="sr-only"> chats,</span>
+                                  </span>
+                                </Show>
                                 <span
                                   class="font-normal tabular-nums text-[11px] text-text-muted"
                                   title={text().count(a().count)}
@@ -838,12 +956,14 @@ export default function ChatTree(props: {
                                   </span>
                                   {(() => {
                                     const chat = c();
+                                    const unread = (chat.unread_count ?? 0) > 0;
+                                    const title = `flex-1 min-w-0 truncate ${
+                                      isUnread(chat) ? 'font-semibold text-text-main' : ''
+                                    }`;
                                     return chat.kind === 'group' ? (
                                       <>
-                                        <span class="flex-1 min-w-0 truncate">
-                                          {groupTitle(chat)}
-                                        </span>
-                                        <Show when={chat.participant_count !== null}>
+                                        <span class={title}>{groupTitle(chat)}</span>
+                                        <Show when={chat.participant_count !== null && !unread}>
                                           <span
                                             class="font-normal tabular-nums text-[11px] text-text-muted group-hover:hidden group-focus-visible:hidden"
                                             title={`${chat.participant_count} members`}
@@ -854,14 +974,14 @@ export default function ChatTree(props: {
                                       </>
                                     ) : (
                                       <>
-                                        <span class="flex-1 min-w-0 truncate">
-                                          {personalTitle(chat)}
-                                        </span>
+                                        <span class={title}>{personalTitle(chat)}</span>
                                         <Show when={chat.last_message_at}>
                                           {(t) => (
                                             <time
                                               datetime={new Date(t()).toISOString()}
-                                              class="font-normal tabular-nums text-[11px] text-text-muted whitespace-nowrap group-hover:hidden group-focus-visible:hidden"
+                                              class={`font-normal tabular-nums text-[11px] whitespace-nowrap group-hover:hidden group-focus-visible:hidden ${
+                                                unread ? 'text-accent-hover' : 'text-text-muted'
+                                              }`}
                                             >
                                               {listTime(t())}
                                             </time>
@@ -870,6 +990,7 @@ export default function ChatTree(props: {
                                       </>
                                     );
                                   })()}
+                                  <UnreadBadge chat={c()} />
                                   {/* Mouse shortcuts; Ctrl+Enter splits and the header pins. */}
                                   <span class="hidden group-hover:flex group-focus-visible:flex items-center gap-0.5 -mr-1 shrink-0">
                                     <button

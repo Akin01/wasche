@@ -18,6 +18,7 @@ import type {
   ContactGroup,
   GroupChat,
   PersonalChat,
+  MessageReceiptInfo,
   ImportInvalidRow,
   ToastItem,
   ActiveModal,
@@ -1428,6 +1429,46 @@ export const [chatFilters, setChatFilters] = createSignal<Record<ChatKind, strin
   group: '',
   personal: ''
 });
+/** Each list's Unread filter: only chats with unread messages or marked unread. */
+export const [chatUnreadOnly, setChatUnreadOnly] = createSignal<Record<ChatKind, boolean>>({
+  group: false,
+  personal: false
+});
+
+/** A chat's entry in the loaded lists (unread state, names); undefined until listed. */
+export function chatListEntry(ref: ChatRef): Chat | undefined {
+  const list: Chat[] = chatKindOf(ref.jid) === 'group' ? groupChats() : personalChats();
+  return list.find((c) => c.account_id === ref.accountId && c.jid === ref.jid);
+}
+
+/**
+ * First incoming message after the read point (a null read point: the first incoming one).
+ * Reactions and system rows do not count as unread, as on WhatsApp and in `unread_count`.
+ */
+export function firstUnreadMessage(
+  rows: readonly ChatMessage[],
+  readUpto: number | null
+): ChatMessage | undefined {
+  return rows.find(
+    (m) =>
+      !m.from_me &&
+      m.kind !== 'reaction' &&
+      m.kind !== 'system' &&
+      (readUpto === null || m.timestamp_ms > readUpto)
+  );
+}
+
+/**
+ * The window shows where the unread messages start: it reaches back to the read point, or holds
+ * the start of the chat. Otherwise its first incoming message is not the first unread one.
+ */
+export function unreadStartKnown(
+  rows: readonly ChatMessage[],
+  readUpto: number | null,
+  moreBefore: boolean
+): boolean {
+  return !moreBefore || (readUpto !== null && !!rows[0] && rows[0].timestamp_ms <= readUpto);
+}
 
 const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
@@ -1462,7 +1503,8 @@ async function fetchMessagePage(
     has_more_before: data.has_more_before ?? hasMore,
     has_more_after: !!data.has_more_after,
     anchor_id: typeof data.anchor_id === 'number' ? data.anchor_id : undefined,
-    history_sync: data.history_sync ?? null
+    history_sync: data.history_sync ?? null,
+    now_ms: typeof data.now_ms === 'number' ? data.now_ms : undefined
   };
 }
 
@@ -1472,6 +1514,8 @@ type MessagePlace =
   | { kind: 'message'; id: number; query?: string }
   /** The first message of a chosen day: scrolled to the top with its date. */
   | { kind: 'date'; id: number }
+  /** The first unread message, with the unread divider above it: scrolled to the top. */
+  | { kind: 'unread'; id: number }
   /** The latest messages: pinned to the bottom. */
   | { kind: 'bottom' };
 /** `seq` tells a new request from one already handled. */
@@ -1504,6 +1548,11 @@ export interface ChatSession {
   readonly newSinceLeft: Accessor<number>;
   readonly scrollTarget: Accessor<MessageScrollTarget | null>;
   readonly historySync: Accessor<HistorySyncState>;
+  /**
+   * A message's delivery status and group receipts, with the changes polled since its row
+   * loaded applied.
+   */
+  readState(m: ChatMessage): Pick<ChatMessage, 'status' | 'receipts'>;
   /** Details (group metadata and members, or the person's contact info); `refresh` asks WhatsApp. */
   fetchDetail(refresh?: boolean): Promise<void>;
   /** Pages one step back through the stored history; past the cap the newest page drops. */
@@ -1569,9 +1618,10 @@ function createChatSession(ref: ChatRef, messageId?: string): ChatSession {
   let newerInFlight = false;
   /** Bumped when the window is replaced: pages asked for before then are dropped. */
   let generation = 0;
-  /** Newest stored message time seen at the live end; counts what arrives after the window left. */
   let liveNewestMs: number | null = null;
   let targetSeq = 0;
+  /** Server clock of the last answer that status changes are known up to; null on old daemons. */
+  let changesSeenMs: number | null = null;
   const [detail, setDetail] = createSignal<ChatDetail | null>(null);
   const [detailLoading, setDetailLoading] = createSignal(false);
   const [detailError, setDetailError] = createSignal<string | null>(null);
@@ -1585,6 +1635,11 @@ function createChatSession(ref: ChatRef, messageId?: string): ChatSession {
   const [newSinceLeft, setNewSinceLeft] = createSignal(0);
   const [scrollTarget, setScrollTarget] = createSignal<MessageScrollTarget | null>(null);
   const [historySync, setHistorySync] = createSignal<HistorySyncState>({ status: 'idle' });
+  /** Status and receipts that changed after their row loaded, by row id. */
+  const [readChanges, setReadChanges] = createSignal<
+    ReadonlyMap<number, Pick<ChatMessage, 'status' | 'receipts'>>
+  >(new Map());
+  const readState = (m: ChatMessage) => readChanges().get(m.id) ?? m;
 
   const newestMs = (list: ChatMessage[]) => list[list.length - 1]?.timestamp_ms ?? 0;
 
@@ -1610,6 +1665,9 @@ function createChatSession(ref: ChatRef, messageId?: string): ChatSession {
   /** Replaces the window with a page; pages asked for before it no longer apply. */
   function replace(page: ChatMessagePage) {
     generation++;
+    // The new rows are at least as fresh as any change polled before.
+    if (readChanges().size > 0) setReadChanges(new Map());
+    if (changesSeenMs === null && page.now_ms !== undefined) changesSeenMs = page.now_ms;
     commit(freshRows(page.messages, new Set()), page.has_more_before, page.has_more_after);
   }
 
@@ -1653,13 +1711,14 @@ function createChatSession(ref: ChatRef, messageId?: string): ChatSession {
     }
   }
 
-  async function loadLatest() {
+  /** Replaces the window with a page, then scrolls to the place `placeIn` picks in it. */
+  async function loadPage(query: MessagePageQuery, placeIn: () => MessagePlace) {
     const jump = startJump();
     try {
-      const page = await fetchMessagePage(ref, {});
+      const page = await fetchMessagePage(ref, query);
       if (!alive || jump.gen !== generation || !page || page === 'missing') return;
       replace(page);
-      target({ kind: 'bottom' });
+      target(placeIn());
     } catch (e: unknown) {
       if (!alive) return;
       if (messagesLoaded())
@@ -1669,6 +1728,23 @@ function createChatSession(ref: ChatRef, messageId?: string): ChatSession {
       if (alive) setMessagesLoaded(true);
       endJump(jump.id);
     }
+  }
+
+  const loadLatest = () => loadPage({}, () => ({ kind: 'bottom' }));
+
+  /**
+   * Opens at the unread divider: from the newest page when the unread messages fit in it, else
+   * from the page around the read point. Opening never marks the chat read.
+   */
+  function loadAtUnread(chat: Chat) {
+    const readUpto = chat.read_upto_ms ?? null;
+    const far = readUpto !== null && (chat.unread_count ?? 0) > MESSAGE_PAGE - 10;
+    return loadPage(far ? { aroundMs: readUpto } : {}, () => {
+      const first = firstUnreadMessage(rows, readUpto);
+      return first && unreadStartKnown(rows, readUpto, moreBefore)
+        ? { kind: 'unread', id: first.id }
+        : { kind: 'bottom' };
+    });
   }
 
   async function loadOlder() {
@@ -1904,8 +1980,32 @@ function createChatSession(ref: ChatRef, messageId?: string): ChatSession {
     }
   }
 
+  /** Patches the status and receipts of loaded own messages that changed since the last poll. */
+  async function pollReadChanges() {
+    if (changesSeenMs === null || !rows.some((m) => m.from_me)) return;
+    try {
+      const res = await fetch(`${chatApi(ref)}/messages?changed_since=${changesSeenMs}`);
+      if (!res.ok) return;
+      const data = await readJsonBody<{ messages: ChatMessage[]; now_ms: number }>(res);
+      if (!alive || typeof data.now_ms !== 'number') return;
+      changesSeenMs = data.now_ms;
+      const changed = data.messages || [];
+      if (changed.length === 0) return;
+      const held = new Set(rows.map((m) => m.id));
+      let next: Map<number, Pick<ChatMessage, 'status' | 'receipts'>> | null = null;
+      for (const m of changed) {
+        if (!held.has(m.id)) continue;
+        next ??= new Map(readChanges());
+        next.set(m.id, { status: m.status ?? null, receipts: m.receipts ?? null });
+      }
+      if (next) setReadChanges(next);
+    } catch (e: unknown) {
+      console.error('Error polling message receipts', e);
+    }
+  }
+
   async function tick() {
-    await Promise.all([pollMessages(), pollHistorySync()]);
+    await Promise.all([pollMessages(), pollHistorySync(), pollReadChanges()]);
     // The account connected or dropped since the details loaded: its send state changed.
     const loaded = detail();
     if (!alive || !loaded) return;
@@ -1915,7 +2015,9 @@ function createChatSession(ref: ChatRef, messageId?: string): ChatSession {
   }
 
   fetchDetail();
+  const listed = chatListEntry(ref);
   if (messageId) jumpToMessage(messageId);
+  else if (listed && (listed.unread_count ?? 0) > 0) loadAtUnread(listed);
   else loadLatest();
 
   return {
@@ -1933,6 +2035,7 @@ function createChatSession(ref: ChatRef, messageId?: string): ChatSession {
     newSinceLeft,
     scrollTarget,
     historySync,
+    readState,
     fetchDetail,
     loadOlder,
     loadNewer,
@@ -2232,6 +2335,7 @@ export function toggleChatPin(ref: ChatRef) {
  */
 export async function fetchChats(refresh = false) {
   if (refresh) setChatsRefreshing(true);
+  const startedAt = performance.now();
   try {
     const res = await fetch(`/api/chats${refresh ? '?refresh=1' : ''}`);
     const data = await readJsonBody<{
@@ -2247,8 +2351,17 @@ export async function fetchChats(refresh = false) {
     const groups: GroupChat[] = [];
     const personal: PersonalChat[] = [];
     for (const c of data.chats || []) {
-      if (c.kind === 'group') groups.push(c);
-      else if (c.kind === 'personal') personal.push(c);
+      const override =
+        readOverrides.size > 0
+          ? readOverrides.get(chatKey({ accountId: c.account_id, jid: c.jid }))
+          : undefined;
+      const chat = override ? { ...c, ...override.patch } : c;
+      if (chat.kind === 'group') groups.push(chat);
+      else if (chat.kind === 'personal') personal.push(chat);
+    }
+    // A list asked for after a mark settled already carries it.
+    for (const [key, o] of readOverrides) {
+      if (o.settledAt !== null && o.settledAt < startedAt) readOverrides.delete(key);
     }
     if (JSON.stringify(groups) !== JSON.stringify(groupChats())) setGroupChats(groups);
     if (JSON.stringify(personal) !== JSON.stringify(personalChats())) setPersonalChats(personal);
@@ -2263,6 +2376,98 @@ export async function fetchChats(refresh = false) {
     setChatsLoaded(true);
     if (refresh) setChatsRefreshing(false);
   }
+}
+
+type ReadPatch = Pick<Chat, 'unread_count' | 'marked_unread' | 'read_upto_ms'>;
+
+/**
+ * Marks applied to the lists before the daemon confirmed them. A list request that started
+ * before a mark settled may still carry the old state, so the mark is laid over it until a
+ * request started after it lands.
+ */
+const readOverrides = new Map<string, { patch: ReadPatch; settledAt: number | null }>();
+const [readMarksBusy, setReadMarksBusy] = createSignal<ReadonlySet<string>>(new Set());
+/** A Mark as read or Mark as unread of this chat is in flight. */
+export const chatReadBusy = (ref: ChatRef) => readMarksBusy().has(chatKey(ref));
+
+function patchListedChat(ref: ChatRef, patch: ReadPatch) {
+  const patched = <T extends Chat>(list: T[]): T[] =>
+    list.map((c) => (c.account_id === ref.accountId && c.jid === ref.jid ? { ...c, ...patch } : c));
+  if (chatKindOf(ref.jid) === 'group') setGroupChats(patched(groupChats()));
+  else setPersonalChats(patched(personalChats()));
+}
+
+/**
+ * Marks a chat read (sends read receipts for its unread messages: senders see blue ticks, and
+ * the phone shows it read) or unread (only the phone and this list change). The list updates at
+ * once and goes back if the daemon refuses.
+ */
+async function postReadMark(ref: ChatRef, read: boolean) {
+  const key = chatKey(ref);
+  if (readMarksBusy().has(key)) return;
+  const before = chatListEntry(ref);
+  const previous: ReadPatch = {
+    unread_count: before?.unread_count,
+    marked_unread: before?.marked_unread,
+    read_upto_ms: before?.read_upto_ms
+  };
+  const override: { patch: ReadPatch; settledAt: number | null } = {
+    patch: read
+      ? {
+          unread_count: 0,
+          marked_unread: false,
+          read_upto_ms: before?.last_message_at ?? before?.read_upto_ms ?? null
+        }
+      : { marked_unread: true },
+    settledAt: null
+  };
+  readOverrides.set(key, override);
+  setReadMarksBusy((prev) => new Set(prev).add(key));
+  patchListedChat(ref, override.patch);
+  try {
+    const res = await fetch(`${chatApi(ref)}/${read ? 'read' : 'unread'}`, { method: 'POST' });
+    const data = await readJsonBody<{
+      unread_count: number;
+      marked_unread: boolean;
+      error: string;
+    }>(res);
+    if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+    override.patch = {
+      ...override.patch,
+      unread_count: data.unread_count ?? override.patch.unread_count,
+      marked_unread: data.marked_unread ?? override.patch.marked_unread
+    };
+    patchListedChat(ref, override.patch);
+  } catch (e: unknown) {
+    readOverrides.delete(key);
+    patchListedChat(ref, previous);
+    showToast(`Could not mark as ${read ? 'read' : 'unread'}: ${errorText(e)}`, 'error');
+  } finally {
+    override.settledAt = performance.now();
+    setReadMarksBusy((prev) => {
+      const next = new Set(prev);
+      next.delete(key);
+      return next;
+    });
+  }
+}
+
+export const markChatRead = (ref: ChatRef) => postReadMark(ref, true);
+export const markChatUnread = (ref: ChatRef) => postReadMark(ref, false);
+
+/** Who got, read and played one of your messages. Throws with the daemon's error. */
+export async function fetchMessageReceipts(
+  ref: ChatRef,
+  messageId: string
+): Promise<MessageReceiptInfo> {
+  const res = await fetch(`${chatApi(ref)}/messages/${encodeURIComponent(messageId)}/receipts`);
+  const data = await readJsonBody<MessageReceiptInfo & { error: string }>(res);
+  if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+  return {
+    message_id: data.message_id ?? messageId,
+    total: data.total ?? null,
+    members: data.members || []
+  };
 }
 
 /**

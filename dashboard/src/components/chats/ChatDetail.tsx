@@ -1,4 +1,4 @@
-import { createEffect, createSignal, createUniqueId, Show } from 'solid-js';
+import { createEffect, createMemo, createSignal, createUniqueId, Show } from 'solid-js';
 import {
   AlertTriangle,
   ArrowLeft,
@@ -10,7 +10,9 @@ import {
   Search,
   User,
   X,
-  MoreVertical
+  MoreVertical,
+  CheckCheck,
+  MessageSquareDot
 } from '../../icons';
 import { DropdownMenu } from '@kobalte/core/dropdown-menu';
 import {
@@ -25,6 +27,10 @@ import {
   personalChats,
   showChatList,
   toggleChatPin,
+  chatListEntry,
+  chatReadBusy,
+  markChatRead,
+  markChatUnread,
   type ChatPane
 } from '../store';
 import type { GroupChatDetail, PersonalChatDetail } from '../types';
@@ -207,6 +213,15 @@ export default function ChatDetail(props: {
   const pinned = () => isChatPinned(chat());
   const loading = () => session().detailLoading();
   const infoLabel = () => (isGroup() ? 'Group info' : 'Contact info');
+
+  /** The list entry carries the unread state; the details do not. */
+  const listed = createMemo(() => chatListEntry(chat()));
+  const needsRead = () => {
+    const c = listed();
+    return !!c && ((c.unread_count ?? 0) > 0 || !!c.marked_unread);
+  };
+  const readBlocked = () => !connected() || chatReadBusy(chat());
+  const markRead = () => !readBlocked() && markChatRead(chat());
 
   const refresh = () => {
     session().fetchDetail(true);
@@ -393,6 +408,42 @@ export default function ChatDetail(props: {
           >
             <RefreshCw size={15} class={loading() ? 'animate-spin' : ''} />
           </TipButton>
+          {/* One slot: Mark as read while the chat is unread, else Mark as unread. Neither
+              happens on its own: opening or reading a chat sends no receipts. */}
+          <Show
+            when={needsRead()}
+            fallback={
+              <TipButton
+                placement="bottom"
+                class={`${PANE_BTN} @max-[480px]/header:hidden!`}
+                aria-label="Mark as unread"
+                aria-disabled={readBlocked() ? 'true' : undefined}
+                tip={
+                  connected()
+                    ? 'Mark as unread. Only your phone and this list change'
+                    : `${chat().accountId} is offline`
+                }
+                onClick={() => !readBlocked() && markChatUnread(chat())}
+              >
+                <MessageSquareDot size={15} />
+              </TipButton>
+            }
+          >
+            <TipButton
+              placement="bottom"
+              class={`${PANE_BTN} @max-[480px]/header:hidden!`}
+              aria-label="Mark as read"
+              aria-disabled={readBlocked() ? 'true' : undefined}
+              tip={
+                connected()
+                  ? 'Mark as read. Senders see blue ticks'
+                  : `${chat().accountId} is offline. Connect it to mark as read`
+              }
+              onClick={markRead}
+            >
+              <CheckCheck size={16} class="text-accent-hover" />
+            </TipButton>
+          </Show>
           <DropdownMenu placement="bottom-end" gutter={6}>
             <DropdownMenu.Trigger
               class={`${PANE_BTN} @min-[481px]/header:hidden!`}
@@ -413,6 +464,17 @@ export default function ChatDetail(props: {
                 >
                   <RefreshCw size={14} class={loading() ? 'animate-spin' : ''} />
                   {connected() ? 'Refresh' : 'Refresh (offline)'}
+                </DropdownMenu.Item>
+                <DropdownMenu.Item
+                  class={MENU_ITEM}
+                  disabled={readBlocked()}
+                  onSelect={() => (needsRead() ? markRead() : markChatUnread(chat()))}
+                >
+                  <Show when={needsRead()} fallback={<MessageSquareDot size={14} />}>
+                    <CheckCheck size={14} />
+                  </Show>
+                  {needsRead() ? 'Mark as read' : 'Mark as unread'}
+                  {connected() ? '' : ' (offline)'}
                 </DropdownMenu.Item>
               </DropdownMenu.Content>
             </DropdownMenu.Portal>
