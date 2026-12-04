@@ -1988,13 +1988,16 @@ export async function refreshPersonalChats() {
     const res = await fetch('/api/contacts/sync', { method: 'POST' });
     const data = await readJsonBody<{ success?: boolean; error?: string }>(res);
     if (!res.ok || !data.success) {
-      showToast(`Could not refresh contact names: ${data.error || `HTTP ${res.status}`}`, 'error');
+      showToast(
+        `Could not update names from your phone contacts: ${data.error || `HTTP ${res.status}`}`,
+        'error'
+      );
       return;
     }
     await new Promise((resolve) => setTimeout(resolve, 1500));
     await fetchChats();
   } catch (e: unknown) {
-    showToast(`Could not refresh contact names: ${errorText(e)}`, 'error');
+    showToast(`Could not update names from your phone contacts: ${errorText(e)}`, 'error');
   } finally {
     setChatsRefreshing(false);
   }

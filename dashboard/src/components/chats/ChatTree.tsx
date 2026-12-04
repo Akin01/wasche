@@ -460,14 +460,14 @@ export default function ChatTree(props: {
 
   /**
    * Groups: each number lists its groups from WhatsApp again. Personal chats come from stored
-   * messages, so their refresh resyncs contact names from WhatsApp instead.
+   * messages, so their refresh updates the names saved in the phone's contacts instead.
    */
   const refreshTitle = () =>
     !anyConnected()
       ? 'No linked number is connected'
       : chatTab() === 'group'
         ? 'Refresh group chats from WhatsApp'
-        : 'Refresh contact names from WhatsApp';
+        : 'Update names from your phone contacts';
   const refresh = () => {
     if (!anyConnected() || chatsRefreshing()) return;
     if (chatTab() === 'group') fetchChats(true);
