@@ -315,6 +315,9 @@ export interface ChatSearchHit {
   snippet: string;
 }
 
+/** Search hit order: best match first, or newest message first. */
+export type ChatSearchSort = 'relevance' | 'recent';
+
 export interface ToastItem {
   id: string;
   message: string;

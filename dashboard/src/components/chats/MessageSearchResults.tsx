@@ -8,10 +8,10 @@ import ChatAvatar from './ChatAvatar';
 import { ChatIcon, wantsSplit } from './ChatTree';
 
 /** Waits this long after the last keystroke before searching, so typing sends one request. */
-const SEARCH_DEBOUNCE_MS = 250;
+export const SEARCH_DEBOUNCE_MS = 250;
 
 /** A snippet's text with the matched terms (between U+0002 and U+0003) marked. */
-function Snippet(props: { text: string }) {
+export function Snippet(props: { text: string }) {
   const parts = () =>
     props.text.split('\u0002').flatMap((chunk, i) => {
       if (i === 0) return [{ text: chunk, match: false }];

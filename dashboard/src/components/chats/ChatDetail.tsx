@@ -1,4 +1,4 @@
-import { createSignal, createUniqueId, Show } from 'solid-js';
+import { createEffect, createSignal, createUniqueId, Show } from 'solid-js';
 import {
   AlertTriangle,
   ArrowLeft,
@@ -9,8 +9,10 @@ import {
   RefreshCw,
   Search,
   User,
-  X
+  X,
+  MoreVertical
 } from '../../icons';
+import { DropdownMenu } from '@kobalte/core/dropdown-menu';
 import {
   chatKindOf,
   chatPanes,
@@ -35,6 +37,7 @@ import GroupChatMembers from './GroupChatMembers';
 import GroupChatInfo from './GroupChatInfo';
 import PersonalChatInfo from './PersonalChatInfo';
 import ChatAvatar from './ChatAvatar';
+import ChatFindBar from './ChatFindBar';
 import TipButton from '../TipButton';
 import {
   animatePaneMove,
@@ -44,16 +47,21 @@ import {
   createChatDrop,
   draggedPane
 } from './chatDrag';
+/** Rows of the header's More menu. */
+const MENU_ITEM =
+  'flex items-center gap-2.5 h-8 px-2.5 rounded-md text-xs text-text-main cursor-pointer outline-none data-highlighted:bg-[#2a3942] data-disabled:opacity-40 data-disabled:cursor-not-allowed';
 
 /** Icon buttons of the pane header: 32 px beside the title, 40 px touch targets on phones. */
 const PANE_BTN =
   'w-8 h-8 max-[900px]:w-10 max-[900px]:h-10 p-0! shrink-0 rounded-lg! flex items-center justify-center border-none! bg-transparent! text-text-muted! hover:text-text-main! hover:bg-[#2a3942]! aria-pressed:text-accent! aria-pressed:bg-[#202c33]! aria-expanded:text-accent! aria-expanded:bg-[#202c33]! disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-transparent! aria-disabled:opacity-40 aria-disabled:cursor-not-allowed aria-disabled:hover:bg-transparent! aria-disabled:hover:text-text-muted! cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-accent/70';
 
 /**
- * One chat pane: a one-row header (Pin, Refresh, Info, Close pane), the messages and the
- * composer. Info opens a drawer over this pane only: members and group info, or the person's
- * contact info. Chats dragged from the list drop here to replace this chat or to split beside it,
- * and with several panes open the header drags the pane to another place in the row.
+ * One chat pane: a one-row header (Pin, Refresh, Search, Info, Close pane), the messages and the
+ * composer. Search (or Ctrl/Cmd+F inside the pane) opens a bar under the header that steps
+ * through this chat's matches. Info opens a drawer over this pane only: members and group info,
+ * or the person's contact info; it and the search bar close each other. Chats dragged from the
+ * list drop here to replace this chat or to split beside it, and with several panes open the
+ * header drags the pane to another place in the row.
  */
 export default function ChatDetail(props: {
   pane: ChatPane;
@@ -75,6 +83,7 @@ export default function ChatDetail(props: {
   let drawer: HTMLElement | undefined;
 
   const openInfo = () => {
+    setFindOpen(false);
     setInfoUsed(true);
     setInfoOpen(true);
     requestAnimationFrame(() => drawer?.focus({ preventScroll: true }));
@@ -90,6 +99,30 @@ export default function ChatDetail(props: {
     const t = e.target;
     if (t instanceof Node && !drawer?.contains(t) && !infoBtn?.contains(t)) setInfoOpen(false);
   };
+
+  // Search in this chat. The bar mounts while open and starts empty each time; the drawer and
+  // the bar both cover the top of the messages, so opening one closes the other.
+  const findId = createUniqueId();
+  const [findOpen, setFindOpen] = createSignal(false);
+  let findBtn: HTMLButtonElement | undefined;
+  let findInput: HTMLInputElement | undefined;
+  const openFind = () => {
+    setInfoOpen(false);
+    setFindOpen(true);
+    // Already open: back to its field. A new bar focuses its field itself once it renders.
+    findInput?.focus({ preventScroll: true });
+    findInput?.select();
+  };
+  const closeFind = () => {
+    setFindOpen(false);
+    findInput = undefined;
+    findBtn?.focus();
+  };
+  // Another chat in this pane: its matches are not this one's.
+  createEffect(session, () => {
+    setFindOpen(false);
+    findInput = undefined;
+  });
 
   // Files dragged over the chat: the composer stages them on drop. The depth counter keeps the
   // overlay up while the pointer crosses child elements, which each fire enter/leave.
@@ -196,6 +229,17 @@ export default function ChatDetail(props: {
 
   const onKeyDown = (e: KeyboardEvent) => {
     if (movePaneByKey(e)) return;
+    if (
+      (e.ctrlKey || e.metaKey) &&
+      !e.altKey &&
+      !e.shiftKey &&
+      e.key.toLowerCase() === 'f' &&
+      !e.defaultPrevented
+    ) {
+      e.preventDefault();
+      openFind();
+      return;
+    }
     if (e.key !== 'Escape' || !infoOpen() || e.defaultPrevented) return;
     // A search field's Escape clears it first.
     const t = e.target;
@@ -227,7 +271,7 @@ export default function ChatDetail(props: {
     >
       {/* Header: one row. With several panes, its photo and name (and the grip shown on hover)
           drag the pane to another place in the row. */}
-      <div class="group/header relative flex items-center gap-2.5 pl-4 pr-2.5 py-2.5 max-[900px]:px-3 border-b border-border">
+      <div class="@container/header group/header relative flex items-center gap-2.5 pl-4 pr-2.5 py-2.5 max-[900px]:px-3 border-b border-border">
         <Show when={props.multiple}>
           <div
             aria-hidden="true"
@@ -323,9 +367,11 @@ export default function ChatDetail(props: {
           </div>
         </div>
         <div class="flex items-center gap-0.5 shrink-0">
+          {/* Narrow panes (three side by side) keep the title readable: Pin and Refresh move
+              into a More menu. */}
           <TipButton
             placement="bottom"
-            class={PANE_BTN}
+            class={`${PANE_BTN} @max-[480px]/header:hidden!`}
             aria-label="Pin chat"
             aria-pressed={pinned() ? 'true' : 'false'}
             tip={pinned() ? 'Unpin from the chat list' : 'Pin to the top of the chat list'}
@@ -335,7 +381,7 @@ export default function ChatDetail(props: {
           </TipButton>
           <TipButton
             placement="bottom"
-            class={PANE_BTN}
+            class={`${PANE_BTN} @max-[480px]/header:hidden!`}
             aria-label={isGroup() ? 'Refresh group details' : 'Refresh chat'}
             aria-disabled={!connected() || loading() ? 'true' : undefined}
             tip={
@@ -346,6 +392,43 @@ export default function ChatDetail(props: {
             onClick={() => connected() && !loading() && refresh()}
           >
             <RefreshCw size={15} class={loading() ? 'animate-spin' : ''} />
+          </TipButton>
+          <DropdownMenu placement="bottom-end" gutter={6}>
+            <DropdownMenu.Trigger
+              class={`${PANE_BTN} @min-[481px]/header:hidden!`}
+              aria-label="More actions"
+            >
+              <MoreVertical size={16} />
+            </DropdownMenu.Trigger>
+            <DropdownMenu.Portal>
+              <DropdownMenu.Content class="z-50 min-w-48 p-1 rounded-lg bg-[#182229] border border-[#2a3942] shadow-xl outline-none">
+                <DropdownMenu.Item class={MENU_ITEM} onSelect={() => toggleChatPin(chat())}>
+                  <Pin size={14} fill={pinned() ? 'currentColor' : 'none'} />
+                  {pinned() ? 'Unpin chat' : 'Pin chat'}
+                </DropdownMenu.Item>
+                <DropdownMenu.Item
+                  class={MENU_ITEM}
+                  disabled={!connected() || loading()}
+                  onSelect={refresh}
+                >
+                  <RefreshCw size={14} class={loading() ? 'animate-spin' : ''} />
+                  {connected() ? 'Refresh' : 'Refresh (offline)'}
+                </DropdownMenu.Item>
+              </DropdownMenu.Content>
+            </DropdownMenu.Portal>
+          </DropdownMenu>
+          <TipButton
+            ref={findBtn}
+            placement="bottom"
+            class={PANE_BTN}
+            aria-label="Search in chat"
+            aria-expanded={findOpen() ? 'true' : 'false'}
+            aria-controls={findOpen() ? findId : undefined}
+            aria-keyshortcuts="Control+F Meta+F"
+            tip={findOpen() ? 'Close search' : 'Search in chat (Ctrl+F)'}
+            onClick={() => (findOpen() ? closeFind() : openFind())}
+          >
+            <Search size={15} />
           </TipButton>
           <TipButton
             ref={infoBtn}
@@ -402,6 +485,16 @@ export default function ChatDetail(props: {
       </Show>
 
       <div class="relative flex-1 min-h-0 flex flex-col">
+        <Show when={findOpen()}>
+          <ChatFindBar
+            id={findId}
+            session={session()}
+            buttonClass={PANE_BTN}
+            senderFallback={isGroup() ? 'Unknown sender' : title()}
+            inputRef={(el) => (findInput = el)}
+            onClose={closeFind}
+          />
+        </Show>
         {/* Covered by the drawer while it is open, so it leaves the tab order too. */}
         <div
           inert={infoOpen()}

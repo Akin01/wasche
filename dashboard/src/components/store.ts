@@ -12,6 +12,7 @@ import type {
   ChatMessage,
   ChatMessagePage,
   ChatSearchHit,
+  ChatSearchSort,
   ChatSendBlockReason,
   Contact,
   ContactGroup,
@@ -1467,8 +1468,8 @@ async function fetchMessagePage(
 
 /** Where a pane's message list should scroll once the rows it names have rendered. */
 type MessagePlace =
-  /** A jumped-to message: centred and flashed. */
-  | { kind: 'message'; id: number }
+  /** A jumped-to message: centred and flashed, with `query`'s words marked in it when given. */
+  | { kind: 'message'; id: number; query?: string }
   /** The first message of a chosen day: scrolled to the top with its date. */
   | { kind: 'date'; id: number }
   /** The latest messages: pinned to the bottom. */
@@ -1511,8 +1512,11 @@ export interface ChatSession {
   loadNewer(): Promise<void>;
   /** Replaces the window with the newest page and scrolls to the bottom. */
   loadLatest(): Promise<void>;
-  /** Shows a stored message: scrolls to it if loaded, else loads the page around it. */
-  jumpToMessage(messageId: string): Promise<void>;
+  /**
+   * Shows a stored message: scrolls to it if loaded, else loads the page around it. `query` (a
+   * search's text) has its words marked in the message while it flashes.
+   */
+  jumpToMessage(messageId: string, query?: string): Promise<void>;
   /** Loads the page around `dayStartMs` and scrolls to the first message on or after it. */
   jumpToDate(dayStartMs: number): Promise<void>;
   /** At the live end appends new rows; elsewhere only counts them. */
@@ -1780,10 +1784,10 @@ function createChatSession(ref: ChatRef, messageId?: string): ChatSession {
     else await pollMessages();
   }
 
-  async function jumpToMessage(id: string) {
+  async function jumpToMessage(id: string, query?: string) {
     const held = rows.find((m) => m.message_id === id);
     if (held) {
-      target({ kind: 'message', id: held.id });
+      target({ kind: 'message', id: held.id, query });
       return;
     }
     const jump = startJump();
@@ -1804,7 +1808,7 @@ function createChatSession(ref: ChatRef, messageId?: string): ChatSession {
         return;
       }
       replace(page);
-      target({ kind: 'message', id: anchor });
+      target({ kind: 'message', id: anchor, query });
     } catch (e: unknown) {
       if (!alive) return;
       showToast(`Could not load that message: ${errorText(e)}`, 'error');
@@ -2322,19 +2326,25 @@ export async function sendChatMessage(
 const CHAT_SEARCH_PAGE = 30;
 
 /**
- * Stored messages of one chat kind matching `q`, best match first. Throws with the daemon's
- * error, or an `AbortError` when `signal` cancels a stale request.
+ * Stored messages matching `q`, best match first or newest first (`sort`), of one chat kind
+ * or one chat. Throws with the daemon's error, or an `AbortError` when `signal` cancels a stale
+ * request.
  */
 export async function searchChatMessages(
-  query: { q: string; kind: ChatKind; offset: number },
+  query: { q: string; offset: number; kind?: ChatKind; chat?: ChatRef; sort?: ChatSearchSort },
   signal: AbortSignal
 ): Promise<{ hits: ChatSearchHit[]; hasMore: boolean }> {
   const params = new URLSearchParams({
     q: query.q,
-    kind: query.kind,
     limit: String(CHAT_SEARCH_PAGE),
     offset: String(query.offset)
   });
+  if (query.kind) params.set('kind', query.kind);
+  if (query.chat) {
+    params.set('account_id', query.chat.accountId);
+    params.set('jid', query.chat.jid);
+  }
+  if (query.sort) params.set('sort', query.sort);
   const res = await fetch(`/api/chats/search?${params}`, { signal });
   const data = await readJsonBody<{ hits: ChatSearchHit[]; has_more: boolean; error: string }>(res);
   if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);

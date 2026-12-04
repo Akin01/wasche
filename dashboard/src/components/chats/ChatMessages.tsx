@@ -58,8 +58,61 @@ interface RowActions {
 
 const URL_PATTERN = /(https?:\/\/[^\s<>"]+[^\s<>".,:;'!?)\]}])/g;
 
-/** Text with its web addresses as links that open in a new tab. */
-function Linkified(props: { text: string }): JSX.Element {
+/** Lower case without accents, as the search index compares words. */
+const fold = (s: string) =>
+  s
+    .normalize('NFD')
+    .replace(/\p{M}+/gu, '')
+    .toLowerCase();
+
+/** The words of a search, folded: each one marks the words of a message that start with it. */
+function searchTerms(query: string): string[] {
+  return [...new Set(fold(query).match(/[\p{L}\p{N}]+/gu) ?? [])];
+}
+
+const WORD_PATTERN = /[\p{L}\p{N}\p{M}]+/gu;
+
+/** `text` cut into runs, the words starting with one of `terms` marked, as the search matched. */
+function markedParts(text: string, terms: string[]): { text: string; match: boolean }[] {
+  const parts: { text: string; match: boolean }[] = [];
+  let last = 0;
+  for (const word of text.matchAll(WORD_PATTERN)) {
+    const folded = fold(word[0]);
+    if (!terms.some((t) => folded.startsWith(t))) continue;
+    if (word.index > last) parts.push({ text: text.slice(last, word.index), match: false });
+    parts.push({ text: word[0], match: true });
+    last = word.index + word[0].length;
+  }
+  if (last < text.length) parts.push({ text: text.slice(last), match: false });
+  return parts;
+}
+
+/** Text with the words matching `terms` marked; plain text without terms. */
+function Marked(props: { text: string; terms: string[] | null }): JSX.Element {
+  return (
+    <Show when={props.terms} fallback={props.text}>
+      {(terms) => (
+        <For each={markedParts(props.text, terms())}>
+          {(part) =>
+            part.match ? (
+              <mark class="bg-accent-hover/25 text-inherit rounded-[3px] box-decoration-clone">
+                {part.text}
+              </mark>
+            ) : (
+              part.text
+            )
+          }
+        </For>
+      )}
+    </Show>
+  );
+}
+
+/**
+ * Text with its web addresses as links that open in a new tab, and the words matching `terms`
+ * (a search that jumped here) marked, links included.
+ */
+function Linkified(props: { text: string; terms: string[] | null }): JSX.Element {
   return (
     <For each={props.text.split(URL_PATTERN)}>
       {(part, i) =>
@@ -70,10 +123,10 @@ function Linkified(props: { text: string }): JSX.Element {
             rel="noopener noreferrer"
             class="text-info underline decoration-info/40 underline-offset-2 hover:decoration-info break-all"
           >
-            {part}
+            <Marked text={part} terms={props.terms} />
           </a>
         ) : (
-          part
+          <Marked text={part} terms={props.terms} />
         )
       }
     </For>
@@ -359,6 +412,8 @@ function MessageRow(props: {
   m: ChatMessage;
   actions: RowActions;
   highlighted: boolean;
+  /** Search words to mark in the text while the row flashes after a search jump. */
+  terms: string[] | null;
   reactions: ReactionChip[] | undefined;
 }) {
   const m = () => props.m;
@@ -413,7 +468,10 @@ function MessageRow(props: {
                   m().kind === 'other' && !m().body ? 'italic text-text-muted' : 'text-text-main'
                 }`}
               >
-                <Show when={m().kind === 'other'} fallback={<Linkified text={m().body ?? ''} />}>
+                <Show
+                  when={m().kind === 'other'}
+                  fallback={<Linkified text={m().body ?? ''} terms={props.terms} />}
+                >
                   {m().body ?? "This type of message can't be shown here."}
                   <span class="block mt-0.5 text-[11px] italic text-text-muted">
                     Open it in WhatsApp on the phone.
@@ -547,8 +605,12 @@ export default function ChatMessages(props: { session: ChatSession }) {
   });
 
   const smoothMotion = () => !window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-  const [highlighted, setHighlighted] = createSignal<number | null>(null);
+  /** The flashing row after a jump, and the search words to mark in it. */
+  const [highlighted, setHighlighted] = createSignal<{ id: number; terms: string[] | null } | null>(
+    null
+  );
   let highlightTimer: number | undefined;
+  let settleTimer: number | undefined;
 
   /** Scrolls to where the store asked: the bottom, a jumped-to message, or a day's first row. */
   const scrollToTarget = (target: MessageScrollTarget) => {
@@ -566,9 +628,21 @@ export default function ChatMessages(props: { session: ChatSession }) {
     const distance = Math.abs(
       el.getBoundingClientRect().top - scroller.getBoundingClientRect().top
     );
+    window.clearTimeout(settleTimer);
     if (smoothMotion() && distance < scroller.clientHeight * 2) {
       quietUntil = performance.now() + 700;
       el.scrollIntoView({ block, behavior: 'smooth' });
+      // Rows the scroll passes render at their real height only as they come into view, which
+      // moves the target; once the scroll ends, place it again if it drifted.
+      settleTimer = window.setTimeout(() => {
+        if (!scroller || !el.isConnected || target.seq !== handledTarget) return;
+        const box = scroller.getBoundingClientRect();
+        const at = el.getBoundingClientRect();
+        const want = block === 'center' ? box.top + (box.height - at.height) / 2 : box.top;
+        if (Math.abs(at.top - want) < 24) return;
+        quietUntil = performance.now() + 500;
+        el.scrollIntoView({ block, behavior: 'smooth' });
+      }, 700);
     } else {
       el.scrollIntoView({ block });
       // Rows around it render at their real height only now; place it once more.
@@ -578,7 +652,8 @@ export default function ChatMessages(props: { session: ChatSession }) {
       });
     }
     if (target.kind === 'message') {
-      setHighlighted(target.id);
+      const terms = target.query ? searchTerms(target.query) : [];
+      setHighlighted({ id: target.id, terms: terms.length > 0 ? terms : null });
       window.clearTimeout(highlightTimer);
       highlightTimer = window.setTimeout(() => setHighlighted(null), 1800);
     }
@@ -730,11 +805,13 @@ export default function ChatMessages(props: { session: ChatSession }) {
     <div ref={root} class="relative flex-1 min-h-0 flex flex-col">
       {/* `isolate` lets Chrome reuse this list's paint while a hover transition elsewhere
           (composer buttons) repaints; without it every frame of that transition re-records every
-          message. */}
+          message. Focusable outside the tab order, so a click among the messages puts focus in
+          the pane, where Ctrl or Cmd+F opens the chat search. */}
       <div
         ref={scroller}
+        tabindex="-1"
         onScroll={onScroll}
-        class="isolate flex-1 min-h-0 overflow-y-auto bg-bg px-6 py-2.5 max-[900px]:px-3"
+        class="isolate flex-1 min-h-0 overflow-y-auto bg-bg px-6 py-2.5 max-[900px]:px-3 outline-none"
         aria-busy={
           props.session.messagesLoaded() && !props.session.jumpLoading() ? 'false' : 'true'
         }
@@ -850,7 +927,8 @@ export default function ChatMessages(props: { session: ChatSession }) {
                         <MessageRow
                           m={m}
                           actions={actions}
-                          highlighted={highlighted() === m.id}
+                          highlighted={highlighted()?.id === m.id}
+                          terms={highlighted()?.id === m.id ? highlighted()!.terms : null}
                           reactions={reactions().get(m.message_id)}
                         />
                       </div>
