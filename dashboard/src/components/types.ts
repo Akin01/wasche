@@ -287,8 +287,32 @@ export interface ChatHistorySync {
 export interface ChatMessagePage {
   /** Newest first. */
   messages: ChatMessage[];
+  /** Same as `has_more_before`; kept for the MCP tool. */
   has_more: boolean;
+  /** Stored rows older than the oldest returned one exist. */
+  has_more_before: boolean;
+  /** Stored rows newer than the newest returned one exist. */
+  has_more_after: boolean;
+  /** With `around` / `around_ms`: the row id of the message the page is centred on. */
+  anchor_id?: number;
   history_sync: ChatHistorySync | null;
+}
+
+/**
+ * One stored message matching a search. `snippet` is plain text with each matched term between
+ * U+0002 and U+0003, and `…` where the text was cut.
+ */
+export interface ChatSearchHit {
+  account_id: string;
+  chat_jid: string;
+  chat_kind: 'group' | 'personal';
+  chat_title: string | null;
+  message_id: string;
+  row_id: number;
+  timestamp_ms: number;
+  from_me: boolean;
+  sender_name: string | null;
+  snippet: string;
 }
 
 export interface ToastItem {

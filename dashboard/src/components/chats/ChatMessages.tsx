@@ -12,6 +12,7 @@ import type { JSX } from '@solidjs/web';
 import {
   ArrowUp,
   CheckCheck,
+  ChevronDown,
   ExternalLink,
   FileText,
   Image as ImageIcon,
@@ -23,12 +24,11 @@ import {
 } from '../../icons';
 import {
   accounts,
-  chatKey,
   chatKindOf,
   chatMediaUrl,
-  showToast,
   type ChatRef,
-  type ChatSession
+  type ChatSession,
+  type MessageScrollTarget
 } from '../store';
 import { getAccountStatusState, type ChatMessage, type LinkPreview } from '../types';
 import { MaskedPhone, phoneText } from '../MaskedPhone';
@@ -291,8 +291,8 @@ interface ReactionChip {
 
 /**
  * Reactions per reacted-to message id, from the loaded rows (oldest first). Each sender keeps
- * only their latest reaction, and an empty one takes it back, as on WhatsApp. The loaded rows
- * run back from the newest, so every reaction to a loaded message is loaded too.
+ * only their latest reaction, and an empty one takes it back, as on WhatsApp. Reactions stored
+ * after the loaded window show once the window reaches them.
  */
 function reactionsByMessage(messages: ChatMessage[]): Map<string, ReactionChip[]> {
   const latest = new Map<string, Map<string, { emoji: string; name: string; mine: boolean }>>();
@@ -373,7 +373,7 @@ function MessageRow(props: {
           <article
             class={`max-w-[min(560px,85%)] max-sm:max-w-[92%] min-w-0 flex flex-col gap-1 px-3 pt-2 pb-[7px] rounded-xl transition-shadow duration-300 ${
               m().from_me ? 'bg-wa-bubble' : 'bg-card border border-border'
-            } ${props.highlighted ? 'ring-2 ring-accent shadow-[0_0_0_6px_rgba(0,168,132,0.18)]' : ''}`}
+            } ${props.highlighted ? 'ring-2 ring-accent shadow-[0_0_0_4px_rgba(0,168,132,0.22)]' : ''}`}
           >
             <Show when={!m().from_me && props.actions.group}>
               <div class="flex items-center gap-1.5 min-w-0 text-xs leading-4">
@@ -450,91 +450,159 @@ function MessageRow(props: {
   );
 }
 
+/** How close to either end of the loaded window scrolling pages in more, in pixels. */
+const EDGE_PX = 600;
+
+/** A local day as `YYYY-MM-DD`, the value of a date input. */
+function isoDay(ms: number): string {
+  const d = new Date(ms);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
+const HISTORY_BTN =
+  'h-6 px-1.5! gap-1! border-none! bg-transparent! text-[11px]! font-bold! disabled:cursor-not-allowed cursor-pointer rounded-md! outline-none focus-visible:ring-2 focus-visible:ring-accent/70';
+
 /**
- * Stored history of the open chat, newest at the bottom. Scrolling to the top pages back through
- * the local archive; once it runs out, "Sync from phone" asks the linked phone for older messages.
+ * Stored history of the open chat, newest at the bottom. The pane holds a bounded window of it:
+ * scrolling near the top pages back, near the bottom pages forward, and the store drops pages
+ * from the far end. Past the stored history, "Sync from phone" asks the linked phone for older
+ * messages.
+ *
+ * Rows use `content-visibility: auto` instead of a virtualizer: rows vary in height (media,
+ * link cards, reactions, date dividers) and grow as previews load, which a virtualizer has to
+ * measure and correct for, while the browser skips layout and paint of off-screen rows on its
+ * own and keeps find-in-page, focus and `scrollIntoView` working. The window cap bounds the DOM.
  */
 export default function ChatMessages(props: { session: ChatSession }) {
   const chat = () => props.session.ref;
+  let root: HTMLDivElement | undefined;
   let scroller: HTMLDivElement | undefined;
-  /** Follow new rows only while the reader is at the bottom. */
-  let atBottom = true;
   let content: HTMLDivElement | undefined;
-  let lastChat = '';
-  /** The chat whose rows were pinned to the bottom; scroll events from before that are stale. */
-  let pinnedChat = '';
-
+  let rowsEl: HTMLDivElement | undefined;
+  let dateInput: HTMLInputElement | undefined;
+  /** Follow new rows only while the reader is at the bottom of the live end. */
+  let atBottom = true;
+  /** Scroll events before the first placement (bottom or a jump) are not the reader's. */
+  let ready = false;
   /** Where the last pin left the scroll position; scroll events at it are the pin's own. */
   let pinnedTop = -1;
+  /** Until then a smooth jump is scrolling: edge paging waits, so it does not cut the jump off. */
+  let quietUntil = 0;
+  /**
+   * The first row in view and its offset from the scroller's top, kept as the reader scrolls.
+   * When pages land above or rows drop, the row is put back at that offset.
+   */
+  let anchor: { id: string; offset: number } | null = null;
+  let handledTarget = 0;
+  let lastNewestId = 0;
+  const [awayFromBottom, setAwayFromBottom] = createSignal(false);
+
+  const captureAnchor = () => {
+    if (!scroller || !rowsEl || rowsEl.children.length === 0) {
+      anchor = null;
+      return;
+    }
+    const top = scroller.getBoundingClientRect().top;
+    const items = rowsEl.children;
+    // Rows are in order, so the first one reaching into view is found by bisection.
+    let lo = 0;
+    let hi = items.length - 1;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (items[mid].getBoundingClientRect().bottom <= top) lo = mid + 1;
+      else hi = mid;
+    }
+    const el = items[lo] as HTMLElement;
+    anchor = { id: el.dataset.rowId ?? '', offset: el.getBoundingClientRect().top - top };
+  };
+
+  const restoreAnchor = () => {
+    if (!scroller || !rowsEl || !anchor) return;
+    const el = rowsEl.querySelector<HTMLElement>(`[data-row-id="${anchor.id}"]`);
+    if (!el) return;
+    const offset = el.getBoundingClientRect().top - scroller.getBoundingClientRect().top;
+    if (offset !== anchor.offset) scroller.scrollTop += offset - anchor.offset;
+  };
+
   const pinToBottom = () => {
     if (!scroller) return;
     scroller.scrollTop = scroller.scrollHeight;
     pinnedTop = scroller.scrollTop;
     atBottom = true;
+    setAwayFromBottom(false);
+    captureAnchor();
   };
+
+  const following = () => atBottom && !props.session.hasMoreAfter();
 
   // Previews load and the pane resizes after the rows render: stay pinned while at the bottom.
   onSettled(() => {
     if (!content || !scroller) return;
     const observer = new ResizeObserver(() => {
-      if (atBottom) pinToBottom();
+      if (ready && following()) pinToBottom();
     });
     observer.observe(content);
     observer.observe(scroller);
     return () => observer.disconnect();
   });
 
-  const loadOlder = async () => {
-    if (!scroller) return;
-    const prevHeight = scroller.scrollHeight;
-    const prevTop = scroller.scrollTop;
-    await props.session.loadOlder();
-    // Keep the rows on screen where they were once the older page lands above them.
-    requestAnimationFrame(() => {
-      if (scroller) scroller.scrollTop = scroller.scrollHeight - prevHeight + prevTop;
-    });
-  };
-
-  const nextFrame = () => {
-    const { promise, resolve } = Promise.withResolvers<void>();
-    requestAnimationFrame(() => resolve());
-    return promise;
-  };
-  const [highlighted, setHighlighted] = createSignal<string | null>(null);
+  const smoothMotion = () => !window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const [highlighted, setHighlighted] = createSignal<number | null>(null);
   let highlightTimer: number | undefined;
-  let jumping = false;
-  /**
-   * Scrolls to a replied-to message and flashes it, paging back through the stored history
-   * until it is loaded.
-   */
-  const jumpTo = async (messageId: string) => {
-    if (jumping || !scroller) return;
-    jumping = true;
-    const find = () =>
-      scroller?.querySelector<HTMLElement>(`[data-message-id="${CSS.escape(messageId)}"]`);
-    try {
-      let row = find();
-      // At most 40 pages (2000 messages) back, so a reply to an unstored message stops.
-      for (let page = 0; !row && props.session.hasMore() && page < 40; page++) {
-        await loadOlder();
-        await nextFrame();
-        await nextFrame();
-        row = find();
-      }
-      if (!row) {
-        showToast("The original message isn't stored here yet.", 'info');
-        return;
-      }
-      atBottom = false;
-      const smooth = !window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-      row.scrollIntoView({ block: 'center', behavior: smooth ? 'smooth' : 'auto' });
-      setHighlighted(messageId);
+
+  /** Scrolls to where the store asked: the bottom, a jumped-to message, or a day's first row. */
+  const scrollToTarget = (target: MessageScrollTarget) => {
+    if (!scroller || !rowsEl) return;
+    ready = true;
+    if (target.kind === 'bottom') {
+      pinToBottom();
+      return;
+    }
+    const row = rowsEl.querySelector<HTMLElement>(`[data-row-id="${target.id}"]`);
+    if (!row) return;
+    atBottom = false;
+    const el = target.kind === 'message' ? (row.querySelector('article') ?? row) : row;
+    const block = target.kind === 'message' ? 'center' : 'start';
+    const distance = Math.abs(
+      el.getBoundingClientRect().top - scroller.getBoundingClientRect().top
+    );
+    if (smoothMotion() && distance < scroller.clientHeight * 2) {
+      quietUntil = performance.now() + 700;
+      el.scrollIntoView({ block, behavior: 'smooth' });
+    } else {
+      el.scrollIntoView({ block });
+      // Rows around it render at their real height only now; place it once more.
+      requestAnimationFrame(() => {
+        el.scrollIntoView({ block });
+        captureAnchor();
+      });
+    }
+    if (target.kind === 'message') {
+      setHighlighted(target.id);
       window.clearTimeout(highlightTimer);
       highlightTimer = window.setTimeout(() => setHighlighted(null), 1800);
-    } finally {
-      jumping = false;
     }
   };
+
+  // The window changed (a page landed, rows dropped, new rows arrived) or a jump asked for a
+  // place. Runs after the rows rendered.
+  createEffect(
+    () => ({ list: props.session.messages(), target: props.session.scrollTarget() }),
+    ({ list, target }) => {
+      const newest = list[list.length - 1];
+      const sentByMe =
+        !!newest && newest.id !== lastNewestId && newest.from_me && lastNewestId !== 0;
+      lastNewestId = newest?.id ?? 0;
+      if (target && target.seq !== handledTarget) {
+        handledTarget = target.seq;
+        scrollToTarget(target);
+        return;
+      }
+      if (!ready) return;
+      if (following() || (sentByMe && !props.session.hasMoreAfter())) pinToBottom();
+      else restoreAnchor();
+    }
+  );
 
   /** Reactions show on the message they react to, not as rows of their own. */
   const visibleMessages = createMemo(() =>
@@ -551,22 +619,62 @@ export default function ChatMessages(props: { session: ChatSession }) {
       return chatKindOf(chat().jid) === 'group';
     },
     openMedia: setViewing,
-    jumpTo
+    jumpTo: (messageId) => props.session.jumpToMessage(messageId)
   };
 
   const onScroll = () => {
-    if (!scroller || pinnedChat !== chatKey(chat())) return;
+    if (!scroller || !ready) return;
+    const { scrollTop, scrollHeight, clientHeight } = scroller;
+    const fromBottom = scrollHeight - scrollTop - clientHeight;
     // A pin's scroll event can arrive after a preview grew the rows: it is not the reader leaving.
-    atBottom =
-      scroller.scrollTop === pinnedTop ||
-      scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 80;
-    if (scroller.scrollTop >= 48 || props.session.olderLoading()) return;
-    if (props.session.hasMore()) {
-      loadOlder();
-    } else if (autoSync()) {
-      // Past the stored history: ask the phone, as long as it keeps sending pages.
-      props.session.requestHistorySync();
+    atBottom = scrollTop === pinnedTop || fromBottom < 80;
+    setAwayFromBottom(fromBottom > clientHeight);
+    captureAnchor();
+    if (performance.now() < quietUntil || props.session.jumpLoading()) return;
+    if (scrollTop < EDGE_PX) {
+      if (props.session.hasMoreBefore()) props.session.loadOlder();
+      else if (scrollTop < 48 && !props.session.olderLoading() && autoSync()) {
+        // Past the stored history: ask the phone, as long as it keeps sending pages.
+        props.session.requestHistorySync();
+      }
     }
+    if (fromBottom < EDGE_PX && props.session.hasMoreAfter()) props.session.loadNewer();
+  };
+
+  /** Back to the newest messages: reloads them when the window is elsewhere in the history. */
+  const jumpToLatest = () => {
+    if (!scroller) return;
+    if (props.session.hasMoreAfter()) {
+      props.session.loadLatest();
+      return;
+    }
+    atBottom = true;
+    scroller.scrollTo({ top: scroller.scrollHeight, behavior: smoothMotion() ? 'smooth' : 'auto' });
+  };
+  const newCount = () => props.session.newSinceLeft();
+  const latestLabel = () =>
+    newCount() > 0 ? `Jump to latest messages, ${newCount()} new` : 'Jump to latest messages';
+
+  /** Opens the date picker at a divider; picking a day loads the history from that day. */
+  const openDatePicker = (ms: number, from: HTMLElement) => {
+    if (!dateInput || !root) return;
+    const box = root.getBoundingClientRect();
+    const at = from.getBoundingClientRect();
+    // The browser places its picker at the input, so the input sits under the divider.
+    dateInput.style.left = `${at.left - box.left}px`;
+    dateInput.style.top = `${at.bottom - box.top}px`;
+    dateInput.max = isoDay(Date.now());
+    dateInput.value = isoDay(ms);
+    try {
+      dateInput.showPicker();
+    } catch {
+      dateInput.focus();
+    }
+  };
+  const onDatePicked = (value: string) => {
+    const [y, m, d] = value.split('-').map(Number);
+    if (!y || !m || !d) return;
+    props.session.jumpToDate(new Date(y, m - 1, d).getTime());
   };
 
   /** Scrolling past the archive asks the phone again only after a page that may have more. */
@@ -579,31 +687,9 @@ export default function ChatMessages(props: { session: ChatSession }) {
   createEffect(
     () => props.session.historySync(),
     (s) => {
-      if (s.status === 'delivered') loadOlder();
+      if (s.status === 'delivered') props.session.loadOlder();
     }
   );
-
-  /** Changes when another chat opens or a newer message arrives, not when older pages load. */
-  const newest = createMemo(
-    () => {
-      const list = props.session.messages();
-      const last = list[list.length - 1];
-      return last ? { chat: chatKey(chat()), id: last.id, mine: last.from_me } : null;
-    },
-    { equals: (a, b) => a?.chat === b?.chat && a?.id === b?.id }
-  );
-
-  createEffect(newest, (last) => {
-    if (!last) return;
-    const opened = last.chat !== lastChat;
-    lastChat = last.chat;
-    if (opened || atBottom || last.mine) {
-      requestAnimationFrame(() => {
-        pinToBottom();
-        pinnedChat = last.chat;
-      });
-    }
-  });
 
   const accountOnline = () => {
     const account = accounts().find((a) => a.account_id === chat().accountId);
@@ -641,54 +727,57 @@ export default function ChatMessages(props: { session: ChatSession }) {
   };
 
   return (
-    // `isolate` lets Chrome reuse this list's paint while a hover transition elsewhere (composer
-    // buttons) repaints; without it every frame of that transition re-records every message.
-    <div
-      ref={scroller}
-      onScroll={onScroll}
-      class="isolate flex-1 min-h-0 overflow-y-auto bg-bg px-6 py-2.5 max-[900px]:px-3"
-      aria-busy={props.session.messagesLoaded() ? 'false' : 'true'}
-    >
-      <div ref={content} class="min-h-full flex flex-col">
-        <Show
-          when={props.session.messagesLoaded()}
-          fallback={
-            <p class="py-10 text-center text-xs text-text-muted" role="status">
-              Loading messages…
-            </p>
-          }
-        >
+    <div ref={root} class="relative flex-1 min-h-0 flex flex-col">
+      {/* `isolate` lets Chrome reuse this list's paint while a hover transition elsewhere
+          (composer buttons) repaints; without it every frame of that transition re-records every
+          message. */}
+      <div
+        ref={scroller}
+        onScroll={onScroll}
+        class="isolate flex-1 min-h-0 overflow-y-auto bg-bg px-6 py-2.5 max-[900px]:px-3"
+        aria-busy={
+          props.session.messagesLoaded() && !props.session.jumpLoading() ? 'false' : 'true'
+        }
+      >
+        <div ref={content} class="min-h-full flex flex-col">
           <Show
-            when={props.session.messages().length > 0}
+            when={props.session.messagesLoaded()}
             fallback={
-              <div class="flex-1 min-h-48 flex items-center justify-center py-10">
-                <div class="max-w-xs text-center space-y-2">
-                  <div class="w-10 h-10 mx-auto rounded-xl bg-[#202c33] border border-border-light flex items-center justify-center text-text-muted">
-                    <MessagesSquare size={18} />
-                  </div>
-                  <h3 class="text-sm font-semibold text-text-main">No stored history yet</h3>
-                  <p class="text-xs text-text-muted leading-relaxed">
-                    Messages appear here as they arrive. Older messages can be synced from the phone
-                    once the first new one is stored.
-                  </p>
-                </div>
-              </div>
+              <p class="py-10 text-center text-xs text-text-muted" role="status">
+                Loading messages…
+              </p>
             }
           >
-            <div class="flex flex-col gap-2">
+            <Show
+              when={props.session.messages().length > 0}
+              fallback={
+                <div class="flex-1 min-h-48 flex items-center justify-center py-10">
+                  <div class="max-w-xs text-center space-y-2">
+                    <div class="w-10 h-10 mx-auto rounded-xl bg-[#202c33] border border-border-light flex items-center justify-center text-text-muted">
+                      <MessagesSquare size={18} />
+                    </div>
+                    <h3 class="text-sm font-semibold text-text-main">No stored history yet</h3>
+                    <p class="text-xs text-text-muted leading-relaxed">
+                      Messages appear here as they arrive. Older messages can be synced from the
+                      phone once the first new one is stored.
+                    </p>
+                  </div>
+                </div>
+              }
+            >
               {/* History controls */}
-              <div class="flex flex-col items-center gap-1.5 pb-0.5">
+              <div class="flex flex-col items-center gap-1.5 pb-2.5">
                 <div class="flex items-center gap-1 px-2.5 py-1 rounded-full bg-card border border-border">
                   <button
                     type="button"
-                    class="h-6 px-1.5! gap-1! border-none! bg-transparent! text-[11px]! font-bold! text-[#d1d7db]! hover:text-text-main! disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer rounded-md! outline-none focus-visible:ring-2 focus-visible:ring-accent/70"
-                    disabled={!props.session.hasMore() || props.session.olderLoading()}
+                    class={`${HISTORY_BTN} text-[#d1d7db]! hover:text-text-main! disabled:opacity-50`}
+                    disabled={!props.session.hasMoreBefore() || props.session.olderLoading()}
                     title={
-                      props.session.hasMore()
+                      props.session.hasMoreBefore()
                         ? 'Load older stored messages'
                         : 'Every stored message is loaded; sync from the phone for older ones'
                     }
-                    onClick={loadOlder}
+                    onClick={() => props.session.loadOlder()}
                   >
                     <Show when={props.session.olderLoading()} fallback={<ArrowUp size={11} />}>
                       <RefreshCw size={11} class="animate-spin" />
@@ -700,7 +789,7 @@ export default function ChatMessages(props: { session: ChatSession }) {
                   </span>
                   <button
                     type="button"
-                    class="h-6 px-1.5! gap-1! border-none! bg-transparent! text-[11px]! font-bold! text-info! hover:text-[#7fd0f2]! disabled:opacity-70 disabled:cursor-not-allowed cursor-pointer rounded-md! outline-none focus-visible:ring-2 focus-visible:ring-accent/70"
+                    class={`${HISTORY_BTN} text-info! hover:text-[#7fd0f2]! disabled:opacity-70`}
                     disabled={syncBusy() || !accountOnline()}
                     title="Ask the linked phone for older messages of this chat"
                     onClick={() => props.session.requestHistorySync()}
@@ -726,41 +815,115 @@ export default function ChatMessages(props: { session: ChatSession }) {
                 </p>
               </div>
 
-              <For each={visibleMessages()}>
-                {(m, i) => {
-                  const newDay = () => {
-                    const prev = visibleMessages()[i() - 1];
+              {/* One element per message, date divider included, so the anchor and the jumps
+                  address a row by its id; the padding holds the jump highlight, which the
+                  row's paint containment would otherwise clip. */}
+              <div ref={rowsEl} class="flex flex-col">
+                <For each={visibleMessages()}>
+                  {(m, i) => {
+                    const newDay = () => {
+                      const prev = visibleMessages()[i() - 1];
+                      return (
+                        !prev ||
+                        new Date(prev.timestamp_ms).toDateString() !==
+                          new Date(m.timestamp_ms).toDateString()
+                      );
+                    };
                     return (
-                      !prev ||
-                      new Date(prev.timestamp_ms).toDateString() !==
-                        new Date(m.timestamp_ms).toDateString()
-                    );
-                  };
-                  return (
-                    <>
-                      <Show when={newDay()}>
-                        <div class="flex justify-center">
-                          <span class="px-3 py-1 rounded-full bg-card border border-border text-[11px] leading-[14px] font-bold text-text-muted">
-                            {dayLabel(m.timestamp_ms)}
-                          </span>
-                        </div>
-                      </Show>
-                      <div data-message-id={m.message_id} class="flex flex-col scroll-my-16">
+                      <div
+                        data-row-id={m.id}
+                        class="flex flex-col py-1 -mx-2.5 px-2.5 scroll-my-3 [content-visibility:auto] [contain-intrinsic-size:auto_72px]"
+                      >
+                        <Show when={newDay()}>
+                          <div class="flex justify-center pt-1 pb-2">
+                            <button
+                              type="button"
+                              title="Jump to a date"
+                              aria-label={`${dayLabel(m.timestamp_ms)}. Jump to a date`}
+                              class="h-auto! px-3! py-1! rounded-full! bg-card! border! border-border! text-[11px]! leading-[14px] font-bold! text-text-muted! hover:text-text-main! hover:border-border-light! cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-accent/70"
+                              onClick={(e) => openDatePicker(m.timestamp_ms, e.currentTarget)}
+                            >
+                              {dayLabel(m.timestamp_ms)}
+                            </button>
+                          </div>
+                        </Show>
                         <MessageRow
                           m={m}
                           actions={actions}
-                          highlighted={highlighted() === m.message_id}
+                          highlighted={highlighted() === m.id}
                           reactions={reactions().get(m.message_id)}
                         />
                       </div>
-                    </>
-                  );
-                }}
-              </For>
-            </div>
+                    );
+                  }}
+                </For>
+              </div>
+
+              <Show when={props.session.hasMoreAfter()}>
+                <div class="flex justify-center pt-2.5">
+                  <div class="flex items-center px-2.5 py-1 rounded-full bg-card border border-border">
+                    <button
+                      type="button"
+                      class={`${HISTORY_BTN} text-[#d1d7db]! hover:text-text-main! disabled:opacity-50`}
+                      disabled={props.session.newerLoading()}
+                      title="Load newer stored messages"
+                      onClick={() => props.session.loadNewer()}
+                    >
+                      <Show
+                        when={props.session.newerLoading()}
+                        fallback={<ArrowUp size={11} class="rotate-180" />}
+                      >
+                        <RefreshCw size={11} class="animate-spin" />
+                      </Show>
+                      Load newer
+                    </button>
+                  </div>
+                </div>
+              </Show>
+            </Show>
           </Show>
-        </Show>
+        </div>
       </div>
+
+      <Show when={props.session.jumpLoading() && props.session.messagesLoaded()}>
+        <p
+          role="status"
+          class="pointer-events-none absolute top-3 left-1/2 -translate-x-1/2 z-10 px-3 py-1 rounded-full bg-card border border-border-light text-[11px] leading-4 font-bold text-text-muted shadow-md"
+        >
+          Loading messages…
+        </p>
+      </Show>
+
+      <Show
+        when={props.session.messagesLoaded() && (props.session.hasMoreAfter() || awayFromBottom())}
+      >
+        {/* Elevated over the rows it floats on, so it reads as a control and not a message. */}
+        <button
+          type="button"
+          aria-label={latestLabel()}
+          title={latestLabel()}
+          class="absolute right-4 bottom-3 z-10 h-9 min-w-9 px-2.5! gap-1.5! justify-center rounded-full! bg-card! border! border-border-light! text-text-main! text-xs! font-bold! shadow-lg hover:bg-[#2a3942]! cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-accent/70"
+          onClick={jumpToLatest}
+        >
+          <Show when={newCount() > 0}>
+            <span class="tabular-nums text-accent-hover">
+              {newCount() > 99 ? '99+' : newCount()} new
+            </span>
+          </Show>
+          <ChevronDown size={16} />
+        </button>
+      </Show>
+
+      {/* The native date picker of the dividers; `showPicker` opens it under the pressed one. */}
+      <input
+        ref={dateInput}
+        type="date"
+        tabindex="-1"
+        aria-hidden="true"
+        class="absolute w-px h-px p-0 border-0 opacity-0 pointer-events-none"
+        onChange={(e) => onDatePicked(e.currentTarget.value)}
+      />
+
       <ChatMediaViewer
         chat={chat()}
         message={viewing()}

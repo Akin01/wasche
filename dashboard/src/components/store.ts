@@ -11,6 +11,7 @@ import type {
   ChatKind,
   ChatMessage,
   ChatMessagePage,
+  ChatSearchHit,
   ChatSendBlockReason,
   Contact,
   ContactGroup,
@@ -1392,6 +1393,13 @@ export const chatMediaUrl = (ref: ChatRef, messageId: string, kind: 'media' | 'p
   `${chatApi(ref)}/messages/${encodeURIComponent(messageId)}/${kind}`;
 
 const MESSAGE_PAGE = 50;
+/**
+ * Most messages a pane keeps loaded. Paging past it drops pages from the far end, so up to three
+ * panes stay cheap however long a chat's history is.
+ */
+const MESSAGE_WINDOW = 400;
+/** New rows polled in at the live end may grow the window this far past the cap before it trims. */
+const MESSAGE_WINDOW_SLACK = MESSAGE_PAGE;
 /** How long "waiting for phone" lasts before the sync request counts as unanswered. */
 const HISTORY_SYNC_TIMEOUT_MS = 90_000;
 
@@ -1422,44 +1430,56 @@ export const [chatFilters, setChatFilters] = createSignal<Record<ChatKind, strin
 
 const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
-/**
- * Merges pages by row id, oldest first. Rows already loaded keep their object: stored messages
- * never change, and the pane's list is keyed by identity, so a re-sent row (the overlap of a
- * poll's `after` and a page's `before`) would otherwise remount and reload its preview.
- */
-function mergeMessages(current: ChatMessage[], incoming: ChatMessage[]): ChatMessage[] {
-  const byId = new Map(current.map((m) => [m.id, m]));
-  let added = false;
-  for (const m of incoming) {
-    if (byId.has(m.id)) continue;
-    byId.set(m.id, m);
-    added = true;
-  }
-  if (!added) return current;
-  return [...byId.values()].sort((a, b) => a.timestamp_ms - b.timestamp_ms || a.id - b.id);
-}
+type MessagePageQuery = {
+  before?: number;
+  after?: number;
+  /** A message id to centre the page on. */
+  around?: string;
+  /** A unix ms time to centre the page on. */
+  aroundMs?: number;
+  limit?: number;
+};
 
+/** `missing`: `around` named a message that is not stored. */
 async function fetchMessagePage(
   ref: ChatRef,
-  query: { before?: number; after?: number; limit?: number }
-): Promise<ChatMessagePage | null> {
+  query: MessagePageQuery
+): Promise<ChatMessagePage | 'missing' | null> {
   const params = new URLSearchParams({ limit: String(query.limit ?? MESSAGE_PAGE) });
   if (query.before !== undefined) params.set('before', String(query.before));
   if (query.after !== undefined) params.set('after', String(query.after));
+  if (query.around !== undefined) params.set('around', query.around);
+  if (query.aroundMs !== undefined) params.set('around_ms', String(query.aroundMs));
   const res = await fetch(`${chatApi(ref)}/messages?${params}`);
+  if (res.status === 404 && query.around !== undefined) return 'missing';
   if (!res.ok) return null;
   const data = await readJsonBody<Partial<ChatMessagePage>>(res);
+  const hasMore = !!data.has_more;
   return {
     messages: data.messages || [],
-    has_more: !!data.has_more,
+    has_more: hasMore,
+    has_more_before: data.has_more_before ?? hasMore,
+    has_more_after: !!data.has_more_after,
+    anchor_id: typeof data.anchor_id === 'number' ? data.anchor_id : undefined,
     history_sync: data.history_sync ?? null
   };
 }
 
+/** Where a pane's message list should scroll once the rows it names have rendered. */
+type MessagePlace =
+  /** A jumped-to message: centred and flashed. */
+  | { kind: 'message'; id: number }
+  /** The first message of a chosen day: scrolled to the top with its date. */
+  | { kind: 'date'; id: number }
+  /** The latest messages: pinned to the bottom. */
+  | { kind: 'bottom' };
+/** `seq` tells a new request from one already handled. */
+export type MessageScrollTarget = MessagePlace & { seq: number };
+
 /**
- * One open chat's loaded state: details, messages and history sync. Each pane owns one; once the
- * pane closes or shows another chat the session is closed and answers that arrive later are
- * dropped, so a response never lands in another pane.
+ * One open chat's loaded state: details, a bounded window of messages and history sync. Each pane
+ * owns one; once the pane closes or shows another chat the session is closed and answers that
+ * arrive later are dropped, so a response never lands in another pane.
  */
 export interface ChatSession {
   readonly ref: ChatRef;
@@ -1467,20 +1487,38 @@ export interface ChatSession {
   readonly detailLoading: Accessor<boolean>;
   /** Set when the details could not be loaded and nothing is cached. */
   readonly detailError: Accessor<string | null>;
-  /** Loaded messages, oldest first. */
+  /** The loaded window of messages, oldest first, at most `MESSAGE_WINDOW` long. */
   readonly messages: Accessor<ChatMessage[]>;
   /** More stored messages exist before the oldest loaded one. */
-  readonly hasMore: Accessor<boolean>;
-  /** False until the newest page arrived. */
+  readonly hasMoreBefore: Accessor<boolean>;
+  /** More stored messages exist after the newest loaded one: the window is not at the live end. */
+  readonly hasMoreAfter: Accessor<boolean>;
+  /** False until the first page arrived. */
   readonly messagesLoaded: Accessor<boolean>;
   readonly olderLoading: Accessor<boolean>;
+  readonly newerLoading: Accessor<boolean>;
+  /** A jump (to a message, a date or the latest) is loading. */
+  readonly jumpLoading: Accessor<boolean>;
+  /** Messages that arrived since the window left the live end. */
+  readonly newSinceLeft: Accessor<number>;
+  readonly scrollTarget: Accessor<MessageScrollTarget | null>;
   readonly historySync: Accessor<HistorySyncState>;
   /** Details (group metadata and members, or the person's contact info); `refresh` asks WhatsApp. */
   fetchDetail(refresh?: boolean): Promise<void>;
-  /** Pages one step back through the stored history. */
+  /** Pages one step back through the stored history; past the cap the newest page drops. */
   loadOlder(): Promise<void>;
-  /** Appends messages newer than the newest loaded one (live events and sent rows). */
+  /** Pages one step forward; past the cap the oldest page drops. */
+  loadNewer(): Promise<void>;
+  /** Replaces the window with the newest page and scrolls to the bottom. */
+  loadLatest(): Promise<void>;
+  /** Shows a stored message: scrolls to it if loaded, else loads the page around it. */
+  jumpToMessage(messageId: string): Promise<void>;
+  /** Loads the page around `dayStartMs` and scrolls to the first message on or after it. */
+  jumpToDate(dayStartMs: number): Promise<void>;
+  /** At the live end appends new rows; elsewhere only counts them. */
   pollMessages(): Promise<void>;
+  /** After a send: follows the sent row, reloading the latest page if the window is elsewhere. */
+  showSent(): Promise<void>;
   /** Asks the linked phone for older messages (on-demand history sync). */
   requestHistorySync(): Promise<void>;
   /** The background poll: new rows, a pending history sync, and the account's connection. */
@@ -1488,19 +1526,101 @@ export interface ChatSession {
   close(): void;
 }
 
-/** Opens a session and starts loading the chat's details and newest messages. */
-function createChatSession(ref: ChatRef): ChatSession {
+/** Page rows (newest first) as oldest first, without rows the window already holds. */
+function freshRows(page: ChatMessage[], held: ReadonlySet<number>): ChatMessage[] {
+  const out: ChatMessage[] = [];
+  for (let i = page.length - 1; i >= 0; i--) if (!held.has(page[i].id)) out.push(page[i]);
+  return out;
+}
+
+/**
+ * Ids of the rows at one end of the window that share its edge timestamp: a page asked for with
+ * `before: edge + 1` or `after: edge - 1` repeats exactly these, so only they are checked.
+ */
+function edgeIds(rows: ChatMessage[], end: 'start' | 'end'): Set<number> {
+  const ids = new Set<number>();
+  if (rows.length === 0) return ids;
+  if (end === 'start') {
+    const edge = rows[0].timestamp_ms;
+    for (let i = 0; i < rows.length && rows[i].timestamp_ms === edge; i++) ids.add(rows[i].id);
+  } else {
+    const edge = rows[rows.length - 1].timestamp_ms;
+    for (let i = rows.length - 1; i >= 0 && rows[i].timestamp_ms === edge; i--) ids.add(rows[i].id);
+  }
+  return ids;
+}
+
+/**
+ * Opens a session and starts loading the chat's details and its newest messages, or the
+ * messages around `messageId` when given.
+ */
+function createChatSession(ref: ChatRef, messageId?: string): ChatSession {
   let alive = true;
-  /** Signal reads lag writes until the flush, so scroll bursts are deduplicated with a plain flag. */
+  // Signal reads lag writes until the flush, so the window and its in-flight requests are also
+  // kept in plain variables that answer synchronous reads (scroll bursts, back-to-back pages).
+  let rows: ChatMessage[] = [];
+  let moreBefore = false;
+  let moreAfter = false;
   let olderInFlight = false;
+  let newerInFlight = false;
+  /** Bumped when the window is replaced: pages asked for before then are dropped. */
+  let generation = 0;
+  /** Newest stored message time seen at the live end; counts what arrives after the window left. */
+  let liveNewestMs: number | null = null;
+  let targetSeq = 0;
   const [detail, setDetail] = createSignal<ChatDetail | null>(null);
   const [detailLoading, setDetailLoading] = createSignal(false);
   const [detailError, setDetailError] = createSignal<string | null>(null);
   const [messages, setMessages] = createSignal<ChatMessage[]>([]);
-  const [hasMore, setHasMore] = createSignal(false);
+  const [hasMoreBefore, setHasMoreBefore] = createSignal(false);
+  const [hasMoreAfter, setHasMoreAfter] = createSignal(false);
   const [messagesLoaded, setMessagesLoaded] = createSignal(false);
   const [olderLoading, setOlderLoading] = createSignal(false);
+  const [newerLoading, setNewerLoading] = createSignal(false);
+  const [jumpLoading, setJumpLoading] = createSignal(false);
+  const [newSinceLeft, setNewSinceLeft] = createSignal(0);
+  const [scrollTarget, setScrollTarget] = createSignal<MessageScrollTarget | null>(null);
   const [historySync, setHistorySync] = createSignal<HistorySyncState>({ status: 'idle' });
+
+  const newestMs = (list: ChatMessage[]) => list[list.length - 1]?.timestamp_ms ?? 0;
+
+  /**
+   * Publishes the window. At the live end it remembers the newest stored time; leaving it keeps
+   * that time, so polling can count what arrives afterwards.
+   */
+  function commit(next: ChatMessage[], before: boolean, after: boolean) {
+    if (!after) {
+      liveNewestMs = newestMs(next);
+      setNewSinceLeft(0);
+    } else if (!moreAfter && rows.length > 0) {
+      liveNewestMs = Math.max(newestMs(rows), newestMs(next));
+    }
+    rows = next;
+    moreBefore = before;
+    moreAfter = after;
+    setMessages(next);
+    setHasMoreBefore(before);
+    setHasMoreAfter(after);
+  }
+
+  /** Replaces the window with a page; pages asked for before it no longer apply. */
+  function replace(page: ChatMessagePage) {
+    generation++;
+    commit(freshRows(page.messages, new Set()), page.has_more_before, page.has_more_after);
+  }
+
+  const target = (place: MessagePlace) => setScrollTarget({ ...place, seq: ++targetSeq });
+
+  /** The latest jump; an earlier one that settles later leaves the loading state alone. */
+  let jumpId = 0;
+  const startJump = () => {
+    generation++;
+    setJumpLoading(true);
+    return { gen: generation, id: ++jumpId };
+  };
+  const endJump = (id: number) => {
+    if (alive && id === jumpId) setJumpLoading(false);
+  };
 
   async function fetchDetail(refresh = false) {
     setDetailLoading(true);
@@ -1529,32 +1649,42 @@ function createChatSession(ref: ChatRef): ChatSession {
     }
   }
 
-  /** Replaces the loaded messages with the newest page. */
-  async function loadNewest() {
+  async function loadLatest() {
+    const jump = startJump();
     try {
       const page = await fetchMessagePage(ref, {});
-      if (!page || !alive) return;
-      setMessages(mergeMessages([], page.messages));
-      setHasMore(page.has_more);
+      if (!alive || jump.gen !== generation || !page || page === 'missing') return;
+      replace(page);
+      target({ kind: 'bottom' });
     } catch (e: unknown) {
-      console.error('Error fetching chat messages', e);
+      if (!alive) return;
+      if (messagesLoaded())
+        showToast(`Could not load the latest messages: ${errorText(e)}`, 'error');
+      else console.error('Error fetching chat messages', e);
     } finally {
       if (alive) setMessagesLoaded(true);
+      endJump(jump.id);
     }
   }
 
   async function loadOlder() {
-    const oldest = messages()[0];
+    const oldest = rows[0];
     if (!oldest || olderInFlight) return;
     olderInFlight = true;
+    const gen = generation;
     setOlderLoading(true);
     try {
-      // One past the oldest timestamp, so rows sharing its millisecond are not skipped; the merge
-      // drops the repeats.
+      // One past the oldest timestamp, so rows sharing its millisecond are not skipped; only
+      // those can repeat.
       const page = await fetchMessagePage(ref, { before: oldest.timestamp_ms + 1 });
-      if (!page || !alive) return;
-      setMessages((prev) => mergeMessages(prev, page.messages));
-      setHasMore(page.has_more);
+      if (!page || page === 'missing' || !alive || gen !== generation) return;
+      let next = freshRows(page.messages, edgeIds(rows, 'start')).concat(rows);
+      let after = moreAfter;
+      if (next.length > MESSAGE_WINDOW) {
+        next = next.slice(0, MESSAGE_WINDOW);
+        after = true;
+      }
+      commit(next, page.has_more_before, after);
     } catch (e: unknown) {
       if (alive) showToast(`Could not load older messages: ${errorText(e)}`, 'error');
     } finally {
@@ -1563,17 +1693,149 @@ function createChatSession(ref: ChatRef): ChatSession {
     }
   }
 
-  async function pollMessages() {
-    const current = messages();
-    const newest = current[current.length - 1];
-    if (!newest) return loadNewest();
+  /**
+   * Pages forward from the newest loaded row. `slack` lets rows polled in at the live end grow
+   * the window a page past the cap before the oldest drop, so a reader scrolled up a little does
+   * not lose rows on every new message.
+   */
+  async function appendNewer(limit: number, slack: number) {
+    const newest = rows[rows.length - 1];
+    if (!newest) return;
+    const gen = generation;
+    const page = await fetchMessagePage(ref, { after: newest.timestamp_ms - 1, limit });
+    if (!page || page === 'missing' || !alive || gen !== generation) return;
+    const fresh = freshRows(page.messages, edgeIds(rows, 'end'));
+    if (fresh.length === 0 && page.has_more_after === moreAfter) return;
+    let next = rows.concat(fresh);
+    let before = moreBefore;
+    if (next.length > MESSAGE_WINDOW + slack) {
+      next = next.slice(next.length - MESSAGE_WINDOW);
+      before = true;
+    }
+    commit(next, before, page.has_more_after);
+  }
+
+  async function loadNewer() {
+    if (!moreAfter || newerInFlight || rows.length === 0) return;
+    newerInFlight = true;
+    setNewerLoading(true);
     try {
-      const page = await fetchMessagePage(ref, { after: newest.timestamp_ms - 1, limit: 200 });
-      if (!page || !alive) return;
-      const merged = mergeMessages(messages(), page.messages);
-      if (merged.length !== messages().length) setMessages(merged);
+      await appendNewer(MESSAGE_PAGE, 0);
+    } catch (e: unknown) {
+      if (alive) showToast(`Could not load newer messages: ${errorText(e)}`, 'error');
+    } finally {
+      newerInFlight = false;
+      if (alive) setNewerLoading(false);
+    }
+  }
+
+  /** Away from the live end: counts the messages stored since the window left it. */
+  async function countNewSinceLeft() {
+    const gen = generation;
+    if (liveNewestMs === null) {
+      // Opened away from the live end: the newest stored message is where counting starts.
+      const page = await fetchMessagePage(ref, { limit: 1 });
+      if (!page || page === 'missing' || !alive || gen !== generation) return;
+      liveNewestMs = page.messages[0]?.timestamp_ms ?? 0;
+      return;
+    }
+    const page = await fetchMessagePage(ref, { after: liveNewestMs, limit: 100 });
+    if (!page || page === 'missing' || !alive || gen !== generation || !moreAfter) return;
+    let added = 0;
+    for (const m of page.messages) {
+      if (m.kind !== 'reaction') added++;
+      liveNewestMs = Math.max(liveNewestMs, m.timestamp_ms);
+    }
+    if (added > 0) setNewSinceLeft((n) => n + added);
+  }
+
+  async function pollMessages() {
+    try {
+      if (rows.length === 0) {
+        // An empty chat: its first stored message starts the window at the live end.
+        if (jumpLoading()) return;
+        const gen = generation;
+        const page = await fetchMessagePage(ref, {});
+        if (!page || page === 'missing' || !alive || gen !== generation) return;
+        if (page.messages.length === 0) return;
+        replace(page);
+        target({ kind: 'bottom' });
+      } else if (moreAfter) {
+        await countNewSinceLeft();
+      } else if (!newerInFlight) {
+        newerInFlight = true;
+        try {
+          await appendNewer(200, MESSAGE_WINDOW_SLACK);
+        } finally {
+          newerInFlight = false;
+        }
+      }
     } catch (e: unknown) {
       console.error('Error polling chat messages', e);
+    }
+  }
+
+  async function showSent() {
+    if (moreAfter || rows.length === 0) await loadLatest();
+    else await pollMessages();
+  }
+
+  async function jumpToMessage(id: string) {
+    const held = rows.find((m) => m.message_id === id);
+    if (held) {
+      target({ kind: 'message', id: held.id });
+      return;
+    }
+    const jump = startJump();
+    try {
+      const page = await fetchMessagePage(ref, { around: id });
+      if (!alive || jump.gen !== generation) return;
+      const anchor =
+        page && page !== 'missing'
+          ? (page.messages.find((m) => m.message_id === id)?.id ?? page.anchor_id)
+          : undefined;
+      if (!page || page === 'missing' || anchor === undefined) {
+        showToast(
+          page ? 'That message is not stored here' : 'Could not load that message',
+          page ? 'info' : 'error'
+        );
+        // A pane opened on the message still needs something to show.
+        if (rows.length === 0) await loadLatest();
+        return;
+      }
+      replace(page);
+      target({ kind: 'message', id: anchor });
+    } catch (e: unknown) {
+      if (!alive) return;
+      showToast(`Could not load that message: ${errorText(e)}`, 'error');
+      if (rows.length === 0) await loadLatest();
+    } finally {
+      if (alive) setMessagesLoaded(true);
+      endJump(jump.id);
+    }
+  }
+
+  async function jumpToDate(dayStartMs: number) {
+    const jump = startJump();
+    try {
+      const page = await fetchMessagePage(ref, { aroundMs: dayStartMs });
+      if (!alive || jump.gen !== generation) return;
+      if (!page || page === 'missing') {
+        showToast('Could not load messages from that date', 'error');
+        return;
+      }
+      replace(page);
+      const shown = rows.filter((m) => m.kind !== 'reaction');
+      const first = shown.find((m) => m.timestamp_ms >= dayStartMs) ?? shown[shown.length - 1];
+      if (!first) return;
+      if (first.timestamp_ms < dayStartMs) {
+        showToast('No messages from that date on; showing the latest', 'info');
+      }
+      target({ kind: 'date', id: first.id });
+    } catch (e: unknown) {
+      if (alive) showToast(`Could not load messages from that date: ${errorText(e)}`, 'error');
+    } finally {
+      endJump(jump.id);
     }
   }
 
@@ -1583,7 +1845,7 @@ function createChatSession(ref: ChatRef): ChatSession {
     if (sync.status !== 'waiting') return;
     try {
       const page = await fetchMessagePage(ref, { before: sync.anchorMs, limit: 1 });
-      if (!page || !alive || historySync() !== sync) return;
+      if (!page || page === 'missing' || !alive || historySync() !== sync) return;
       const answer = page.history_sync;
       if (answer?.answered_at_ms == null) {
         if (Date.now() - sync.since > HISTORY_SYNC_TIMEOUT_MS)
@@ -1594,8 +1856,12 @@ function createChatSession(ref: ChatRef): ChatSession {
         setHistorySync({ status: 'empty', reason: answer.status });
         return;
       }
-      // The chat pane loads the delivered page when it sees `delivered`, keeping its place.
-      setHasMore(page.messages.length > 0);
+      // The chat pane loads the delivered page when it sees `delivered`, keeping its place. A
+      // window moved away from the top already knows older rows exist.
+      if (!moreBefore && page.messages.length > 0) {
+        moreBefore = true;
+        setHasMoreBefore(true);
+      }
       setHistorySync({ status: 'delivered', received: answer.received });
     } catch (e: unknown) {
       console.error('Error polling history sync', e);
@@ -1619,7 +1885,7 @@ function createChatSession(ref: ChatRef): ChatSession {
       if (res.ok) {
         setHistorySync({
           status: 'waiting',
-          anchorMs: data.anchor_timestamp_ms ?? messages()[0]?.timestamp_ms ?? Date.now(),
+          anchorMs: data.anchor_timestamp_ms ?? rows[0]?.timestamp_ms ?? Date.now(),
           since: Date.now()
         });
       } else if (data.code === 'no_anchor') {
@@ -1645,7 +1911,8 @@ function createChatSession(ref: ChatRef): ChatSession {
   }
 
   fetchDetail();
-  loadNewest();
+  if (messageId) jumpToMessage(messageId);
+  else loadLatest();
 
   return {
     ref,
@@ -1653,13 +1920,23 @@ function createChatSession(ref: ChatRef): ChatSession {
     detailLoading,
     detailError,
     messages,
-    hasMore,
+    hasMoreBefore,
+    hasMoreAfter,
     messagesLoaded,
     olderLoading,
+    newerLoading,
+    jumpLoading,
+    newSinceLeft,
+    scrollTarget,
     historySync,
     fetchDetail,
     loadOlder,
+    loadNewer,
+    loadLatest,
+    jumpToMessage,
+    jumpToDate,
     pollMessages,
+    showSent,
     requestHistorySync,
     tick,
     close: () => {
@@ -1732,7 +2009,10 @@ function setListShown(shown: boolean) {
   setChatListShown(shown);
 }
 
-const newPane = (ref: ChatRef): ChatPane => ({ id: nextPaneId++, session: createChatSession(ref) });
+const newPane = (ref: ChatRef, messageId?: string): ChatPane => ({
+  id: nextPaneId++,
+  session: createChatSession(ref, messageId)
+});
 const paneOf = (ref: ChatRef) => panesNow.find((p) => sameChat(p.session.ref, ref));
 
 if (typeof window !== 'undefined') {
@@ -1742,7 +2022,7 @@ if (typeof window !== 'undefined') {
     for (const r of Array.isArray(saved?.chats) ? saved.chats : []) {
       if (isChatRef(r) && !refs.some((x) => sameChat(x, r))) refs.push(r);
     }
-    const panes = refs.slice(0, MAX_CHAT_PANES).map(newPane);
+    const panes = refs.slice(0, MAX_CHAT_PANES).map((r) => newPane(r));
     unverifiedSessions = new Set(panes.map((p) => p.session));
     const focused = Number.isInteger(saved?.focused) ? panes[saved.focused] : undefined;
     commitPanes(panes, (focused ?? panes[0])?.id ?? null);
@@ -1795,12 +2075,15 @@ export interface ChatPlacement {
   paneId?: number;
   /** `replace` shows it in that pane; `left` and `right` open a new pane on that side. */
   side?: 'replace' | 'left' | 'right';
+  /** A stored message to show (a search hit) instead of the newest messages. */
+  messageId?: string;
 }
 
 /**
- * Opens a chat and focuses its pane. A chat already open in a pane only focuses that pane. A new
- * pane needs room: with three open it does nothing but say so, and where the content area is too
- * narrow for another pane the chat replaces the target pane's instead.
+ * Opens a chat and focuses its pane. A chat already open in a pane only focuses that pane (and
+ * jumps to `messageId`). A new pane needs room: with three open it does nothing but say so, and
+ * where the content area is too narrow for another pane the chat replaces the target pane's
+ * instead.
  */
 export function openChat(ref: ChatRef, place: ChatPlacement = {}, pushHistory = true) {
   const open = paneOf(ref);
@@ -1817,17 +2100,18 @@ export function openChat(ref: ChatRef, place: ChatPlacement = {}, pushHistory = 
   let focus: number;
   if (open) {
     focus = open.id;
+    if (place.messageId) open.session.jumpToMessage(place.messageId);
   } else if (!anchor) {
-    const pane = newPane(ref);
+    const pane = newPane(ref, place.messageId);
     panes = [pane];
     focus = pane.id;
   } else if (side === 'replace') {
     anchor.session.close();
-    const pane = { id: anchor.id, session: createChatSession(ref) };
+    const pane = { id: anchor.id, session: createChatSession(ref, place.messageId) };
     panes = panes.map((p) => (p === anchor ? pane : p));
     focus = pane.id;
   } else {
-    const pane = newPane(ref);
+    const pane = newPane(ref, place.messageId);
     const at = panes.indexOf(anchor) + (side === 'right' ? 1 : 0);
     panes = [...panes.slice(0, at), pane, ...panes.slice(at)];
     focus = pane.id;
@@ -2012,7 +2296,7 @@ export async function sendChatMessage(
   try {
     const { res, data } = await postMessageSend(ref.jid, ref.accountId, message, attachments);
     if (res.ok && data.success !== false) {
-      await paneOf(ref)?.session.pollMessages();
+      await paneOf(ref)?.session.showSent();
       return true;
     }
     const reason: ChatSendBlockReason | undefined =
@@ -2032,6 +2316,29 @@ export async function sendChatMessage(
     showToast(`Could not send the message: ${errorText(e)}`, 'error');
   }
   return false;
+}
+
+/** Search results per request; "Load more" asks for the next page by offset. */
+const CHAT_SEARCH_PAGE = 30;
+
+/**
+ * Stored messages of one chat kind matching `q`, best match first. Throws with the daemon's
+ * error, or an `AbortError` when `signal` cancels a stale request.
+ */
+export async function searchChatMessages(
+  query: { q: string; kind: ChatKind; offset: number },
+  signal: AbortSignal
+): Promise<{ hits: ChatSearchHit[]; hasMore: boolean }> {
+  const params = new URLSearchParams({
+    q: query.q,
+    kind: query.kind,
+    limit: String(CHAT_SEARCH_PAGE),
+    offset: String(query.offset)
+  });
+  const res = await fetch(`/api/chats/search?${params}`, { signal });
+  const data = await readJsonBody<{ hits: ChatSearchHit[]; has_more: boolean; error: string }>(res);
+  if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+  return { hits: data.hits || [], hasMore: !!data.has_more };
 }
 
 /** The Chats page's share of the poll: both lists, then every open pane. */

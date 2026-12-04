@@ -50,6 +50,7 @@ import Segmented from '../Segmented';
 import { groupTitle, listTime, personalTitle } from './format';
 import ChatAvatar, { avatarMissing } from './ChatAvatar';
 import { startChatDrag } from './chatDrag';
+import MessageSearchResults from './MessageSearchResults';
 import TipButton from '../TipButton';
 
 const collapsedStorageKey = (kind: ChatKind) => `wasche_chat_tree_collapsed_${kind}`;
@@ -262,6 +263,7 @@ export default function ChatTree(props: {
   });
   const [focusKey, setFocusKey] = createSignal<string | null>(null);
   let treeRef: HTMLUListElement | undefined;
+  let filterInput: HTMLInputElement | undefined;
   let scroller: HTMLDivElement | undefined;
   /** The two lists share one scroller, so each tab's offset is kept and restored on a switch. */
   const scrollByKind: Record<ChatKind, number> = { group: 0, personal: 0 };
@@ -515,6 +517,7 @@ export default function ChatTree(props: {
           <div class="search-input-wrap flex-1 min-w-0">
             <Search size={14} class="search-icon" />
             <input
+              ref={filterInput}
               type="search"
               placeholder={text().placeholder}
               aria-label={text().filter}
@@ -746,6 +749,17 @@ export default function ChatTree(props: {
                 </For>
               </ul>
             </Show>
+          </Show>
+          {/* Stored messages matching the filter, after the chat rows in reading and Tab order. */}
+          <Show when={query().trim().length >= 2}>
+            <MessageSearchResults
+              query={query().trim()}
+              kind={chatTab()}
+              onEscape={() => {
+                setQuery('');
+                filterInput?.focus();
+              }}
+            />
           </Show>
         </div>
       </div>
