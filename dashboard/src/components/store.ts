@@ -19,6 +19,8 @@ import type {
   GroupChat,
   PersonalChat,
   MessageReceiptInfo,
+  MessageReceipts,
+  MessageStatus,
   ImportInvalidRow,
   ToastItem,
   ActiveModal,
@@ -1579,6 +1581,37 @@ export interface ChatSession {
   close(): void;
 }
 
+/** The tick state of an own message. */
+type ReadState = Pick<ChatMessage, 'status' | 'receipts'>;
+
+/**
+ * How far back each `changed_since` poll reaches before the last answer: a change stamped just
+ * before the answer's clock but committed after it would otherwise never be returned. Changes
+ * seen twice are harmless.
+ */
+const READ_CHANGES_OVERLAP_MS = 10_000;
+
+/** Status order; as on the daemon, `error` only replaces pending or sent. */
+const STATUS_RANK: Record<MessageStatus, number> = {
+  pending: 1,
+  sent: 2,
+  error: 2.5,
+  delivered: 3,
+  read: 4,
+  played: 5
+};
+
+const receiptsWeight = (r: MessageReceipts | null | undefined) =>
+  r ? r.delivered + r.read + r.played : -1;
+
+/** `a`, or `b` when it is further along (status, then receipt counts); polls can arrive late. */
+function furtherReadState<T extends ReadState>(a: T, b: ReadState): T | ReadState {
+  const ra = a.status ? STATUS_RANK[a.status] : 0;
+  const rb = b.status ? STATUS_RANK[b.status] : 0;
+  if (rb !== ra) return rb > ra ? b : a;
+  return receiptsWeight(b.receipts) > receiptsWeight(a.receipts) ? b : a;
+}
+
 /** Page rows (newest first) as oldest first, without rows the window already holds. */
 function freshRows(page: ChatMessage[], held: ReadonlySet<number>): ChatMessage[] {
   const out: ChatMessage[] = [];
@@ -1635,11 +1668,16 @@ function createChatSession(ref: ChatRef, messageId?: string): ChatSession {
   const [newSinceLeft, setNewSinceLeft] = createSignal(0);
   const [scrollTarget, setScrollTarget] = createSignal<MessageScrollTarget | null>(null);
   const [historySync, setHistorySync] = createSignal<HistorySyncState>({ status: 'idle' });
-  /** Status and receipts that changed after their row loaded, by row id. */
-  const [readChanges, setReadChanges] = createSignal<
-    ReadonlyMap<number, Pick<ChatMessage, 'status' | 'receipts'>>
-  >(new Map());
-  const readState = (m: ChatMessage) => readChanges().get(m.id) ?? m;
+  /**
+   * Status and receipts that changed after their row loaded, by row id. Also holds changes of
+   * rows newer than the window, which polled changes can name before the row itself arrives.
+   */
+  const [readChanges, setReadChanges] = createSignal<ReadonlyMap<number, ReadState>>(new Map());
+  /** The row's state, or a polled change when that one is further along. */
+  const readState = (m: ChatMessage): ReadState => {
+    const change = readChanges().get(m.id);
+    return change ? furtherReadState(m, change) : m;
+  };
 
   const newestMs = (list: ChatMessage[]) => list[list.length - 1]?.timestamp_ms ?? 0;
 
@@ -1980,23 +2018,34 @@ function createChatSession(ref: ChatRef, messageId?: string): ChatSession {
     }
   }
 
-  /** Patches the status and receipts of loaded own messages that changed since the last poll. */
+  /**
+   * Patches the status and receipts of loaded own messages that changed since the last poll.
+   * Changes of rows newer than the window are kept for when those rows arrive: a message sent
+   * from here is acked, delivered and read within seconds, often before the poll that adds it.
+   */
   async function pollReadChanges() {
     if (changesSeenMs === null || !rows.some((m) => m.from_me)) return;
     try {
-      const res = await fetch(`${chatApi(ref)}/messages?changed_since=${changesSeenMs}`);
+      const since = changesSeenMs - READ_CHANGES_OVERLAP_MS;
+      const res = await fetch(`${chatApi(ref)}/messages?changed_since=${since}`);
       if (!res.ok) return;
       const data = await readJsonBody<{ messages: ChatMessage[]; now_ms: number }>(res);
       if (!alive || typeof data.now_ms !== 'number') return;
       changesSeenMs = data.now_ms;
       const changed = data.messages || [];
       if (changed.length === 0) return;
-      const held = new Set(rows.map((m) => m.id));
-      let next: Map<number, Pick<ChatMessage, 'status' | 'receipts'>> | null = null;
+      const held = new Map(rows.map((m) => [m.id, m]));
+      const newestId = rows[rows.length - 1]?.id ?? 0;
+      const prev = readChanges();
+      let next: Map<number, ReadState> | null = null;
       for (const m of changed) {
-        if (!held.has(m.id)) continue;
-        next ??= new Map(readChanges());
-        next.set(m.id, { status: m.status ?? null, receipts: m.receipts ?? null });
+        const row = held.get(m.id);
+        if (!row && m.id <= newestId) continue;
+        const known = prev.get(m.id) ?? row;
+        const state = known ? furtherReadState(known, m) : m;
+        if (known && state === known) continue;
+        next ??= new Map(prev);
+        next.set(m.id, { status: state.status ?? null, receipts: state.receipts ?? null });
       }
       if (next) setReadChanges(next);
     } catch (e: unknown) {
@@ -2005,7 +2054,9 @@ function createChatSession(ref: ChatRef, messageId?: string): ChatSession {
   }
 
   async function tick() {
-    await Promise.all([pollMessages(), pollHistorySync(), pollReadChanges()]);
+    // Rows first, so changes polled next find the rows they name.
+    await Promise.all([pollMessages(), pollHistorySync()]);
+    await pollReadChanges();
     // The account connected or dropped since the details loaded: its send state changed.
     const loaded = detail();
     if (!alive || !loaded) return;
