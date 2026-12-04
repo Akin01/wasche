@@ -1578,6 +1578,17 @@ export interface ChatSession {
   requestHistorySync(): Promise<void>;
   /** The background poll: new rows, a pending history sync, and the account's connection. */
   tick(): Promise<void>;
+  /** The own message the composer is editing; null while it writes a new one. */
+  readonly editing: Accessor<ChatMessage | null>;
+  startEdit(m: ChatMessage): void;
+  cancelEdit(): void;
+  /** Replaces an own message's text or caption: shown at once, put back if WhatsApp refuses. */
+  editMessage(m: ChatMessage, text: string): Promise<void>;
+  /**
+   * Deletes a message for everyone (its content is erased here) or for me (its row goes):
+   * shown at once, put back if WhatsApp refuses.
+   */
+  deleteMessage(m: ChatMessage, scope: MessageDeleteScope): Promise<void>;
   close(): void;
 }
 
@@ -1590,6 +1601,100 @@ type ReadState = Pick<ChatMessage, 'status' | 'receipts' | 'hd'>;
  * seen twice are harmless.
  */
 const READ_CHANGES_OVERLAP_MS = 10_000;
+
+/** How long after sending WhatsApp lets a message be deleted for everyone: about 60 hours. */
+export const DELETE_FOR_EVERYONE_MS = 60 * 60 * 60_000;
+/** How long after sending WhatsApp lets a text or caption be edited. */
+export const EDIT_WINDOW_MS = 15 * 60_000;
+
+export type MessageDeleteScope = 'everyone' | 'me';
+
+/** The row as a delete for everyone leaves it: no text, media, quote or link, same kind. */
+function erased(m: ChatMessage, by: 'sender' | 'admin'): ChatMessage {
+  return {
+    ...m,
+    deleted: by,
+    body: null,
+    file_name: null,
+    mime_type: null,
+    thumbnail: null,
+    quoted_id: null,
+    quoted_sender: null,
+    quoted_sender_name: null,
+    quoted_body: null,
+    link: null
+  };
+}
+
+/**
+ * `m` holds later content than the loaded `row`: a delete, or a later edit. A deleted row stays
+ * deleted, so a late or overlapping poll never brings content back.
+ */
+function laterContent(row: ChatMessage, m: ChatMessage): boolean {
+  if (row.deleted) return false;
+  return !!m.deleted || (m.edited_ms ?? 0) > (row.edited_ms ?? 0);
+}
+
+/** `m`'s content with the further tick state of `m` and `row`: ticks never go back. */
+function withTicks(m: ChatMessage, row: ChatMessage): ChatMessage {
+  const ticks = furtherReadState(row, m);
+  return ticks === m ? m : { ...m, status: ticks.status, receipts: ticks.receipts, hd: ticks.hd };
+}
+
+/** A refused delete or edit in plain words, from the daemon's error code. */
+function messageActionError(
+  action: 'delete' | 'edit',
+  ref: ChatRef,
+  status: number,
+  data: { error?: string; code?: string }
+): string {
+  switch (data.code) {
+    case 'offline':
+      return `${ref.accountId} is offline. Reconnect it on the Devices page.`;
+    case 'too_old':
+      return action === 'edit'
+        ? 'Messages can only be edited for 15 minutes after sending.'
+        : 'Messages can only be deleted for everyone for 60 hours after sending.';
+    case 'not_allowed':
+      return action === 'edit'
+        ? 'Only your own text messages and captions can be edited.'
+        : 'Only its sender or a group admin can delete it for everyone.';
+  }
+  if (status === 404) return 'It is no longer stored here.';
+  return data.error || `HTTP ${status}`;
+}
+
+type MessageActionResult =
+  | { ok: true; message: ChatMessage | null }
+  | { ok: false; error: string; offline: boolean };
+
+/** `POST …/messages/{id}/delete` or `…/edit`; the updated message when the daemon sends one. */
+async function postMessageAction(
+  ref: ChatRef,
+  m: ChatMessage,
+  action: 'delete' | 'edit',
+  body: { scope: MessageDeleteScope } | { text: string }
+): Promise<MessageActionResult> {
+  try {
+    const res = await fetch(
+      `${chatApi(ref)}/messages/${encodeURIComponent(m.message_id)}/${action}`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body)
+      }
+    );
+    const data = await readJsonBody<{ message: ChatMessage; error: string; code: string }>(res);
+    if (res.ok) return { ok: true, message: data.message ?? null };
+    return {
+      ok: false,
+      error: messageActionError(action, ref, res.status, data),
+      offline: data.code === 'offline'
+    };
+  } catch (e: unknown) {
+    return { ok: false, error: errorText(e), offline: false };
+  }
+}
 
 /** Status order; as on the daemon, `error` only replaces pending or sent. */
 const STATUS_RANK: Record<MessageStatus, number> = {
@@ -1683,6 +1788,12 @@ function createChatSession(ref: ChatRef, messageId?: string): ChatSession {
     const change = readChanges().get(m.id);
     return change ? furtherReadState(m, change) : m;
   };
+  /**
+   * Rows deleted for me, here or on another device. A page already in flight when the row went
+   * still holds it, so the window keeps them out. Row ids are never reused.
+   */
+  const gone = new Set<number>();
+  const [editing, setEditing] = createSignal<ChatMessage | null>(null);
 
   const newestMs = (list: ChatMessage[]) => list[list.length - 1]?.timestamp_ms ?? 0;
 
@@ -1691,6 +1802,7 @@ function createChatSession(ref: ChatRef, messageId?: string): ChatSession {
    * that time, so polling can count what arrives afterwards.
    */
   function commit(next: ChatMessage[], before: boolean, after: boolean) {
+    if (gone.size > 0) next = next.filter((m) => !gone.has(m.id));
     if (!after) {
       liveNewestMs = newestMs(next);
       setNewSinceLeft(0);
@@ -1721,6 +1833,87 @@ function createChatSession(ref: ChatRef, messageId?: string): ChatSession {
     if (readChanges().size > 0) setReadChanges(new Map());
     startChangesClock(page);
     commit(freshRows(page.messages, new Set()), page.has_more_before, page.has_more_after);
+  }
+
+  /** Puts `next` in place of its row when the row is still `expected` (any row without it). */
+  function swapRow(next: ChatMessage, expected?: ChatMessage) {
+    const i = rows.findIndex((r) => r.id === next.id);
+    if (i < 0 || (expected && rows[i] !== expected)) return;
+    const list = rows.slice();
+    list[i] = next;
+    commit(list, moreBefore, moreAfter);
+  }
+
+  /** Takes rows out of the window for good; editing one of them stops. */
+  function dropRows(ids: Iterable<number>) {
+    for (const id of ids) gone.add(id);
+    const ed = editing();
+    if (ed && gone.has(ed.id)) setEditing(null);
+    if (rows.some((r) => gone.has(r.id))) commit(rows, moreBefore, moreAfter);
+  }
+
+  /** Puts a row dropped here back in its place, if the window still covers its time. */
+  function restoreRow(m: ChatMessage) {
+    gone.delete(m.id);
+    if (rows.some((r) => r.id === m.id)) return;
+    const first = rows[0];
+    const last = rows[rows.length - 1];
+    if (
+      !first ||
+      (moreBefore && m.timestamp_ms < first.timestamp_ms) ||
+      (moreAfter && m.timestamp_ms > last.timestamp_ms)
+    ) {
+      return;
+    }
+    let i = rows.findIndex(
+      (r) => r.timestamp_ms > m.timestamp_ms || (r.timestamp_ms === m.timestamp_ms && r.id > m.id)
+    );
+    if (i < 0) i = rows.length;
+    commit([...rows.slice(0, i), m, ...rows.slice(i)], moreBefore, moreAfter);
+  }
+
+  async function editMessage(m: ChatMessage, text: string) {
+    setEditing(null);
+    const before = rows.find((r) => r.id === m.id);
+    const shown = before ? { ...before, body: text, edited_ms: Date.now() } : null;
+    if (shown) swapRow(shown);
+    const result = await postMessageAction(ref, m, 'edit', { text });
+    if (!alive) return;
+    if (result.ok) {
+      const row = rows.find((r) => r.id === m.id);
+      if (result.message && row) swapRow(withTicks(result.message, row));
+      return;
+    }
+    if (before && shown) swapRow(before, shown);
+    showToast(`Could not edit the message: ${result.error}`, 'error');
+    if (result.offline) fetchDetail();
+  }
+
+  async function deleteMessage(m: ChatMessage, scope: MessageDeleteScope) {
+    const before = rows.find((r) => r.id === m.id);
+    if (editing()?.id === m.id) setEditing(null);
+    let shown: ChatMessage | null = null;
+    if (scope === 'me') {
+      dropRows([m.id]);
+    } else if (before) {
+      shown = erased(before, before.from_me ? 'sender' : 'admin');
+      swapRow(shown);
+    }
+    const result = await postMessageAction(ref, m, 'delete', { scope });
+    if (!alive) return;
+    if (result.ok) {
+      const row = rows.find((r) => r.id === m.id);
+      if (scope === 'everyone' && result.message && row) swapRow(withTicks(result.message, row));
+      return;
+    }
+    if (scope === 'me') {
+      if (before) restoreRow(before);
+      else gone.delete(m.id);
+    } else if (before && shown) {
+      swapRow(before, shown);
+    }
+    showToast(`Could not delete the message: ${result.error}`, 'error');
+    if (result.offline) fetchDetail();
   }
 
   const target = (place: MessagePlace) => setScrollTarget({ ...place, seq: ++targetSeq });
@@ -2034,32 +2227,53 @@ function createChatSession(ref: ChatRef, messageId?: string): ChatSession {
     }
   }
 
+  /** Flips on each tick of a window with nothing waiting for ticks or an HD file. */
+  let quietTick = false;
+
   /**
-   * Patches the status and receipts of loaded own messages, and the HD file of loaded photos
-   * and videos, that changed since the last poll. Changes of rows newer than the window are kept
+   * Applies what changed since the last poll. Status and receipts of own messages and the HD
+   * file of photos and videos patch the overlay; changes of rows newer than the window are kept
    * for when those rows arrive: a message sent from here is acked, delivered and read within
    * seconds, often before the poll that adds it, and a photo's HD file follows it by seconds.
+   * Deletes and edits replace the loaded row's content, and rows deleted for me leave the
+   * window; rows newer than the window load with their content as it is then.
    */
   async function pollReadChanges() {
+    if (changesSeenMs === null || rows.length === 0) return;
+    // Ticks and HD files follow within seconds, so a window waiting for them polls every tick.
+    // Deletes and edits can reach any chat at any time: other windows poll every other tick.
     const waiting = (m: ChatMessage) =>
       m.from_me || ((m.kind === 'image' || m.kind === 'video') && !m.hd);
-    if (changesSeenMs === null || !rows.some(waiting)) return;
+    if (!rows.some(waiting)) {
+      quietTick = !quietTick;
+      if (quietTick) return;
+    }
     try {
       const since = changesSeenMs - READ_CHANGES_OVERLAP_MS;
       const res = await fetch(`${chatApi(ref)}/messages?changed_since=${since}`);
       if (!res.ok) return;
-      const data = await readJsonBody<{ messages: ChatMessage[]; now_ms: number }>(res);
+      const data = await readJsonBody<{
+        messages: ChatMessage[];
+        removed: number[];
+        now_ms: number;
+      }>(res);
       if (!alive || typeof data.now_ms !== 'number') return;
       changesSeenMs = data.now_ms;
+      if (Array.isArray(data.removed) && data.removed.length > 0) dropRows(data.removed);
       const changed = data.messages || [];
       if (changed.length === 0) return;
       const held = new Map(rows.map((m) => [m.id, m]));
       const newestId = rows[rows.length - 1]?.id ?? 0;
       const prev = readChanges();
       let next: Map<number, ReadState> | null = null;
+      let content: Map<number, ChatMessage> | null = null;
       for (const m of changed) {
         const row = held.get(m.id);
         if (!row && m.id <= newestId) continue;
+        if (row && laterContent(row, m)) {
+          content ??= new Map();
+          content.set(m.id, withTicks(m, row));
+        }
         const known = prev.get(m.id) ?? row;
         const state = known ? furtherReadState(known, m) : m;
         if (known && state === known) continue;
@@ -2071,8 +2285,18 @@ function createChatSession(ref: ChatRef, messageId?: string): ChatSession {
         });
       }
       if (next) setReadChanges(next);
+      if (content) {
+        const replaced = content;
+        commit(
+          rows.map((r) => replaced.get(r.id) ?? r),
+          moreBefore,
+          moreAfter
+        );
+        const ed = editing();
+        if (ed && replaced.get(ed.id)?.deleted) setEditing(null);
+      }
     } catch (e: unknown) {
-      console.error('Error polling message receipts', e);
+      console.error('Error polling message changes', e);
     }
   }
 
@@ -2120,6 +2344,11 @@ function createChatSession(ref: ChatRef, messageId?: string): ChatSession {
     showSent,
     requestHistorySync,
     tick,
+    editing,
+    startEdit: (m) => setEditing(m),
+    cancelEdit: () => setEditing(null),
+    editMessage,
+    deleteMessage,
     close: () => {
       alive = false;
     }

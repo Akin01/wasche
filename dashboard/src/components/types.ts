@@ -206,6 +206,8 @@ export interface GroupChatDetail extends GroupChat {
   send_block_reason: ChatSendBlockReason | null;
   /** A fetch failed but cached metadata is shown. */
   fetch_error: string | null;
+  /** This number is an admin (or the owner) of the group. Absent from older daemons. */
+  is_admin?: boolean;
 }
 
 /** A one-to-one chat of a linked number, known from its stored messages. */
@@ -278,6 +280,13 @@ export interface ChatMessage {
   receipts?: MessageReceipts | null;
   /** A photo or video sent in HD: its media is the HD file. Absent from older daemons. */
   hd?: boolean;
+  /**
+   * Deleted for everyone, by its sender or by a group admin: its content fields are empty and
+   * `kind` is what it was. Absent from older daemons.
+   */
+  deleted?: 'sender' | 'admin' | null;
+  /** Unix ms of the latest edit applied. Absent from older daemons. */
+  edited_ms?: number | null;
 }
 
 export type MessageStatus = 'pending' | 'sent' | 'delivered' | 'read' | 'played' | 'error';

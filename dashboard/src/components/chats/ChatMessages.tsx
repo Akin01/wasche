@@ -11,6 +11,7 @@ import {
 import type { JSX } from '@solidjs/web';
 import {
   ArrowUp,
+  Ban,
   ChevronDown,
   ExternalLink,
   FileText,
@@ -39,6 +40,7 @@ import { MaskedPhone, phoneText } from '../MaskedPhone';
 import { dayLabel, formatTime, KIND_LABEL, phoneLabel, senderColor } from './format';
 import MessageTicks from './MessageTicks';
 import ChatMediaViewer from './ChatMediaViewer';
+import MessageMenu, { deletedText, type MessageActions } from './MessageMenu';
 
 const KIND_ICON = {
   image: ImageIcon,
@@ -53,7 +55,7 @@ const senderName = (m: ChatMessage) =>
   m.sender_name || m.push_name || (m.sender_phone ? null : m.sender_jid?.split('@')[0]) || null;
 
 /** What a row needs from the pane: where its media lives and what clicks on it do. */
-interface RowActions {
+interface RowActions extends MessageActions {
   chat: ChatRef;
   /** Group chats name the sender on incoming bubbles; a personal chat has one other person. */
   group: boolean;
@@ -444,87 +446,160 @@ function MessageRow(props: {
   const hasMedia = () => m().kind in KIND_ICON;
   const name = () => senderName(m());
   const colorKey = () => m().sender_jid || m().sender_phone || '';
+  let article: HTMLElement | undefined;
+
+  const [menuOpen, setMenuOpen] = createSignal(false);
+  const [menuPoint, setMenuPoint] = createSignal<{ x: number; y: number } | null>(null);
+  /** When Shift+F10 or the menu key opened the menu: the browser's own menu event follows. */
+  let keyOpenedAt = -Infinity;
+  const onContextMenu = (e: MouseEvent) => {
+    if (performance.now() - keyOpenedAt < 500) {
+      e.preventDefault();
+      return;
+    }
+    // Links, players and selected text keep the browser's menu (new tab, copy selection).
+    if (e.target instanceof Element && e.target.closest('a[href], audio, video')) return;
+    const selection = window.getSelection();
+    if (selection && !selection.isCollapsed && article?.contains(selection.anchorNode)) return;
+    e.preventDefault();
+    setMenuPoint({ x: e.clientX, y: e.clientY });
+    setMenuOpen(true);
+  };
+  const onKeyDown = (e: KeyboardEvent) => {
+    if (e.key !== 'ContextMenu' && !(e.shiftKey && e.key === 'F10')) return;
+    e.preventDefault();
+    keyOpenedAt = performance.now();
+    setMenuPoint(null);
+    setMenuOpen(true);
+  };
 
   return (
     <Switch
       fallback={
-        <div class={`flex flex-col ${m().from_me ? 'items-end' : 'items-start'}`}>
-          <article
-            class={`max-w-[min(560px,85%)] max-sm:max-w-[92%] min-w-0 flex flex-col gap-1 px-3 pt-2 pb-[7px] rounded-xl transition-shadow duration-300 ${
-              m().from_me ? 'bg-wa-bubble' : 'bg-card border border-border'
-            } ${props.highlighted ? 'ring-2 ring-accent shadow-[0_0_0_4px_rgba(0,168,132,0.22)]' : ''}`}
-          >
-            <Show when={!m().from_me && props.actions.group}>
-              <div class="flex items-center gap-1.5 min-w-0 text-xs leading-4">
-                <Show
-                  when={name()}
-                  fallback={
-                    <span
-                      class={`font-semibold tabular-nums text-[11px] ${senderColor(colorKey())}`}
-                    >
-                      <MaskedPhone value={phoneLabel(m().sender_phone || '')} />
+        <div
+          class={`group/msg flex flex-col ${m().from_me ? 'items-end' : 'items-start'}`}
+          onKeyDown={onKeyDown}
+        >
+          <div class={`w-full flex items-start gap-1 ${m().from_me ? 'flex-row-reverse' : ''}`}>
+            {/* Focusable outside the tab order: a clicked bubble takes Shift+F10. */}
+            <article
+              ref={article}
+              tabindex="-1"
+              onContextMenu={onContextMenu}
+              class={`max-w-[min(560px,85%)] max-sm:max-w-[92%] min-w-0 flex flex-col gap-1 px-3 pt-2 pb-[7px] rounded-xl outline-none transition-shadow duration-300 ${
+                m().from_me ? 'bg-wa-bubble' : 'bg-card border border-border'
+              } ${props.highlighted ? 'ring-2 ring-accent shadow-[0_0_0_4px_rgba(0,168,132,0.22)]' : ''}`}
+            >
+              <Show when={!m().from_me && props.actions.group}>
+                <div class="flex items-center gap-1.5 min-w-0 text-xs leading-4">
+                  <Show
+                    when={name()}
+                    fallback={
+                      <span
+                        class={`font-semibold tabular-nums text-[11px] ${senderColor(colorKey())}`}
+                      >
+                        <MaskedPhone value={phoneLabel(m().sender_phone || '')} />
+                      </span>
+                    }
+                  >
+                    <span class={`font-semibold truncate ${senderColor(colorKey())}`}>
+                      {name()}
                     </span>
+                    <Show when={m().sender_phone}>
+                      {(phone) => (
+                        <span class="tabular-nums text-[11px] leading-[14px] text-text-muted whitespace-nowrap">
+                          <MaskedPhone value={phoneLabel(phone())} />
+                        </span>
+                      )}
+                    </Show>
+                  </Show>
+                </div>
+              </Show>
+              {/* A message deleted for everyone keeps only its sender, time and ticks. */}
+              <Show when={!m().deleted}>
+                <Show when={m().quoted_id}>
+                  {(id) => <QuotedBlock m={m()} onJump={() => props.actions.jumpTo(id())} />}
+                </Show>
+                <Show when={hasMedia()}>
+                  <MediaBlock m={m()} actions={props.actions} />
+                </Show>
+                <Show when={m().link}>
+                  {(link) => <LinkCard link={link()} m={m()} actions={props.actions} />}
+                </Show>
+              </Show>
+              <div class="flex items-end gap-3 min-w-0">
+                <Show
+                  when={!m().deleted}
+                  fallback={
+                    <p
+                      class={`flex-1 min-w-0 flex items-center gap-1.5 text-[13px] leading-[18px] italic ${
+                        m().from_me ? 'text-[#d1d7db]' : 'text-text-muted'
+                      }`}
+                    >
+                      <Ban size={13} class="shrink-0" />
+                      {deletedText(m())}
+                    </p>
                   }
                 >
-                  <span class={`font-semibold truncate ${senderColor(colorKey())}`}>{name()}</span>
-                  <Show when={m().sender_phone}>
-                    {(phone) => (
-                      <span class="tabular-nums text-[11px] leading-[14px] text-text-muted whitespace-nowrap">
-                        <MaskedPhone value={phoneLabel(phone())} />
+                  <p
+                    class={`flex-1 min-w-0 text-[13px] leading-[18px] whitespace-pre-wrap break-words ${
+                      m().kind === 'other' && !m().body
+                        ? 'italic text-text-muted'
+                        : 'text-text-main'
+                    }`}
+                  >
+                    <Show
+                      when={m().kind === 'other'}
+                      fallback={<Linkified text={m().body ?? ''} terms={props.terms} />}
+                    >
+                      {m().body ?? "This type of message can't be shown here."}
+                      <span class="block mt-0.5 text-[11px] italic text-text-muted">
+                        Open it in WhatsApp on the phone.
                       </span>
+                    </Show>
+                  </p>
+                </Show>
+                <span
+                  class={`shrink-0 flex items-center gap-1 tabular-nums text-[11px] leading-[14px] ${
+                    m().from_me ? 'text-[#d1d7db]' : 'text-text-muted'
+                  }`}
+                >
+                  <Show when={m().from_me}>
+                    <span class="sm:hidden">You ·</span>
+                  </Show>
+                  <Show when={!m().deleted && m().edited_ms}>
+                    {(at) => (
+                      <span title={`Edited ${new Date(at()).toLocaleString()}`}>Edited</span>
                     )}
                   </Show>
-                </Show>
+                  <time datetime={new Date(m().timestamp_ms).toISOString()}>
+                    {formatTime(m().timestamp_ms)}
+                  </time>
+                  <Show when={m().from_me}>
+                    <MessageTicks
+                      m={m()}
+                      state={props.actions.readState(m())}
+                      chat={props.actions.chat}
+                      group={props.actions.group}
+                    />
+                  </Show>
+                </span>
               </div>
-            </Show>
-            <Show when={m().quoted_id}>
-              {(id) => <QuotedBlock m={m()} onJump={() => props.actions.jumpTo(id())} />}
-            </Show>
-            <Show when={hasMedia()}>
-              <MediaBlock m={m()} actions={props.actions} />
-            </Show>
-            <Show when={m().link}>
-              {(link) => <LinkCard link={link()} m={m()} actions={props.actions} />}
-            </Show>
-            <div class="flex items-end gap-3 min-w-0">
-              <p
-                class={`flex-1 min-w-0 text-[13px] leading-[18px] whitespace-pre-wrap break-words ${
-                  m().kind === 'other' && !m().body ? 'italic text-text-muted' : 'text-text-main'
-                }`}
-              >
-                <Show
-                  when={m().kind === 'other'}
-                  fallback={<Linkified text={m().body ?? ''} terms={props.terms} />}
-                >
-                  {m().body ?? "This type of message can't be shown here."}
-                  <span class="block mt-0.5 text-[11px] italic text-text-muted">
-                    Open it in WhatsApp on the phone.
-                  </span>
-                </Show>
-              </p>
-              <span
-                class={`shrink-0 flex items-center gap-1 tabular-nums text-[11px] leading-[14px] ${
-                  m().from_me ? 'text-[#d1d7db]' : 'text-text-muted'
-                }`}
-              >
-                <Show when={m().from_me}>
-                  <span class="sm:hidden">You ·</span>
-                </Show>
-                <time datetime={new Date(m().timestamp_ms).toISOString()}>
-                  {formatTime(m().timestamp_ms)}
-                </time>
-                <Show when={m().from_me}>
-                  <MessageTicks
-                    m={m()}
-                    state={props.actions.readState(m())}
-                    chat={props.actions.chat}
-                    group={props.actions.group}
-                  />
-                </Show>
-              </span>
-            </div>
-          </article>
-          <Show when={props.reactions}>{(chips) => <ReactionChips chips={chips()} />}</Show>
+            </article>
+            <MessageMenu
+              m={m()}
+              actions={props.actions}
+              open={menuOpen()}
+              point={menuPoint()}
+              onOpenChange={(open) => {
+                if (open) setMenuPoint(null);
+                setMenuOpen(open);
+              }}
+            />
+          </div>
+          <Show when={!m().deleted && props.reactions}>
+            {(chips) => <ReactionChips chips={chips()} />}
+          </Show>
         </div>
       }
     >
@@ -719,8 +794,8 @@ export default function ChatMessages(props: { session: ChatSession }) {
     () => ({ list: props.session.messages(), target: props.session.scrollTarget() }),
     ({ list, target }) => {
       const newest = list[list.length - 1];
-      const sentByMe =
-        !!newest && newest.id !== lastNewestId && newest.from_me && lastNewestId !== 0;
+      // Ids only grow: a deleted newest row uncovers an older one, which is not a new send.
+      const sentByMe = !!newest && newest.id > lastNewestId && newest.from_me && lastNewestId !== 0;
       lastNewestId = newest?.id ?? 0;
       if (target && target.seq !== handledTarget) {
         handledTarget = target.seq;
@@ -749,8 +824,45 @@ export default function ChatMessages(props: { session: ChatSession }) {
     },
     openMedia: setViewing,
     jumpTo: (messageId) => props.session.jumpToMessage(messageId),
-    readState: (m) => props.session.readState(m)
+    readState: (m) => props.session.readState(m),
+    get accountId() {
+      return chat().accountId;
+    },
+    get connected() {
+      return accountOnline();
+    },
+    get admin() {
+      const d = props.session.detail();
+      return (
+        d?.kind === 'group' &&
+        (d.is_admin ?? (d.self_role === 'admin' || d.self_role === 'superadmin'))
+      );
+    },
+    get blocked() {
+      return props.session.detail()?.send_block_reason ?? null;
+    },
+    startEdit: (m) => props.session.startEdit(m),
+    deleteMessage: (m, scope) => props.session.deleteMessage(m, scope),
+    refocus: (m) => {
+      const button = rowsEl?.querySelector<HTMLElement>(
+        `[data-row-id="${m.id}"] button[aria-haspopup]`
+      );
+      (button ?? scroller)?.focus({ preventScroll: true });
+    }
   };
+
+  // The open photo or video was deleted, here or by its sender: the viewer closes.
+  createEffect(
+    () => {
+      const open = viewing();
+      if (!open) return false;
+      const row = props.session.messages().find((r) => r.id === open.id);
+      return !row || !!row.deleted;
+    },
+    (gone) => {
+      if (gone) setViewing(null);
+    }
+  );
 
   /**
    * The "N unread messages" divider: above the first incoming message after the read point,
@@ -969,21 +1081,22 @@ export default function ChatMessages(props: { session: ChatSession }) {
 
               {/* One element per message, date divider included, so the anchor and the jumps
                   address a row by its id; the padding holds the jump highlight, which the
-                  row's paint containment would otherwise clip. */}
+                  row's paint containment would otherwise clip. Rows are keyed by id: an edit or
+                  a delete that replaces a message keeps its row, focus included. */}
               <div ref={rowsEl} class="flex flex-col">
-                <For each={visibleMessages()}>
+                <For each={visibleMessages()} keyed={(m) => m.id}>
                   {(m, i) => {
                     const newDay = () => {
                       const prev = visibleMessages()[i() - 1];
                       return (
                         !prev ||
                         new Date(prev.timestamp_ms).toDateString() !==
-                          new Date(m.timestamp_ms).toDateString()
+                          new Date(m().timestamp_ms).toDateString()
                       );
                     };
                     return (
                       <div
-                        data-row-id={m.id}
+                        data-row-id={m().id}
                         class="flex flex-col py-1 -mx-2.5 px-2.5 scroll-my-3 [content-visibility:auto] [contain-intrinsic-size:auto_72px]"
                       >
                         <Show when={newDay()}>
@@ -991,15 +1104,15 @@ export default function ChatMessages(props: { session: ChatSession }) {
                             <button
                               type="button"
                               title="Jump to a date"
-                              aria-label={`${dayLabel(m.timestamp_ms)}. Jump to a date`}
+                              aria-label={`${dayLabel(m().timestamp_ms)}. Jump to a date`}
                               class="h-auto! px-3! py-1! rounded-full! bg-card! border! border-border! text-[11px]! leading-[14px] font-bold! text-text-muted! hover:text-text-main! hover:border-border-light! cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-accent/70"
-                              onClick={(e) => openDatePicker(m.timestamp_ms, e.currentTarget)}
+                              onClick={(e) => openDatePicker(m().timestamp_ms, e.currentTarget)}
                             >
-                              {dayLabel(m.timestamp_ms)}
+                              {dayLabel(m().timestamp_ms)}
                             </button>
                           </div>
                         </Show>
-                        <Show when={unreadDivider()?.id === m.id}>
+                        <Show when={unreadDivider()?.id === m().id}>
                           <div class="flex items-center gap-2.5 pt-1 pb-2">
                             <span aria-hidden="true" class="h-px flex-1 bg-accent/35" />
                             <span class="flex items-center gap-1 pl-3 pr-1 py-0.5 rounded-full bg-card border border-accent/45 text-[11px] leading-[14px] font-bold">
@@ -1027,11 +1140,11 @@ export default function ChatMessages(props: { session: ChatSession }) {
                           </div>
                         </Show>
                         <MessageRow
-                          m={m}
+                          m={m()}
                           actions={actions}
-                          highlighted={highlighted()?.id === m.id}
-                          terms={highlighted()?.id === m.id ? highlighted()!.terms : null}
-                          reactions={reactions().get(m.message_id)}
+                          highlighted={highlighted()?.id === m().id}
+                          terms={highlighted()?.id === m().id ? highlighted()!.terms : null}
+                          reactions={reactions().get(m().message_id)}
                         />
                       </div>
                     );

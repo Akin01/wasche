@@ -136,7 +136,8 @@ export default function ChatDetail(props: {
   let dragDepth = 0;
   const [dragging, setDragging] = createSignal(false);
   const carriesFiles = (e: DragEvent) => !!e.dataTransfer?.types.includes('Files');
-  const canDrop = () => !!stageDrop && !detail()?.send_block_reason && !infoOpen();
+  const canDrop = () =>
+    !!stageDrop && !detail()?.send_block_reason && !infoOpen() && !session().editing();
   const endDrag = () => {
     dragDepth = 0;
     setDragging(false);
@@ -589,6 +590,7 @@ export default function ChatDetail(props: {
             {(s) => (
               <ChatComposer
                 chat={s.ref}
+                session={s}
                 title={title()}
                 detail={detail()}
                 bindDrop={(stage) => {

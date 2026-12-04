@@ -1,10 +1,12 @@
-import { createSignal, createUniqueId, For, onSettled, Show } from 'solid-js';
+import { createEffect, createSignal, createUniqueId, For, onSettled, Show } from 'solid-js';
 import {
+  Check,
   Crop,
   FileText,
   Image as ImageIcon,
   Lock,
   Paperclip,
+  Pencil,
   Play,
   RefreshCw,
   Scissors,
@@ -12,7 +14,13 @@ import {
   Smile,
   X
 } from '../../icons';
-import { sendChatMessage, setActiveModal, showToast, type ChatRef } from '../store';
+import {
+  sendChatMessage,
+  setActiveModal,
+  showToast,
+  type ChatRef,
+  type ChatSession
+} from '../store';
 import type { ChatDetail } from '../types';
 import {
   EMOJIS,
@@ -29,10 +37,13 @@ import { sendBlockMessage } from './format';
 import TipButton from '../TipButton';
 
 const TOOL_BTN =
-  'w-10 h-10 p-0! shrink-0 rounded-lg! flex items-center justify-center bg-[#202c33]! border! border-border-light! text-[#d1d7db]! hover:text-text-main! hover:bg-[#2a3942]! disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-accent/70';
+  'w-10 h-10 p-0! shrink-0 rounded-lg! flex items-center justify-center bg-[#202c33]! border! border-border-light! text-[#d1d7db]! hover:text-text-main! hover:bg-[#2a3942]! disabled:opacity-40 disabled:cursor-not-allowed aria-disabled:opacity-40 aria-disabled:cursor-not-allowed aria-disabled:hover:bg-[#202c33]! aria-disabled:hover:text-[#d1d7db]! cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-accent/70';
 
 const STAGED_BTN =
   'w-7 h-7 p-0! shrink-0 rounded-md! flex items-center justify-center border-none! bg-transparent! text-text-muted! hover:text-text-main! hover:bg-[#2a3942]! cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-accent/70';
+
+const SEND_BTN =
+  'btn-accent h-10! px-3.5! @max-[480px]:w-10 @max-[480px]:px-0! rounded-[10px]! text-xs! font-semibold! gap-1.5! shrink-0 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed outline-none focus-visible:ring-2 focus-visible:ring-accent/70';
 const attachmentKind = (a: ModalAttachment) =>
   a.sendAs === 'document'
     ? 'Document'
@@ -47,10 +58,13 @@ const attachmentKind = (a: ModalAttachment) =>
 /**
  * Inline composer for the open chat: emoji, photo/video and document pickers, pasted and dropped
  * files, staged attachments (photos editable, videos trimmable) and Send. Replaced by a lock
- * banner when the number cannot send here.
+ * banner when the number cannot send here. Editing an own message turns it into the edit bar:
+ * the original text above, the input prefilled, Enter or Save to save, Escape to cancel, and no
+ * attachments; the draft written before comes back afterwards.
  */
 export default function ChatComposer(props: {
   chat: ChatRef;
+  session: ChatSession;
   title: string;
   detail: ChatDetail | null;
   /** Hands the parent the function that stages dropped files; returns its unbind. */
@@ -94,8 +108,45 @@ export default function ChatComposer(props: {
     textarea.style.height = `${Math.min(textarea.scrollHeight, 132)}px`;
   };
 
+  const editing = () => props.session.editing();
+  /** The draft put aside while an own message is edited; it comes back afterwards. */
+  let draft: string | null = null;
+  createEffect(editing, (m) => {
+    if (m) {
+      if (draft === null) draft = text();
+      setText(m.body ?? '');
+      requestAnimationFrame(() => {
+        if (!textarea) return;
+        fitHeight();
+        textarea.focus();
+        textarea.setSelectionRange(textarea.value.length, textarea.value.length);
+      });
+    } else if (draft !== null) {
+      setText(draft);
+      draft = null;
+      requestAnimationFrame(fitHeight);
+    }
+  });
+  const edited = () => text().trim();
+  const canSave = () => {
+    const m = editing();
+    return !!m && edited().length > 0 && edited() !== (m.body ?? '').trim();
+  };
+  const saveEdit = () => {
+    const m = editing();
+    if (m && canSave()) props.session.editMessage(m, edited());
+  };
+  const cancelEdit = () => {
+    props.session.cancelEdit();
+    textarea?.focus();
+  };
+
   /** Stages files in pick order; `auto` sends photos and videos as media, the rest as documents. */
   const stage = async (files: Iterable<File>, mode: 'media' | 'document' | 'auto' = 'auto') => {
+    if (editing()) {
+      showToast('Save or cancel the edit before attaching files', 'info');
+      return;
+    }
     const added = await readAttachmentFiles(files, mode);
     if (added.length > 0) setStaged((prev) => [...prev, ...added]);
   };
@@ -180,11 +231,13 @@ export default function ChatComposer(props: {
   };
 
   const placeholder = () =>
-    staged().length > 0
-      ? 'Optional caption…'
-      : narrow()
-        ? 'Message…'
-        : `Write a message to ${props.title} as ${props.chat.accountId}…`;
+    editing()
+      ? 'Edit message…'
+      : staged().length > 0
+        ? 'Optional caption…'
+        : narrow()
+          ? 'Message…'
+          : `Write a message to ${props.title} as ${props.chat.accountId}…`;
 
   return (
     <Show
@@ -222,7 +275,34 @@ export default function ChatComposer(props: {
           onChange={(e) => addFiles(e.currentTarget, 'document')}
         />
 
-        <Show when={staged().length > 0}>
+        <Show when={editing()}>
+          {(m) => (
+            <div class="flex items-start gap-2.5 rounded-lg border border-border bg-card pl-2 pr-1 py-1.5">
+              <span
+                aria-hidden="true"
+                class="w-[3px] self-stretch min-h-7 rounded-[2px] bg-accent shrink-0"
+              />
+              <Pencil size={13} class="shrink-0 mt-0.5 text-accent-hover" />
+              <div class="flex-1 min-w-0">
+                <p class="text-[11px] leading-4 font-bold text-accent-hover">Edit message</p>
+                <p class="text-xs leading-4 text-text-muted line-clamp-2 break-words whitespace-pre-wrap">
+                  {m().body}
+                </p>
+              </div>
+              <button
+                type="button"
+                class={STAGED_BTN}
+                aria-label="Cancel editing"
+                title="Cancel editing (Esc)"
+                onClick={cancelEdit}
+              >
+                <X size={13} />
+              </button>
+            </div>
+          )}
+        </Show>
+
+        <Show when={staged().length > 0 && !editing()}>
           <div class="rounded-xl border border-border bg-card p-2.5 flex flex-col gap-2 max-[900px]:border-x-0 max-[900px]:rounded-none max-[900px]:-mx-3 max-[900px]:-mt-2.5 max-[900px]:bg-transparent max-[900px]:border-t-0">
             <div class="flex items-center justify-between gap-2">
               <span class="text-[11px] font-bold text-text-muted">
@@ -350,16 +430,18 @@ export default function ChatComposer(props: {
           <TipButton
             class={TOOL_BTN}
             aria-label="Attach photos or videos"
-            tip="Photos and videos"
-            onClick={() => mediaInput?.click()}
+            aria-disabled={editing() ? 'true' : undefined}
+            tip={editing() ? "Attachments can't be added while editing" : 'Photos and videos'}
+            onClick={() => !editing() && mediaInput?.click()}
           >
             <ImageIcon size={16} />
           </TipButton>
           <TipButton
             class={TOOL_BTN}
             aria-label="Attach documents"
-            tip="Documents"
-            onClick={() => docInput?.click()}
+            aria-disabled={editing() ? 'true' : undefined}
+            tip={editing() ? "Attachments can't be added while editing" : 'Documents'}
+            onClick={() => !editing() && docInput?.click()}
           >
             <Paperclip size={16} />
           </TipButton>
@@ -367,10 +449,10 @@ export default function ChatComposer(props: {
             ref={textarea}
             id={textareaId}
             rows={1}
-            aria-label={`Message to ${props.title}`}
+            aria-label={editing() ? `Edit message to ${props.title}` : `Message to ${props.title}`}
             placeholder={placeholder()}
             class={`flex-1 min-w-0 h-10 min-h-10 max-h-[132px] resize-none rounded-[10px] bg-[#202c33] border px-3.5 py-[10px] text-[13px] leading-[18px] text-text-main placeholder-text-muted outline-none transition-colors focus:border-accent ${
-              staged().length > 0 ? 'border-accent' : 'border-border-light'
+              staged().length > 0 || editing() ? 'border-accent' : 'border-border-light'
             }`}
             value={text()}
             onInput={(e) => {
@@ -379,24 +461,45 @@ export default function ChatComposer(props: {
             }}
             onPaste={onPaste}
             onKeyDown={(e) => {
-              if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
+              if (e.key === 'Escape' && editing()) {
                 e.preventDefault();
-                send();
+                e.stopPropagation();
+                cancelEdit();
+              } else if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
+                e.preventDefault();
+                if (editing()) saveEdit();
+                else send();
               }
             }}
           />
-          <button
-            type="button"
-            class="btn-accent h-10! px-3.5! @max-[480px]:w-10 @max-[480px]:px-0! rounded-[10px]! text-xs! font-semibold! gap-1.5! shrink-0 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed outline-none focus-visible:ring-2 focus-visible:ring-accent/70"
-            disabled={!canSend()}
-            aria-label={sending() ? 'Sending' : `Send to ${props.title}`}
-            onClick={send}
+          <Show
+            when={editing()}
+            fallback={
+              <button
+                type="button"
+                class={SEND_BTN}
+                disabled={!canSend()}
+                aria-label={sending() ? 'Sending' : `Send to ${props.title}`}
+                onClick={send}
+              >
+                <Show when={sending()} fallback={<Send size={15} />}>
+                  <RefreshCw size={15} class="animate-spin" />
+                </Show>
+                <span class="@max-[480px]:hidden">{sending() ? 'Sending…' : 'Send'}</span>
+              </button>
+            }
           >
-            <Show when={sending()} fallback={<Send size={15} />}>
-              <RefreshCw size={15} class="animate-spin" />
-            </Show>
-            <span class="@max-[480px]:hidden">{sending() ? 'Sending…' : 'Send'}</span>
-          </button>
+            <button
+              type="button"
+              class={SEND_BTN}
+              disabled={!canSave()}
+              aria-label="Save edit"
+              onClick={saveEdit}
+            >
+              <Check size={15} />
+              <span class="@max-[480px]:hidden">Save</span>
+            </button>
+          </Show>
         </div>
       </div>
     </Show>

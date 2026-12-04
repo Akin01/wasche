@@ -1561,3 +1561,8 @@ export const MessageSquareDot = createIcon([
   ],
   ['circle', { cx: '19', cy: '6', r: '3', key: '1ydfu6' }]
 ]);
+/** A circle with a slash: WhatsApp's mark on a message deleted for everyone. */
+export const Ban = createIcon([
+  ['circle', { cx: '12', cy: '12', r: '10', key: '1mglay' }],
+  ['path', { d: 'M4.929 4.929 19.07 19.071', key: '196cmz' }]
+]);
