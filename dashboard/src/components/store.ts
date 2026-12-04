@@ -1700,12 +1700,21 @@ function createChatSession(ref: ChatRef, messageId?: string): ChatSession {
     setHasMoreAfter(after);
   }
 
+  /**
+   * Starts the `changed_since` clock at the first page that carries the server's: rows paged in
+   * before it came from a daemon without read state, so no change of theirs is missed. Any page
+   * counts, so a daemon upgraded under an open pane starts polling ticks without a reload.
+   */
+  function startChangesClock(page: ChatMessagePage) {
+    if (changesSeenMs === null && page.now_ms !== undefined) changesSeenMs = page.now_ms;
+  }
+
   /** Replaces the window with a page; pages asked for before it no longer apply. */
   function replace(page: ChatMessagePage) {
     generation++;
     // The new rows are at least as fresh as any change polled before.
     if (readChanges().size > 0) setReadChanges(new Map());
-    if (changesSeenMs === null && page.now_ms !== undefined) changesSeenMs = page.now_ms;
+    startChangesClock(page);
     commit(freshRows(page.messages, new Set()), page.has_more_before, page.has_more_after);
   }
 
@@ -1796,6 +1805,7 @@ function createChatSession(ref: ChatRef, messageId?: string): ChatSession {
       // those can repeat.
       const page = await fetchMessagePage(ref, { before: oldest.timestamp_ms + 1 });
       if (!page || page === 'missing' || !alive || gen !== generation) return;
+      startChangesClock(page);
       let next = freshRows(page.messages, edgeIds(rows, 'start')).concat(rows);
       let after = moreAfter;
       if (next.length > MESSAGE_WINDOW) {
@@ -1822,6 +1832,7 @@ function createChatSession(ref: ChatRef, messageId?: string): ChatSession {
     const gen = generation;
     const page = await fetchMessagePage(ref, { after: newest.timestamp_ms - 1, limit });
     if (!page || page === 'missing' || !alive || gen !== generation) return;
+    startChangesClock(page);
     const fresh = freshRows(page.messages, edgeIds(rows, 'end'));
     if (fresh.length === 0 && page.has_more_after === moreAfter) return;
     let next = rows.concat(fresh);
