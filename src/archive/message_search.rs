@@ -261,6 +261,8 @@ mod tests {
             status: None,
             receipts: Vec::new(),
             child_of: None,
+            deleted: None,
+            edited_ms: None,
         }
     }
 

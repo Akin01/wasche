@@ -23,6 +23,7 @@ macro_rules! unread_message_filter {
 
 mod group_chats;
 mod media_children;
+mod message_changes;
 mod message_search;
 mod personal_chats;
 mod read_state;
@@ -37,6 +38,7 @@ pub use group_chats::{
 #[cfg(test)]
 pub(crate) use media_children::fixtures as media_fixtures;
 pub use media_children::{ChildOf, MediaAssociation, media_child_of};
+pub use message_changes::{ChangeAuthor, ChangeKind, Deletion, MessageChange, MessageTarget};
 pub use message_search::{
     MessageSearchHit, MessageSearchPage, MessageSearchSort, SNIPPET_MATCH_END, SNIPPET_MATCH_START,
 };
@@ -227,7 +229,9 @@ CREATE TABLE IF NOT EXISTS chat_messages (
     quoted_body   TEXT,
     origin        TEXT NOT NULL CHECK (origin IN ('live','history','sent')),
     status        INTEGER, -- own messages: see read_state::MessageStatus; NULL when unknown
-    status_ms     INTEGER, -- when the status, the receipts or the HD file of this message last changed
+    status_ms     INTEGER, -- when the status, the receipts, the HD file, the deletion or an edit of this message last changed
+    deleted       TEXT CHECK (deleted IN ('sender', 'admin')), -- deleted for everyone, by whom; content erased
+    edited_ms     INTEGER, -- when the newest edit of its text or caption that is applied was made
     UNIQUE (account_id, chat_jid, message_id)
 );
 
@@ -569,10 +573,13 @@ impl Archive {
         connection.execute_batch(SCHEMA)?;
         group_chats::migrate_chat_messages(&connection)?;
         read_state::migrate(&connection)?;
+        message_changes::migrate(&connection)?;
         group_chats::reclassify_other_chat_messages(&connection)?;
         media_children::migrate(&connection)?;
+        message_changes::migrate_history_stubs(&connection)?;
         read_state::prune_receipts(&connection)?;
         media_children::prune_pending(&connection)?;
+        message_changes::prune(&connection)?;
 
         let _ = connection.execute(
             "ALTER TABLE broadcast_campaigns ADD COLUMN account_id TEXT NOT NULL DEFAULT 'default'",
@@ -680,7 +687,9 @@ impl Archive {
         connection.execute_batch(SCHEMA)?;
         group_chats::migrate_chat_messages(&connection)?;
         read_state::migrate(&connection)?;
+        message_changes::migrate(&connection)?;
         media_children::migrate(&connection)?;
+        message_changes::migrate_history_stubs(&connection)?;
         Ok(Self {
             conn: Arc::new(Mutex::new(connection)),
         })
@@ -2254,10 +2263,19 @@ impl Archive {
             "DELETE FROM chat_message_receipts WHERE account_id = ?1",
             params![account_id],
         )?;
-        tx.execute(
-            "DELETE FROM chat_message_pending_children WHERE account_id = ?1",
-            params![account_id],
-        )?;
+        // Chat-message tables keyed by account: waiting second messages and changes, removal
+        // tombstones, and cached media to delete (the account folder goes with the account).
+        for table in [
+            "chat_message_pending_children",
+            "chat_message_pending_changes",
+            "chat_message_removals",
+            "chat_media_purges",
+        ] {
+            tx.execute(
+                &format!("DELETE FROM {table} WHERE account_id = ?1"),
+                params![account_id],
+            )?;
+        }
         tx.commit()?;
         Ok(())
     }
@@ -2302,10 +2320,17 @@ impl Archive {
             params![new_id, old_id],
         )?;
 
-        tx.execute(
-            "UPDATE chat_message_pending_children SET account_id = ?1 WHERE account_id = ?2",
-            params![new_id, old_id],
-        )?;
+        for table in [
+            "chat_message_pending_children",
+            "chat_message_pending_changes",
+            "chat_message_removals",
+            "chat_media_purges",
+        ] {
+            tx.execute(
+                &format!("UPDATE {table} SET account_id = ?1 WHERE account_id = ?2"),
+                params![new_id, old_id],
+            )?;
+        }
 
         tx.commit()?;
         Ok(())

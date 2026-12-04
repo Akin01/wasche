@@ -13,6 +13,7 @@ use whatsapp_rust::prelude::wa;
 use whatsapp_rust::waproto::codec;
 
 use super::media_children::{self, ChildOf, HD_FILES_SQL, HD_FLAG_SQL};
+use super::message_changes::{self, Deletion};
 use super::read_state::{
     self, HistoryReadState, MemberReceipt, MessageStatus, RECEIPT_COUNT_COLUMNS, ReceiptCounts,
     group_member_total, now_ms,
@@ -177,6 +178,12 @@ pub struct ChatMessageRow {
     /// Set on the second message of an HD photo or video (or a motion photo's video): it is
     /// stored with the message it names instead of as a row.
     pub child_of: Option<ChildOf>,
+    /// Set on a message deleted for everyone before it was stored (a history sync lists it
+    /// so): stored without content, or erasing the stored copy.
+    pub deleted: Option<Deletion>,
+    /// Set on a message whose text or caption was edited before it was stored, to when the
+    /// edit was made: its content is the edited one, which a stored copy takes when older.
+    pub edited_ms: Option<i64>,
 }
 
 /// A group chat as listed in the tree.
@@ -233,6 +240,9 @@ pub struct GroupChatDetail {
     pub parent_subject: Option<String>,
     pub metadata_fetched_at: Option<i64>,
     pub participants: Vec<GroupChatParticipant>,
+    /// This number is an admin (or the owner) of the group chat: it can delete other members'
+    /// messages for everyone.
+    pub is_admin: bool,
     pub connected: bool,
     pub send_block_reason: Option<&'static str>,
     pub fetch_error: Option<String>,
@@ -267,6 +277,11 @@ pub struct ChatMessage {
     pub receipts: Option<ReceiptCounts>,
     /// A photo or video sent in HD: its `media` is the HD file.
     pub hd: bool,
+    /// Deleted for everyone, by its sender or by a group admin: its content is erased (`kind`
+    /// stays).
+    pub deleted: Option<Deletion>,
+    /// When the newest edit of its text or caption was made (unix ms); `None` when unedited.
+    pub edited_ms: Option<i64>,
 }
 
 /// A text message's link preview, read from its stored protobuf.
@@ -594,11 +609,13 @@ pub struct ChatMessagePage {
     pub now_ms: i64,
 }
 
-/// Stored messages of a chat whose status, receipts or HD file changed since a poll, in row
-/// order.
+/// Stored messages of a chat whose status, receipts, HD file, deletion or text changed since a
+/// poll, in row order, and the rows removed since.
 #[derive(Clone, Debug, Serialize, PartialEq, Eq)]
 pub struct ChatMessageChanges {
     pub messages: Vec<ChatMessage>,
+    /// Row ids of messages removed from the chat (deleted for this number).
+    pub removed: Vec<i64>,
     /// The server clock when they were read: the `changed_since` of the next poll.
     pub now_ms: i64,
 }
@@ -768,9 +785,12 @@ const SAME_TIME_NEWER: &str = "AND m.timestamp_ms = ?3 AND m.id > ?4";
 
 /// The row `m` of chat `?1`/`?2` that is message `?3`, or that message `?3` is the second
 /// message of.
-const MESSAGE_OR_PARENT: &str = "m.account_id = ?1 AND m.chat_jid = ?2 AND m.id IN (
+pub(super) const MESSAGE_OR_PARENT: &str = "m.account_id = ?1 AND m.chat_jid = ?2 AND m.id IN (
     SELECT id FROM chat_messages WHERE account_id = ?1 AND chat_jid = ?2 AND message_id = ?3
     UNION ALL SELECT message_id FROM chat_message_children WHERE child_id = ?3)";
+
+/// The condition on `m` of [`ChatRows::fetch`] naming one row, `?3`.
+const ROW: &str = "AND m.id = ?3";
 
 /// The stored messages of one chat. Every read walks `idx_chat_messages_page`, in either
 /// direction, so none needs a sort step.
@@ -793,7 +813,8 @@ fn message_sql(filter: &str, order: &str, limit_index: usize) -> String {
             m.kind, m.body, m.file_name, m.mime_type, m.thumbnail, m.quoted_id,
             m.quoted_sender, m.quoted_body, m.origin, {sender_name}, {quoted_name}, r.raw,
             m.status, {RECEIPT_COUNT_COLUMNS},
-            CASE WHEN m.kind IN ('image', 'video') THEN {HD_FLAG_SQL} ELSE 0 END
+            CASE WHEN m.kind IN ('image', 'video') THEN {HD_FLAG_SQL} ELSE 0 END,
+            m.deleted, m.edited_ms
          FROM chat_messages m
          LEFT JOIN contacts c ON c.id = m.sender_jid
          LEFT JOIN contacts q ON q.id = m.quoted_sender
@@ -935,8 +956,8 @@ impl ChatRows<'_> {
         })
     }
 
-    /// Up to [`CHANGES_LIMIT`] messages whose status, receipts or HD file changed at or after
-    /// `since_ms`, in row order.
+    /// Up to [`CHANGES_LIMIT`] messages whose status, receipts, HD file, deletion or text
+    /// changed at or after `since_ms`, in row order, and the rows removed since.
     fn changed_since(&self, since_ms: i64) -> Result<ChatMessageChanges> {
         let messages = self
             .conn
@@ -948,9 +969,26 @@ impl ChatRows<'_> {
             .collect::<rusqlite::Result<_>>()?;
         Ok(ChatMessageChanges {
             messages,
+            removed: message_changes::removed_since(
+                self.conn,
+                self.account_id,
+                self.chat_jid,
+                since_ms,
+            )?,
             now_ms: self.now_ms,
         })
     }
+}
+
+/// The stored message `row` of a chat, as pages show it; `None` when it is not stored.
+pub(super) fn chat_message_by_row(
+    conn: &rusqlite::Connection,
+    account_id: &str,
+    chat_jid: &str,
+    row: i64,
+) -> Result<Option<ChatMessage>> {
+    let mut messages = ChatRows::new(conn, account_id, chat_jid)?.fetch(ROW, &[row], false, 1)?;
+    Ok(messages.pop())
 }
 
 /// A [`ChatMessage`] from a row of [`message_sql`], in a group chat (`group`) of `total` other
@@ -1003,13 +1041,20 @@ fn map_chat_message(
         status,
         receipts,
         hd: r.get(22)?,
+        deleted: r
+            .get::<_, Option<String>>(23)?
+            .as_deref()
+            .and_then(Deletion::parse),
+        edited_ms: r.get(24)?,
     })
 }
 
 /// Stores chat messages (a message already stored keeps its row) and their read state: the
 /// status and receipts own messages carry (raising those of stored copies), and the read point
 /// of chats this number wrote in, which a reply reads up to. Second messages of HD photos and
-/// videos and of motion photos go with the message they name. Returns how many rows were new.
+/// videos and of motion photos go with the message they name. A new row takes the revokes,
+/// edits and deletions that arrived before it; a copy deleted for everyone erases the stored
+/// message, and an edited copy gives it the edit. Returns how many rows were new.
 pub(super) fn insert_messages(
     tx: &Transaction,
     account_id: &str,
@@ -1019,8 +1064,9 @@ pub(super) fn insert_messages(
         "INSERT INTO chat_messages
             (account_id, chat_jid, message_id, sender_jid, push_name, from_me, timestamp_ms, kind,
              body, file_name, mime_type, thumbnail, quoted_id, quoted_sender, quoted_body, origin,
-             status)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)
+             status, deleted, edited_ms)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18,
+                 ?19)
          ON CONFLICT(account_id, chat_jid, message_id) DO NOTHING",
     )?;
     let mut insert_raw =
@@ -1031,7 +1077,14 @@ pub(super) fn insert_messages(
     let mut replied: HashMap<&str, i64> = HashMap::new();
     // Chats whose replies and reactions may name a second message stored with its parent now.
     let mut requote: HashSet<&str> = HashSet::new();
-    for r in rows.iter().filter(|r| r.child_of.is_none()) {
+    // Edited copies last: a history page listing a message and its edit stores the message
+    // with its own time, then gives it the edit.
+    let messages = rows.iter().filter(|r| r.child_of.is_none());
+    for r in messages
+        .clone()
+        .filter(|r| r.edited_ms.is_none())
+        .chain(messages.filter(|r| r.edited_ms.is_some()))
+    {
         let status = r.status.filter(|_| r.from_me);
         // A reply or reaction naming the second message of an HD photo names the photo.
         let quoted_id = match r.quoted_id.as_deref() {
@@ -1059,17 +1112,33 @@ pub(super) fn insert_messages(
             r.quoted_body,
             r.origin.as_str(),
             status.map(MessageStatus::code),
+            r.deleted.map(Deletion::as_str),
+            r.edited_ms,
         ])?;
         if added == 1 {
             let row = tx.last_insert_rowid();
             if let Some(raw) = &r.raw {
                 insert_raw.execute(params![row, raw])?;
             }
-            if matches!(r.kind, "image" | "video")
+            if r.deleted.is_some() {
+                message_changes::drop_pending_children(tx, account_id, &r.chat_jid, &r.message_id)?;
+            } else if matches!(r.kind, "image" | "video")
                 && media_children::adopt_pending(tx, account_id, &r.chat_jid, row, &r.message_id)?
             {
                 requote.insert(&r.chat_jid);
             }
+            message_changes::apply_pending(tx, account_id, &r.chat_jid, &r.message_id, now)?;
+        } else if let Some(deletion) = r.deleted {
+            message_changes::erase_stored(
+                tx,
+                account_id,
+                &r.chat_jid,
+                &r.message_id,
+                deletion,
+                now,
+            )?;
+        } else if let Some(edited_ms) = r.edited_ms {
+            message_changes::apply_stored_edit(tx, account_id, r, edited_ms, now)?;
         }
         inserted += added;
         if !r.from_me {
@@ -1444,18 +1513,18 @@ impl Archive {
         Ok(inserted)
     }
 
-    /// Removes a stored chat message: an outgoing one whose send failed.
+    /// Removes a stored chat message: an outgoing one whose send failed. Open chats learn it
+    /// from `removed` in their `?changed_since` polls.
     pub fn delete_chat_message(
         &self,
         account_id: &str,
         chat_jid: &str,
         message_id: &str,
     ) -> Result<()> {
-        let conn = self.conn.lock().unwrap();
-        conn.execute(
-            "DELETE FROM chat_messages WHERE account_id = ?1 AND chat_jid = ?2 AND message_id = ?3",
-            params![account_id, chat_jid, message_id],
-        )?;
+        let mut conn = self.conn.lock().unwrap();
+        let tx = conn.transaction()?;
+        message_changes::remove_stored(&tx, account_id, chat_jid, message_id)?;
+        tx.commit()?;
         Ok(())
     }
 
@@ -1528,6 +1597,7 @@ impl Archive {
                     parent_subject: r.get(c + 10)?,
                     metadata_fetched_at: r.get(c + 11)?,
                     participants: Vec::new(),
+                    is_admin: false,
                     connected: false,
                     send_block_reason: None,
                     fetch_error: None,
@@ -1559,6 +1629,10 @@ impl Archive {
                 })
             })?
             .collect::<rusqlite::Result<_>>()?;
+        detail.is_admin = matches!(
+            detail.chat.self_role.as_deref(),
+            Some("admin" | "superadmin")
+        );
         Ok(Some(detail))
     }
 
@@ -1687,7 +1761,7 @@ impl Archive {
     }
 
     /// A stored message's attachment metadata for the media endpoints. The second message of
-    /// an HD photo or video names the photo or video.
+    /// an HD photo or video names the photo or video. A message deleted for everyone has none.
     pub fn chat_message_media(
         &self,
         account_id: &str,
@@ -1702,7 +1776,7 @@ impl Archive {
                         m.from_me, m.message_id
                      FROM chat_messages m
                      LEFT JOIN chat_message_raw r ON r.message_id = m.id
-                     WHERE {MESSAGE_OR_PARENT}
+                     WHERE {MESSAGE_OR_PARENT} AND m.deleted IS NULL
                      LIMIT 1"
                 ),
                 params![account_id, chat_jid, message_id],
@@ -1887,6 +1961,8 @@ mod tests {
             status: None,
             receipts: Vec::new(),
             child_of: None,
+            deleted: None,
+            edited_ms: None,
         }
     }
 
@@ -2622,11 +2698,15 @@ mod tests {
         conn.execute_batch(crate::archive::SCHEMA).unwrap();
         migrate_chat_messages(&conn).unwrap();
         read_state::migrate(&conn).unwrap();
+        message_changes::migrate(&conn).unwrap();
         media_children::migrate(&conn).unwrap();
+        message_changes::migrate_history_stubs(&conn).unwrap();
         // Opening the archive again finds nothing left to do.
         migrate_chat_messages(&conn).unwrap();
         read_state::migrate(&conn).unwrap();
+        message_changes::migrate(&conn).unwrap();
         media_children::migrate(&conn).unwrap();
+        message_changes::migrate_history_stubs(&conn).unwrap();
 
         let names = |sql: &str| -> Vec<String> {
             conn.prepare(sql)
@@ -2690,5 +2770,587 @@ mod tests {
             .execute("DELETE FROM chat_messages WHERE message_id = 'CARD'", [])
             .unwrap();
         assert_eq!(count(&archive, "chat_message_raw"), 0);
+    }
+
+    use crate::archive::{ChangeAuthor, ChangeKind, MessageChange};
+
+    const BUDI: &str = "628111@s.whatsapp.net";
+    const SITI: &str = "628222@s.whatsapp.net";
+    const SELF_PN: &str = "628999@s.whatsapp.net";
+
+    fn author(from_me: bool, jid: &str) -> ChangeAuthor {
+        ChangeAuthor {
+            from_me,
+            jids: vec![jid.to_string()],
+        }
+    }
+
+    fn change(chat: &str, target: &str, author: ChangeAuthor, kind: ChangeKind) -> MessageChange {
+        MessageChange {
+            chat_jid: chat.to_string(),
+            target_id: target.to_string(),
+            author,
+            at_ms: 50_000,
+            kind,
+        }
+    }
+
+    /// The protocol message editing message `target` to `text` at `at_ms`, as WhatsApp sends it.
+    fn edit_message(target: &str, text: &str, at_ms: i64) -> wa::Message {
+        use whatsapp_rust::prelude::MessageBuilderExt;
+        use whatsapp_rust::waproto::protobuf::MessageField;
+        let mut key = wa::MessageKey::default();
+        key.id = Some(target.to_string());
+        let mut protocol = wa::message::ProtocolMessage::default();
+        protocol.key = MessageField::some(key);
+        protocol.r#type = Some(wa::message::protocol_message::Type::MESSAGE_EDIT);
+        protocol.edited_message = MessageField::some(wa::Message::text(text));
+        protocol.timestamp_ms = Some(at_ms);
+        let mut message = wa::Message::default();
+        message.protocol_message = MessageField::some(protocol);
+        message
+    }
+
+    fn edit(target: &str, text: &str, at_ms: i64) -> ChangeKind {
+        ChangeKind::Edit {
+            message: codec::message_to_vec(&edit_message(target, text, at_ms)),
+            wire_jids: vec![BUDI.to_string()],
+        }
+    }
+
+    fn messages(archive: &Archive, chat: &str) -> Vec<ChatMessage> {
+        archive
+            .list_chat_messages("work", chat, None, None, 50)
+            .unwrap()
+            .messages
+    }
+
+    fn find<'a>(messages: &'a [ChatMessage], id: &str) -> &'a ChatMessage {
+        messages.iter().find(|m| m.message_id == id).unwrap()
+    }
+
+    fn search(archive: &Archive, query: &str) -> Vec<String> {
+        archive
+            .search_chat_messages(
+                query,
+                None,
+                None,
+                None,
+                crate::archive::MessageSearchSort::Recent,
+                10,
+                0,
+            )
+            .unwrap()
+            .hits
+            .into_iter()
+            .map(|h| h.message_id)
+            .collect()
+    }
+
+    fn family() -> Archive {
+        let archive = Archive::in_memory().unwrap();
+        archive
+            .sync_group_chat_overviews("work", &[overview(GROUP, "Family")], 1)
+            .unwrap();
+        archive
+    }
+
+    #[test]
+    fn test_revoke_erases_the_message_and_its_reactions() {
+        let archive = family();
+        let text = "Secret plan, see https://example.com/a";
+        let mut original = message("T", 1_000, MessageOrigin::Live);
+        original.body = Some(text.to_string());
+        original.raw = Some(text_with_link(text, Some("Example")));
+        original.file_name = Some("plan.txt".to_string());
+        original.mime_type = Some("text/plain".to_string());
+        original.thumbnail = Some(vec![0xFF, 0xD8]);
+        original.quoted_id = Some("OLD".to_string());
+        original.quoted_sender = Some(SITI.to_string());
+        original.quoted_body = Some("older words".to_string());
+        let mut reaction = message("R", 2_000, MessageOrigin::Live);
+        reaction.kind = "reaction";
+        reaction.body = Some("👍".to_string());
+        reaction.quoted_id = Some("T".to_string());
+        reaction.sender_jid = Some(SITI.to_string());
+        let mut reply = message("Q", 3_000, MessageOrigin::Live);
+        reply.body = Some("nice".to_string());
+        reply.quoted_id = Some("T".to_string());
+        reply.quoted_body = Some("Secret plan".to_string());
+        archive
+            .insert_chat_messages("work", &[original, reaction, reply])
+            .unwrap();
+        assert_eq!(search(&archive, "secret"), ["T"]);
+        let page = archive
+            .list_chat_messages("work", GROUP, None, None, 50)
+            .unwrap();
+        let reaction_row = find(&page.messages, "R").id;
+
+        archive
+            .apply_message_changes(
+                "work",
+                &[change(GROUP, "T", author(false, BUDI), ChangeKind::Revoke)],
+            )
+            .unwrap();
+
+        let shown = messages(&archive, GROUP);
+        let ids: Vec<&str> = shown.iter().map(|m| m.message_id.as_str()).collect();
+        assert_eq!(ids, ["Q", "T"]);
+        let erased = find(&shown, "T");
+        assert_eq!(erased.deleted, Some(Deletion::Sender));
+        assert_eq!(erased.kind, "text");
+        assert_eq!(
+            (erased.sender_jid.as_deref(), erased.timestamp_ms),
+            (Some(BUDI), 1_000)
+        );
+        assert_eq!(erased.body, None);
+        assert_eq!(erased.file_name, None);
+        assert_eq!(erased.mime_type, None);
+        assert_eq!(erased.thumbnail, None);
+        assert_eq!(
+            (
+                &erased.quoted_id,
+                &erased.quoted_sender,
+                &erased.quoted_body
+            ),
+            (&None, &None, &None)
+        );
+        assert_eq!(erased.link, None);
+        assert_eq!(count(&archive, "chat_message_raw"), 0);
+        assert!(search(&archive, "secret").is_empty());
+        // Replies keep the snippet they quote, as on the phone.
+        assert_eq!(
+            find(&shown, "Q").quoted_body.as_deref(),
+            Some("Secret plan")
+        );
+        // An open chat learns both from its next poll.
+        let changes = archive
+            .list_chat_message_changes("work", GROUP, page.now_ms)
+            .unwrap();
+        let changed: Vec<&str> = changes
+            .messages
+            .iter()
+            .map(|m| m.message_id.as_str())
+            .collect();
+        assert_eq!(changed, ["T"]);
+        assert_eq!(changes.removed, [reaction_row]);
+        assert_eq!(
+            archive.take_media_purges("work").unwrap(),
+            [(GROUP.to_string(), "T".to_string())]
+        );
+        assert!(archive.take_media_purges("work").unwrap().is_empty());
+        assert!(
+            archive
+                .chat_message_media("work", GROUP, "T")
+                .unwrap()
+                .is_none()
+        );
+        // It still counts as a message, and a later copy of it brings nothing back.
+        assert_eq!(
+            archive.group_chats(Some("work"), None).unwrap()[0].message_count,
+            2
+        );
+        archive
+            .insert_chat_messages("work", &[message("T", 1_000, MessageOrigin::History)])
+            .unwrap();
+        assert_eq!(find(&messages(&archive, GROUP), "T").body, None);
+    }
+
+    #[test]
+    fn test_revokes_by_an_admin_or_by_someone_who_did_not_send_the_message() {
+        let archive = family();
+        let personal = |id: &str, ts, from_me: bool| {
+            let mut row = message(id, ts, MessageOrigin::Live);
+            row.chat_jid = BUDI.to_string();
+            row.from_me = from_me;
+            row.sender_jid = Some(if from_me { SELF_PN } else { BUDI }.to_string());
+            row
+        };
+        archive
+            .insert_chat_messages(
+                "work",
+                &[
+                    message("A", 1_000, MessageOrigin::Live),
+                    personal("THEIRS", 2_000, false),
+                    personal("OWN", 3_000, true),
+                ],
+            )
+            .unwrap();
+        // In a group WhatsApp relays someone else's revoke only from an admin.
+        archive
+            .apply_message_changes(
+                "work",
+                &[change(GROUP, "A", author(false, SITI), ChangeKind::Revoke)],
+            )
+            .unwrap();
+        let a = &messages(&archive, GROUP)[0];
+        assert_eq!(
+            (a.deleted, a.body.as_deref()),
+            (Some(Deletion::Admin), None)
+        );
+        // In a personal chat only the sender can delete a message for everyone.
+        archive
+            .apply_message_changes(
+                "work",
+                &[
+                    change(BUDI, "THEIRS", author(true, SELF_PN), ChangeKind::Revoke),
+                    change(BUDI, "OWN", author(false, BUDI), ChangeKind::Revoke),
+                ],
+            )
+            .unwrap();
+        assert!(messages(&archive, BUDI).iter().all(|m| m.deleted.is_none()));
+        // This number's own message, deleted on another of its devices.
+        archive
+            .apply_message_changes(
+                "work",
+                &[change(
+                    BUDI,
+                    "OWN",
+                    author(true, SELF_PN),
+                    ChangeKind::Revoke,
+                )],
+            )
+            .unwrap();
+        let own = find(&messages(&archive, BUDI), "OWN").clone();
+        assert_eq!((own.deleted, own.body), (Some(Deletion::Sender), None));
+    }
+
+    #[test]
+    fn test_changes_wait_for_their_message() {
+        let archive = family();
+        archive
+            .apply_message_changes(
+                "work",
+                &[
+                    change(GROUP, "LATE", author(false, BUDI), ChangeKind::Revoke),
+                    change(
+                        GROUP,
+                        "EDITED",
+                        author(false, BUDI),
+                        edit("EDITED", "fixed typo", 5_000),
+                    ),
+                    change(GROUP, "GONE", author(true, SELF_PN), ChangeKind::Remove),
+                ],
+            )
+            .unwrap();
+        assert_eq!(count(&archive, "chat_message_pending_changes"), 3);
+        assert!(messages(&archive, GROUP).is_empty());
+
+        // History pages list the newer message first: the messages come after their changes.
+        archive
+            .insert_chat_messages(
+                "work",
+                &[
+                    message("LATE", 1_000, MessageOrigin::History),
+                    message("EDITED", 2_000, MessageOrigin::History),
+                    message("GONE", 3_000, MessageOrigin::History),
+                ],
+            )
+            .unwrap();
+        let shown = messages(&archive, GROUP);
+        let ids: Vec<&str> = shown.iter().map(|m| m.message_id.as_str()).collect();
+        assert_eq!(ids, ["EDITED", "LATE"]);
+        let late = find(&shown, "LATE");
+        assert_eq!(
+            (late.deleted, late.body.as_deref()),
+            (Some(Deletion::Sender), None)
+        );
+        let edited = find(&shown, "EDITED");
+        assert_eq!(
+            (edited.body.as_deref(), edited.edited_ms),
+            (Some("fixed typo"), Some(5_000))
+        );
+        assert_eq!(count(&archive, "chat_message_pending_changes"), 0);
+    }
+
+    #[test]
+    fn test_edits_apply_the_newest_text_of_the_sender() {
+        let archive = family();
+        let mut text = message("T", 1_000, MessageOrigin::Live);
+        text.body = Some("see https://example.com/a".to_string());
+        text.raw = Some(text_with_link("see https://example.com/a", Some("Example")));
+        let mut photo = message("P", 2_000, MessageOrigin::Live);
+        photo.kind = "image";
+        photo.body = Some("Beach".to_string());
+        let mut sticker = message("S", 3_000, MessageOrigin::Live);
+        sticker.kind = "sticker";
+        sticker.body = None;
+        archive
+            .insert_chat_messages("work", &[text, photo, sticker])
+            .unwrap();
+        let by_budi = |target: &str, text: &str, at_ms| {
+            change(
+                GROUP,
+                target,
+                author(false, BUDI),
+                edit(target, text, at_ms),
+            )
+        };
+        archive
+            .apply_message_changes(
+                "work",
+                &[
+                    by_budi("T", "see you at noon", 5_000),
+                    by_budi("P", "Beach day", 5_000),
+                    by_budi("S", "not a caption", 5_000),
+                ],
+            )
+            .unwrap();
+        let shown = messages(&archive, GROUP);
+        let t = find(&shown, "T");
+        assert_eq!(
+            (t.body.as_deref(), t.edited_ms),
+            (Some("see you at noon"), Some(5_000))
+        );
+        // The link preview went with the old text, and its cached picture is purged.
+        assert_eq!(t.link, None);
+        assert_eq!(
+            archive.take_media_purges("work").unwrap(),
+            [(GROUP.to_string(), "T".to_string())]
+        );
+        assert_eq!(search(&archive, "noon"), ["T"]);
+        assert!(search(&archive, "example").is_empty());
+        assert_eq!(find(&shown, "P").body.as_deref(), Some("Beach day"));
+        assert_eq!(find(&shown, "S").edited_ms, None);
+
+        // An older edit, an edit by someone else, and an edit of a deleted message change nothing.
+        archive
+            .apply_message_changes(
+                "work",
+                &[
+                    by_budi("T", "an older draft", 4_000),
+                    change(
+                        GROUP,
+                        "T",
+                        author(false, SITI),
+                        edit("T", "not theirs", 6_000),
+                    ),
+                    change(GROUP, "P", author(false, BUDI), ChangeKind::Revoke),
+                    by_budi("P", "after deletion", 7_000),
+                ],
+            )
+            .unwrap();
+        let shown = messages(&archive, GROUP);
+        assert_eq!(find(&shown, "T").body.as_deref(), Some("see you at noon"));
+        let p = find(&shown, "P");
+        assert_eq!((p.body.as_deref(), p.edited_ms), (None, None));
+    }
+
+    #[test]
+    fn test_encrypted_edit_is_decrypted_with_the_message_secret() {
+        use whatsapp_rust::prelude::MessageBuilderExt;
+        use whatsapp_rust::wacore::message_edit::{MessageEditContext, encrypt_message_edit};
+        use whatsapp_rust::waproto::protobuf::MessageField;
+        let archive = family();
+        let secret = [7u8; 32];
+        let mut original = wa::Message::text("first draft");
+        let mut context = wa::MessageContextInfo::default();
+        context.message_secret = Some(secret.to_vec());
+        original.message_context_info = MessageField::some(context);
+        let mut row = message("S", 1_000, MessageOrigin::Live);
+        row.body = Some("first draft".to_string());
+        row.raw = Some(codec::message_to_vec(&original));
+        archive.insert_chat_messages("work", &[row]).unwrap();
+
+        // Newer clients send the edit encrypted with the secret of the message it edits.
+        let encrypted = |text: &str| {
+            let context = MessageEditContext {
+                original_msg_id: "S",
+                original_sender_jid: BUDI,
+                editor_jid: BUDI,
+            };
+            let (payload, iv) =
+                encrypt_message_edit(&edit_message("S", text, 6_000), &secret, &context).unwrap();
+            let mut key = wa::MessageKey::default();
+            key.id = Some("S".to_string());
+            let mut envelope = wa::message::SecretEncryptedMessage::default();
+            envelope.target_message_key = MessageField::some(key);
+            envelope.enc_payload = Some(payload);
+            envelope.enc_iv = Some(iv.to_vec());
+            envelope.secret_enc_type =
+                Some(wa::message::secret_encrypted_message::SecretEncType::MessageEdit);
+            let mut message = wa::Message::default();
+            message.secret_encrypted_message = MessageField::some(envelope);
+            ChangeKind::Edit {
+                message: codec::message_to_vec(&message),
+                wire_jids: vec![BUDI.to_string()],
+            }
+        };
+        archive
+            .apply_message_changes(
+                "work",
+                &[change(
+                    GROUP,
+                    "S",
+                    author(false, BUDI),
+                    encrypted("final text"),
+                )],
+            )
+            .unwrap();
+        let s = messages(&archive, GROUP).remove(0);
+        assert_eq!(
+            (s.body.as_deref(), s.edited_ms),
+            (Some("final text"), Some(6_000))
+        );
+    }
+
+    #[test]
+    fn test_delete_for_me_removes_the_message() {
+        use crate::archive::{MemberReceipt, MessageStatus};
+        let archive = family();
+        let mut own = message("O", 1_000, MessageOrigin::Sent);
+        own.from_me = true;
+        own.sender_jid = Some(SELF_PN.to_string());
+        own.status = Some(MessageStatus::Delivered);
+        own.receipts = vec![MemberReceipt {
+            member_jid: BUDI.to_string(),
+            delivered_ms: Some(1_500),
+            read_ms: None,
+            played_ms: None,
+        }];
+        let mut reaction = message("R", 2_000, MessageOrigin::Live);
+        reaction.kind = "reaction";
+        reaction.quoted_id = Some("O".to_string());
+        archive
+            .insert_chat_messages(
+                "work",
+                &[own, reaction, message("KEEP", 3_000, MessageOrigin::Live)],
+            )
+            .unwrap();
+        let page = archive
+            .list_chat_messages("work", GROUP, None, None, 50)
+            .unwrap();
+        let mut expected = vec![find(&page.messages, "O").id, find(&page.messages, "R").id];
+        expected.sort();
+
+        let removed = archive
+            .delete_chat_message_for_me("work", GROUP, "O")
+            .unwrap();
+        assert_eq!(removed, Some(expected[0]));
+        let ids: Vec<String> = messages(&archive, GROUP)
+            .into_iter()
+            .map(|m| m.message_id)
+            .collect();
+        assert_eq!(ids, ["KEEP"]);
+        assert_eq!(count(&archive, "chat_message_receipts"), 0);
+        assert_eq!(
+            archive
+                .list_chat_message_changes("work", GROUP, page.now_ms)
+                .unwrap()
+                .removed,
+            expected
+        );
+        assert_eq!(
+            archive.take_media_purges("work").unwrap(),
+            [(GROUP.to_string(), "O".to_string())]
+        );
+        assert_eq!(
+            archive
+                .delete_chat_message_for_me("work", GROUP, "O")
+                .unwrap(),
+            None
+        );
+        // Removed rows are left out of the chat list's counts.
+        let chat = &archive.group_chats(Some("work"), None).unwrap()[0];
+        assert_eq!((chat.message_count, chat.unread_count), (1, 1));
+    }
+
+    #[test]
+    fn test_history_copies_deleted_for_everyone() {
+        let archive = family();
+        archive
+            .insert_chat_messages("work", &[message("ORIG", 1_000, MessageOrigin::Live)])
+            .unwrap();
+        let deleted = |id: &str, ts, deletion| {
+            let mut row = message(id, ts, MessageOrigin::History);
+            row.body = None;
+            row.deleted = Some(deletion);
+            row
+        };
+        archive
+            .insert_chat_messages(
+                "work",
+                &[
+                    deleted("ORIG", 1_000, Deletion::Admin),
+                    deleted("NEW", 2_000, Deletion::Sender),
+                ],
+            )
+            .unwrap();
+        let shown = messages(&archive, GROUP);
+        let orig = find(&shown, "ORIG");
+        assert_eq!(
+            (orig.deleted, orig.body.as_deref()),
+            (Some(Deletion::Admin), None)
+        );
+        assert_eq!(find(&shown, "NEW").deleted, Some(Deletion::Sender));
+        // Deleted messages still count as unread, as on the phone.
+        assert_eq!(
+            archive.group_chats(Some("work"), None).unwrap()[0].unread_count,
+            2
+        );
+    }
+
+    #[test]
+    fn test_history_notices_of_deleted_messages_become_the_messages() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("archive.db");
+        let archive = Archive::open(&path).unwrap();
+        archive
+            .sync_group_chat_overviews("work", &[overview(GROUP, "Family")], 1)
+            .unwrap();
+        let notice = |id: &str, ts, body: &str| {
+            let mut row = message(id, ts, MessageOrigin::History);
+            row.kind = "system";
+            row.body = Some(body.to_string());
+            row
+        };
+        // What older versions stored: notices keyed by the revoke's id.
+        archive
+            .insert_chat_messages(
+                "work",
+                &[
+                    message("ORIG", 1_000, MessageOrigin::Live),
+                    notice("RV1", 1_000, "revoke: ORIG"),
+                    notice("RV2", 2_000, "admin revoke: GONE, 55009@lid"),
+                    notice("RV3", 3_000, "revoke"),
+                    notice("NOTE", 4_000, "group create"),
+                ],
+            )
+            .unwrap();
+        archive
+            .conn
+            .lock()
+            .unwrap()
+            .execute("DELETE FROM archive_migrations", [])
+            .unwrap();
+        drop(archive);
+
+        let archive = Archive::open(&path).unwrap();
+        let shown: Vec<(String, String, Option<Deletion>, Option<String>)> =
+            messages(&archive, GROUP)
+                .into_iter()
+                .map(|m| (m.message_id, m.kind, m.deleted, m.body))
+                .collect();
+        let row = |id: &str, kind: &str, deleted, body: Option<&str>| {
+            (
+                id.to_string(),
+                kind.to_string(),
+                deleted,
+                body.map(str::to_string),
+            )
+        };
+        assert_eq!(
+            shown,
+            [
+                row("NOTE", "system", None, Some("group create")),
+                row("RV3", "text", Some(Deletion::Sender), None),
+                row("GONE", "text", Some(Deletion::Admin), None),
+                row("ORIG", "text", Some(Deletion::Sender), None),
+            ]
+        );
+        // Recorded: opening the archive again changes nothing.
+        drop(archive);
+        let archive = Archive::open(&path).unwrap();
+        assert_eq!(messages(&archive, GROUP).len(), 4);
     }
 }

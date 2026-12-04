@@ -13,7 +13,7 @@ use crate::archive::{
 use crate::import::{ColumnOverrides, ParsedSheet};
 use crate::pacing::normalize_phone_number;
 use crate::sidecar::SidecarHandle;
-use crate::whatsapp::ConnectionStatus;
+use crate::whatsapp::{ConnectionStatus, DeleteScope};
 
 #[derive(Clone)]
 pub struct WascheMcpServer {
@@ -913,6 +913,40 @@ pub struct MarkChatReadParams {
     )]
     #[serde(default)]
     pub read: Option<bool>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct DeleteMessageParams {
+    #[schemars(description = "Optional account ID. Defaults to the active account.")]
+    #[serde(default)]
+    pub account_id: Option<String>,
+    #[schemars(
+        description = "Chat JID from whatsapp_list_chats (group …@g.us or personal …@s.whatsapp.net), or a phone number for a personal chat"
+    )]
+    pub jid: String,
+    #[schemars(description = "The message's `message_id` from whatsapp_get_chat_messages")]
+    pub message_id: String,
+    #[schemars(
+        description = "'everyone' deletes it for everyone in the chat; 'me' deletes it for this number only, on all its devices"
+    )]
+    pub scope: String,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct EditMessageParams {
+    #[schemars(description = "Optional account ID. Defaults to the active account.")]
+    #[serde(default)]
+    pub account_id: Option<String>,
+    #[schemars(
+        description = "Chat JID from whatsapp_list_chats (group …@g.us or personal …@s.whatsapp.net), or a phone number for a personal chat"
+    )]
+    pub jid: String,
+    #[schemars(description = "The message's `message_id` from whatsapp_get_chat_messages")]
+    pub message_id: String,
+    #[schemars(
+        description = "The new text, or the new caption of a photo, video or document. Must not be empty."
+    )]
+    pub text: String,
 }
 
 #[tool_router(server_handler)]
@@ -3189,6 +3223,79 @@ impl WascheMcpServer {
             .await
             .map_err(|e| e.to_string())?;
         serde_json::to_string_pretty(&outcome).map_err(|e| e.to_string())
+    }
+
+    #[tool(
+        description = "Delete a message of a WhatsApp chat (group or personal). scope 'everyone' works like WhatsApp's Delete for everyone: your own messages up to 2 days and 12 hours after sending and, in a group where this number is an admin, other members' messages too. The message's text, media and link preview are erased from the local archive as well, and it shows as deleted (`deleted` is `sender`, or `admin` when an admin deleted someone else's message). scope 'me' works like Delete for me: the message is deleted for this number only, on all its devices, and removed from the archive; everyone else still sees it. Needs the account connected. Returns `message` (the deleted message) for 'everyone', or `removed` (its row `id`) for 'me'. Deleting cannot be undone."
+    )]
+    pub async fn whatsapp_delete_message(
+        &self,
+        Parameters(params): Parameters<DeleteMessageParams>,
+    ) -> Result<String, String> {
+        let scope = DeleteScope::parse(&params.scope)
+            .ok_or_else(|| "scope must be 'everyone' or 'me'".to_string())?;
+        let message_id = params.message_id.trim();
+        if message_id.is_empty() {
+            return Err("message_id cannot be empty".to_string());
+        }
+        let account_id = self.chat_account(params.account_id.as_deref()).await?;
+        let chat = self.chat_jid(&account_id, &params.jid).await?;
+        if self.bridge_port.is_some() {
+            return self.bridge_post_json(
+                &format!(
+                    "{}/messages/{}/delete",
+                    chat_path(&account_id, &chat),
+                    crate::web::percent_encode_str(message_id)
+                ),
+                &serde_json::json!({ "scope": params.scope.trim() }),
+            );
+        }
+        let deletion = self
+            .account_manager
+            .as_ref()
+            .unwrap()
+            .delete_chat_message(&account_id, &chat, message_id, scope)
+            .await
+            .map_err(|e| e.to_string())?;
+        serde_json::to_string_pretty(&deletion).map_err(|e| e.to_string())
+    }
+
+    #[tool(
+        description = "Edit one of your own messages in a WhatsApp chat (group or personal), like WhatsApp's Edit: the text of a text message, or the caption of a photo, video or document, up to 15 minutes after sending. Messages deleted for everyone cannot be edited. The other people in the chat see the new text marked as edited. Needs the account connected. Returns `message`, the edited message with its new `body` and `edited_ms`."
+    )]
+    pub async fn whatsapp_edit_message(
+        &self,
+        Parameters(params): Parameters<EditMessageParams>,
+    ) -> Result<String, String> {
+        let message_id = params.message_id.trim();
+        if message_id.is_empty() {
+            return Err("message_id cannot be empty".to_string());
+        }
+        let text = params.text.trim();
+        if text.is_empty() {
+            return Err("text cannot be empty".to_string());
+        }
+        let account_id = self.chat_account(params.account_id.as_deref()).await?;
+        let chat = self.chat_jid(&account_id, &params.jid).await?;
+        if self.bridge_port.is_some() {
+            return self.bridge_post_json(
+                &format!(
+                    "{}/messages/{}/edit",
+                    chat_path(&account_id, &chat),
+                    crate::web::percent_encode_str(message_id)
+                ),
+                &serde_json::json!({ "text": text }),
+            );
+        }
+        let message = self
+            .account_manager
+            .as_ref()
+            .unwrap()
+            .edit_chat_message(&account_id, &chat, message_id, text)
+            .await
+            .map_err(|e| e.to_string())?;
+        serde_json::to_string_pretty(&serde_json::json!({ "message": message }))
+            .map_err(|e| e.to_string())
     }
 }
 

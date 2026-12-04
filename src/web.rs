@@ -12,7 +12,7 @@ use tracing::{error, info};
 use crate::account::AccountManager;
 use crate::archive::{ChatKind, MessageAround, MessageSearchSort, chat_kind};
 use crate::sidecar::SidecarHandle;
-use crate::whatsapp::MediaQuality;
+use crate::whatsapp::{DeleteScope, MediaQuality};
 
 /// ffmpeg filter for standard-quality (non-HD) video trims: the short side is capped at
 /// WhatsApp's 480p, keeping the aspect ratio and even dimensions; smaller videos are untouched.
@@ -2944,6 +2944,44 @@ impl WebDashboard {
                     Err(e) => archive_error_response(e),
                 }
             }
+            ("POST", ["messages", message_id, "delete"]) => {
+                let body = request_json(request_str).unwrap_or_default();
+                let Some(scope) = body
+                    .get("scope")
+                    .and_then(|v| v.as_str())
+                    .and_then(DeleteScope::parse)
+                else {
+                    return error_response("400 Bad Request", "scope must be 'everyone' or 'me'");
+                };
+                match self
+                    .account_manager
+                    .delete_chat_message(account_id, jid, message_id, scope)
+                    .await
+                {
+                    Ok(deletion) => json_response("200 OK", &serde_json::json!(deletion)),
+                    Err(e) => chat_error_response(&e).unwrap_or_else(|| {
+                        error_response("500 Internal Server Error", &e.to_string())
+                    }),
+                }
+            }
+            ("POST", ["messages", message_id, "edit"]) => {
+                let body = request_json(request_str).unwrap_or_default();
+                let Some(text) = body.get("text").and_then(|v| v.as_str()) else {
+                    return error_response("400 Bad Request", "text must be a string");
+                };
+                match self
+                    .account_manager
+                    .edit_chat_message(account_id, jid, message_id, text)
+                    .await
+                {
+                    Ok(message) => {
+                        json_response("200 OK", &serde_json::json!({ "message": message }))
+                    }
+                    Err(e) => chat_error_response(&e).unwrap_or_else(|| {
+                        error_response("500 Internal Server Error", &e.to_string())
+                    }),
+                }
+            }
             ("POST", [action @ ("read" | "unread")]) => match self
                 .account_manager
                 .mark_chat_read(account_id, jid, *action == "read")
@@ -3461,22 +3499,22 @@ impl WebDashboard {
     }
 }
 
-/// Maps typed group chat errors: offline 409, no anchor 422, send blocked 403 (with `reason`),
-/// not found 404, fetch failed 502. `None` for any other error.
+/// Maps typed chat errors: offline 409, no anchor 422, send blocked 403 (with `reason`), not
+/// found 404, fetch failed 502, a delete or edit WhatsApp does not allow (`not_allowed`) or no
+/// longer allows (`too_old`) 409, an invalid request 400. `None` for any other error.
 fn chat_error_response(err: &anyhow::Error) -> Option<ApiResponse> {
     use crate::whatsapp::ChatError;
     let group_err = err.downcast_ref::<ChatError>()?;
     let error = group_err.to_string();
     let code = group_err.code();
+    let coded =
+        |status| json_response(status, &serde_json::json!({ "error": error, "code": code }));
     Some(match group_err {
-        ChatError::Offline => json_response(
-            "409 Conflict",
-            &serde_json::json!({ "error": error, "code": code }),
-        ),
-        ChatError::NoAnchor => json_response(
-            "422 Unprocessable Entity",
-            &serde_json::json!({ "error": error, "code": code }),
-        ),
+        ChatError::Offline | ChatError::NotAllowed(_) | ChatError::TooOld(_) => {
+            coded("409 Conflict")
+        }
+        ChatError::NoAnchor => coded("422 Unprocessable Entity"),
+        ChatError::Invalid(_) => coded("400 Bad Request"),
         ChatError::SendBlocked(reason) => json_response(
             "403 Forbidden",
             &serde_json::json!({ "error": error, "code": code, "reason": reason.as_str() }),
@@ -4068,6 +4106,8 @@ mod tests {
             status: None,
             receipts: Vec::new(),
             child_of: None,
+            deleted: None,
+            edited_ms: None,
         };
         archive
             .insert_chat_messages(
@@ -4386,6 +4426,8 @@ mod tests {
             status: (origin == MessageOrigin::Sent).then_some(MessageStatus::Sent),
             receipts: Vec::new(),
             child_of: None,
+            deleted: None,
+            edited_ms: None,
         };
         archive
             .insert_chat_messages(
@@ -4499,5 +4541,181 @@ mod tests {
             let (status, _) = call(&web, "GET", uri, None).await;
             assert_eq!(status, expected, "{uri}");
         }
+    }
+
+    #[tokio::test]
+    async fn test_message_delete_and_edit_routes() {
+        use crate::archive::{
+            ChatMessageRow, GroupChatMetadata, GroupChatOverview, MessageOrigin, MessageStatus,
+        };
+
+        let (web, archive, _dir) = dashboard().await;
+        // A managed account without a running engine: offline.
+        archive.add_managed_account("work", 1).unwrap();
+        let member_of = "120363000000000001@g.us";
+        let admin_of = "120363000000000002@g.us";
+        for (jid, role) in [(member_of, "member"), (admin_of, "admin")] {
+            let meta = GroupChatMetadata {
+                overview: GroupChatOverview {
+                    jid: jid.to_string(),
+                    subject: Some("Family".to_string()),
+                    participant_count: Some(2),
+                    ..Default::default()
+                },
+                self_role: Some(role),
+                ..Default::default()
+            };
+            archive
+                .replace_group_chat_metadata("work", &meta, &[], now_secs())
+                .unwrap();
+        }
+        let now = now_secs() * 1000;
+        let message = |chat: &str, id: &str, ts: i64, from_me: bool| ChatMessageRow {
+            chat_jid: chat.to_string(),
+            message_id: id.to_string(),
+            sender_jid: Some(
+                if from_me {
+                    "628999@s.whatsapp.net"
+                } else {
+                    "628111@s.whatsapp.net"
+                }
+                .to_string(),
+            ),
+            push_name: None,
+            from_me,
+            timestamp_ms: ts,
+            kind: "text",
+            body: Some(format!("hello {id}")),
+            file_name: None,
+            mime_type: None,
+            thumbnail: None,
+            quoted_id: None,
+            quoted_sender: None,
+            quoted_body: None,
+            raw: None,
+            origin: if from_me {
+                MessageOrigin::Sent
+            } else {
+                MessageOrigin::Live
+            },
+            status: from_me.then_some(MessageStatus::Sent),
+            receipts: Vec::new(),
+            child_of: None,
+            deleted: None,
+            edited_ms: None,
+        };
+        archive
+            .insert_chat_messages(
+                "work",
+                &[
+                    message(member_of, "theirs", now, false),
+                    // Sent three days ago: past both windows.
+                    message(member_of, "old", now - 72 * 3600 * 1000, true),
+                    message(member_of, "own", now, true),
+                    message(admin_of, "member_wrote", now, false),
+                ],
+            )
+            .unwrap();
+        let base = format!("/api/chats/work/{}", percent_encode_str(member_of));
+        let post = |path: String, body: Value| {
+            let web = &web;
+            async move { call(web, "POST", &path, Some(body)).await }
+        };
+        let delete = |id: &str, scope: &str| {
+            post(
+                format!("{base}/messages/{id}/delete"),
+                json!({ "scope": scope }),
+            )
+        };
+        let edit = |id: &str, body: Value| post(format!("{base}/messages/{id}/edit"), body);
+
+        for scope in ["everyone", "me"] {
+            let (status, _) = delete("nope", scope).await;
+            assert_eq!(status, "404 Not Found", "{scope}");
+        }
+        let (status, _) = delete("own", "all").await;
+        assert_eq!(status, "400 Bad Request");
+        for (id, code) in [("theirs", "not_allowed"), ("old", "too_old")] {
+            let (status, res) = delete(id, "everyone").await;
+            assert_eq!(
+                (status.as_str(), res["code"].as_str()),
+                ("409 Conflict", Some(code))
+            );
+            assert!(res["error"].is_string());
+        }
+        // Allowed: the account is needed online, as for sending.
+        for (id, scope) in [("own", "everyone"), ("theirs", "me"), ("old", "me")] {
+            let (status, res) = delete(id, scope).await;
+            assert_eq!(status, "409 Conflict", "{id} {scope}");
+            assert_eq!(res["code"], "offline", "{id} {scope}");
+        }
+        // An admin may delete other members' messages for everyone.
+        let (status, res) = call(
+            &web,
+            "POST",
+            &format!(
+                "/api/chats/work/{}/messages/member_wrote/delete",
+                percent_encode_str(admin_of)
+            ),
+            Some(json!({ "scope": "everyone" })),
+        )
+        .await;
+        assert_eq!(
+            (status.as_str(), &res["code"]),
+            ("409 Conflict", &json!("offline"))
+        );
+        let (_, detail) = call(
+            &web,
+            "GET",
+            &format!("/api/chats/work/{}", percent_encode_str(admin_of)),
+            None,
+        )
+        .await;
+        assert_eq!(detail["is_admin"], true);
+        let (_, detail) = call(&web, "GET", &base, None).await;
+        assert_eq!(detail["is_admin"], false);
+
+        let (status, res) = edit("own", json!({ "text": "  " })).await;
+        assert_eq!(
+            (status.as_str(), &res["code"]),
+            ("400 Bad Request", &json!("invalid"))
+        );
+        let (status, _) = edit("own", json!({})).await;
+        assert_eq!(status, "400 Bad Request");
+        let (status, _) = edit("nope", json!({ "text": "hi" })).await;
+        assert_eq!(status, "404 Not Found");
+        for (id, code) in [
+            ("theirs", "not_allowed"),
+            ("old", "too_old"),
+            ("own", "offline"),
+        ] {
+            let (status, res) = edit(id, json!({ "text": "fixed" })).await;
+            assert_eq!(
+                (status.as_str(), res["code"].as_str()),
+                ("409 Conflict", Some(code))
+            );
+        }
+        let ghost = format!(
+            "/api/chats/ghost/{}/messages/own/delete",
+            percent_encode_str(member_of)
+        );
+        let (status, _) = call(&web, "POST", &ghost, Some(json!({ "scope": "me" }))).await;
+        assert_eq!(status, "404 Not Found");
+
+        // Nothing changed; polls carry the removed rows, none here.
+        let (_, page) = call(&web, "GET", &format!("{base}/messages"), None).await;
+        for m in page["messages"].as_array().unwrap() {
+            assert_eq!(m["deleted"], Value::Null);
+            assert_eq!(m["edited_ms"], Value::Null);
+            assert!(m["body"].is_string());
+        }
+        let (_, changes) = call(
+            &web,
+            "GET",
+            &format!("{base}/messages?changed_since=0"),
+            None,
+        )
+        .await;
+        assert_eq!(changes["removed"], json!([]));
     }
 }

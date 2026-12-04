@@ -11,6 +11,7 @@ use super::group_chats::{
     ChatMessageRow, GroupChat, GroupChatDetail, insert_messages, phone_from_jid, shown_name_sql,
 };
 use super::media_children;
+use super::message_changes;
 use super::read_state::{self, HistoryReadState};
 
 /// A personal chat as listed in the tree.
@@ -265,15 +266,23 @@ impl Archive {
             "DELETE FROM chat_messages WHERE account_id = ?1 AND chat_jid = ?2",
             params![account_id, lid_jid],
         )?;
-        tx.execute(
-            "UPDATE OR IGNORE chat_message_pending_children SET chat_jid = ?3
-             WHERE account_id = ?1 AND chat_jid = ?2",
-            params![account_id, lid_jid, pn_jid],
-        )?;
-        tx.execute(
-            "DELETE FROM chat_message_pending_children WHERE account_id = ?1 AND chat_jid = ?2",
-            params![account_id, lid_jid],
-        )?;
+        // Second messages and changes waiting for a message follow it.
+        for table in [
+            "chat_message_pending_children",
+            "chat_message_pending_changes",
+        ] {
+            tx.execute(
+                &format!(
+                    "UPDATE OR IGNORE {table} SET chat_jid = ?3
+                     WHERE account_id = ?1 AND chat_jid = ?2"
+                ),
+                params![account_id, lid_jid, pn_jid],
+            )?;
+            tx.execute(
+                &format!("DELETE FROM {table} WHERE account_id = ?1 AND chat_jid = ?2"),
+                params![account_id, lid_jid],
+            )?;
+        }
         tx.execute(
             "UPDATE chat_messages SET sender_jid = ?3
              WHERE account_id = ?1 AND chat_jid = ?3 AND sender_jid = ?2",
@@ -304,8 +313,9 @@ impl Archive {
              WHERE account_id = ?1 AND chat_jid = ?3 AND member_jid = ?2",
             params![account_id, lid_jid, pn_jid],
         )?;
-        // A second message waiting in one chat for a parent stored in the other.
+        // A second message or a change waiting in one chat for a message stored in the other.
         media_children::adopt_stored_parents(&tx, account_id, pn_jid)?;
+        message_changes::apply_stored_pending(&tx, account_id, pn_jid)?;
         let keep_pn = |column: &str| {
             format!(
                 "{column} = CASE WHEN wa_personal_chats.history_requested_at IS NULL
@@ -390,6 +400,8 @@ mod tests {
             status: None,
             receipts: Vec::new(),
             child_of: None,
+            deleted: None,
+            edited_ms: None,
         }
     }
 

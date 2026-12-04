@@ -9,11 +9,12 @@ use tokio::sync::RwLock;
 use tracing::{error, info, warn};
 
 use crate::archive::{
-    Archive, ChatDetail, ChatKind, ChatListItem, GroupChatDetail, GroupSendBlock, MessageAnchor,
-    PersonalChatDetail, chat_kind,
+    Archive, ChatDetail, ChatKind, ChatListItem, ChatMessage, GroupChatDetail, GroupSendBlock,
+    MessageAnchor, MessageTarget, PersonalChatDetail, chat_kind,
 };
 use crate::whatsapp::{
-    ChatError, ChatReadOutcome, ConnectionStatus, MediaQuality, WhatsAppEngine, chat_jid_from_input,
+    ChatError, ChatReadOutcome, ConnectionStatus, DeleteScope, MediaQuality, MessageDeletion,
+    WhatsAppEngine, chat_jid_from_input, check_editable, deletion_for_everyone,
 };
 
 /// Cached group chat metadata younger than this is served without asking WhatsApp.
@@ -756,6 +757,76 @@ impl AccountManager {
             .await
     }
 
+    /// Deletes a stored message for everyone or for this number (see
+    /// [`WhatsAppEngine::delete_message_for_everyone`] and
+    /// [`WhatsAppEngine::delete_message_for_me`]). WhatsApp's rules are checked first: an
+    /// unknown message is not found, and one this number may not delete for everyone, or no
+    /// longer may, is refused; only then is the account needed online.
+    pub async fn delete_chat_message(
+        &self,
+        account_id: &str,
+        jid: &str,
+        message_id: &str,
+        scope: DeleteScope,
+    ) -> Result<MessageDeletion> {
+        let target = self.message_target(account_id, jid, message_id)?;
+        Ok(match scope {
+            DeleteScope::Everyone => {
+                let deletion = deletion_for_everyone(&target, now_ms())?;
+                let message = self
+                    .chat_engine(account_id)
+                    .await?
+                    .delete_message_for_everyone(&target, deletion)
+                    .await?;
+                MessageDeletion::Everyone {
+                    message: Box::new(message),
+                }
+            }
+            DeleteScope::Me => {
+                let removed = self
+                    .chat_engine(account_id)
+                    .await?
+                    .delete_message_for_me(&target)
+                    .await?;
+                MessageDeletion::Me { removed }
+            }
+        })
+    }
+
+    /// Replaces the text or caption of an own stored message with `text` (trimmed, not
+    /// empty), see [`WhatsAppEngine::edit_message`]. WhatsApp's rules are checked before the
+    /// account is needed online. Returns the message as it shows now.
+    pub async fn edit_chat_message(
+        &self,
+        account_id: &str,
+        jid: &str,
+        message_id: &str,
+        text: &str,
+    ) -> Result<ChatMessage> {
+        let text = text.trim();
+        if text.is_empty() {
+            return Err(ChatError::Invalid("The new text can't be empty".into()).into());
+        }
+        let target = self.message_target(account_id, jid, message_id)?;
+        check_editable(&target, now_ms())?;
+        self.chat_engine(account_id)
+            .await?
+            .edit_message(&target, text)
+            .await
+    }
+
+    /// The stored message `message_id` of a chat, or [`ChatError::NotFound`].
+    fn message_target(
+        &self,
+        account_id: &str,
+        jid: &str,
+        message_id: &str,
+    ) -> Result<MessageTarget> {
+        self.archive
+            .message_target(account_id, jid, message_id)?
+            .ok_or_else(|| ChatError::NotFound("Message not found".into()).into())
+    }
+
     /// Avatar URL of a chat: the cached one (`wa_group_chats` for a group, the contact for a
     /// person) unless `refresh`, else a lookup through the account while it is connected
     /// (cached when found). CDN URLs expire, so callers refresh when a cached one stops loading.
@@ -817,4 +888,11 @@ impl AccountManager {
             engine.shutdown().await;
         }
     }
+}
+
+fn now_ms() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis() as i64
 }

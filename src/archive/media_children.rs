@@ -166,8 +166,9 @@ CREATE TABLE IF NOT EXISTS chat_message_children_scans (
 );";
 
 /// Stores the second message `child_id` of chat `chat_jid` (encoded as `raw`) with its parent
-/// when the parent is stored, else keeps it until the parent arrives. `true` when stored with
-/// the parent; then call [`requote_chat`] once the batch is stored.
+/// when the parent is stored, else keeps it until the parent arrives. A parent deleted for
+/// everyone takes none: its media is erased. `true` when stored with the parent; then call
+/// [`requote_chat`] once the batch is stored.
 pub(super) fn store_child(
     conn: &Connection,
     account_id: &str,
@@ -177,14 +178,16 @@ pub(super) fn store_child(
     raw: &[u8],
     now_ms: i64,
 ) -> Result<bool> {
-    let parent: Option<i64> = conn
+    let parent: Option<(i64, bool)> = conn
         .prepare_cached(
-            "SELECT id FROM chat_messages
+            "SELECT id, deleted IS NOT NULL FROM chat_messages
              WHERE account_id = ?1 AND chat_jid = ?2 AND message_id = ?3",
         )?
-        .query_row(params![account_id, chat_jid, child.parent_id], |r| r.get(0))
+        .query_row(params![account_id, chat_jid, child.parent_id], |r| {
+            Ok((r.get(0)?, r.get(1)?))
+        })
         .optional()?;
-    let Some(parent_row) = parent else {
+    let Some((parent_row, deleted)) = parent else {
         conn.prepare_cached(
             "INSERT INTO chat_message_pending_children
                 (account_id, chat_jid, parent_id, association, child_id, raw, received_ms)
@@ -202,6 +205,9 @@ pub(super) fn store_child(
         ])?;
         return Ok(false);
     };
+    if deleted {
+        return Ok(false);
+    }
     attach(
         conn,
         account_id,
@@ -269,7 +275,7 @@ pub(super) fn adopt_stored_parents(
             "SELECT DISTINCT m.id, m.message_id FROM chat_message_pending_children p
              JOIN chat_messages m ON m.account_id = p.account_id AND m.chat_jid = p.chat_jid
                 AND m.message_id = p.parent_id
-             WHERE p.account_id = ?1 AND p.chat_jid = ?2",
+             WHERE p.account_id = ?1 AND p.chat_jid = ?2 AND m.deleted IS NULL",
         )?
         .query_map(params![account_id, chat_jid], |r| {
             Ok((r.get(0)?, r.get(1)?))
@@ -567,6 +573,8 @@ mod tests {
             status: from_me.then_some(MessageStatus::Sent),
             receipts: Vec::new(),
             child_of: media_child_of(message),
+            deleted: None,
+            edited_ms: None,
         }
     }
 
@@ -698,6 +706,74 @@ mod tests {
             .insert_chat_messages("work", &[hd_photo(GROUP, "C", "P", 3_000)])
             .unwrap();
         assert_eq!(count(&archive, "chat_message_children"), 1);
+    }
+
+    #[test]
+    fn test_photo_deleted_for_everyone_loses_its_hd_files() {
+        use crate::archive::{ChangeAuthor, ChangeKind, Deletion, MessageChange};
+        let archive = archive();
+        archive
+            .insert_chat_messages(
+                "work",
+                &[photo(GROUP, "P", 1_000), hd_photo(GROUP, "C", "P", 3_000)],
+            )
+            .unwrap();
+        assert_eq!(count(&archive, "chat_message_children"), 1);
+        let revoke = |target: &str| MessageChange {
+            chat_jid: GROUP.to_string(),
+            target_id: target.to_string(),
+            author: ChangeAuthor {
+                from_me: false,
+                jids: vec![BUDI.to_string()],
+            },
+            at_ms: 9_000,
+            kind: ChangeKind::Revoke,
+        };
+        archive
+            .apply_message_changes("work", &[revoke("P")])
+            .unwrap();
+
+        assert_eq!(shown(&archive, GROUP), [("P".to_string(), false)]);
+        assert_eq!(count(&archive, "chat_message_children"), 0);
+        assert!(search(&archive, "beach").is_empty());
+        // Neither the photo nor its HD file can be fetched, and their cached files go.
+        for id in ["P", "C"] {
+            assert!(
+                archive
+                    .chat_message_media("work", GROUP, id)
+                    .unwrap()
+                    .is_none()
+            );
+        }
+        let mut purged = archive.take_media_purges("work").unwrap();
+        purged.sort();
+        assert_eq!(
+            purged,
+            [
+                (GROUP.to_string(), "C".to_string()),
+                (GROUP.to_string(), "P".to_string())
+            ]
+        );
+        // Another HD file arriving later is dropped instead of kept for it.
+        archive
+            .insert_chat_messages("work", &[hd_photo(GROUP, "C2", "P", 4_000)])
+            .unwrap();
+        assert_eq!(count(&archive, "chat_message_children"), 0);
+        assert_eq!(count(&archive, "chat_message_pending_children"), 0);
+
+        // A history page lists a deleted photo after its HD file: the waiting file goes.
+        archive
+            .insert_chat_messages("work", &[hd_photo(GROUP, "C3", "P3", 6_000)])
+            .unwrap();
+        assert_eq!(count(&archive, "chat_message_pending_children"), 1);
+        let mut deleted = photo(GROUP, "P3", 5_000);
+        deleted.body = None;
+        deleted.mime_type = None;
+        deleted.raw = None;
+        deleted.deleted = Some(Deletion::Sender);
+        archive.insert_chat_messages("work", &[deleted]).unwrap();
+        assert_eq!(count(&archive, "chat_message_pending_children"), 0);
+        assert_eq!(count(&archive, "chat_message_children"), 0);
     }
 
     #[test]

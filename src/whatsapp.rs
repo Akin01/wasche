@@ -11,6 +11,7 @@ use std::sync::Arc;
 use tokio::sync::{RwLock, mpsc};
 use tracing::{debug, info, warn};
 
+use whatsapp_rust::features::message_edit;
 use whatsapp_rust::pair::NATIVE_CAMERA_DEEP_LINK_PREFIX;
 use whatsapp_rust::prelude::{
     Bot, BotHandle, Client, Jid, MessageBuilderExt, MessageExt, SendOptions, wa,
@@ -25,16 +26,17 @@ use whatsapp_rust::wacore::store::device::default_history_sync_config;
 use whatsapp_rust::wacore_binary::JidExt;
 use whatsapp_rust::waproto::codec;
 use whatsapp_rust::{
-    AppStateResyncMode, GroupHierarchy, GroupMetadata, GroupOverview, MessageId, MessageRef,
-    ParticipantType, ProfilePictureRequest, ProfilePictureTarget, ProfilePictureType, Server,
-    SubgroupKind, SyncActionMessageRange, WAPatchName, message_range,
+    AppStateResyncMode, EditRequest, GroupHierarchy, GroupMetadata, GroupOverview, MessageId,
+    MessageRef, ParticipantType, ProfilePictureRequest, ProfilePictureTarget, ProfilePictureType,
+    RevokeType, Server, SubgroupKind, SyncActionMessageRange, WAPatchName, message_range,
 };
 
 use crate::archive::{
-    Archive, ChatKind, ChatMessageRow, Contact, GroupChatHistoryInfo, GroupChatMetadata,
-    GroupChatOverview, GroupChatParticipantRow, GroupSendBlock, HistoryReadState, LatestMessage,
-    MemberReceipt, MessageAnchor, MessageOrigin, MessageStatus, ReceiptKind, StoredMedia,
-    chat_kind, media_child_of, shown_content, shown_message,
+    Archive, ChangeAuthor, ChangeKind, ChatKind, ChatMessage, ChatMessageRow, Contact, Deletion,
+    GroupChatHistoryInfo, GroupChatMetadata, GroupChatOverview, GroupChatParticipantRow,
+    GroupSendBlock, HistoryReadState, LatestMessage, MemberReceipt, MessageAnchor, MessageChange,
+    MessageOrigin, MessageStatus, MessageTarget, ReceiptKind, StoredMedia, chat_kind,
+    media_child_of, shown_content, shown_message,
 };
 
 /// Chat failures that callers surface as distinct HTTP statuses / tool errors.
@@ -50,6 +52,12 @@ pub enum ChatError {
     NotFound(String),
     /// Fetching from WhatsApp failed and nothing is cached (502).
     FetchFailed(String),
+    /// WhatsApp does not let this number delete or edit the message (409).
+    NotAllowed(String),
+    /// The message is past the time WhatsApp allows for deleting or editing it (409).
+    TooOld(String),
+    /// The request itself is invalid, such as an empty edit (400).
+    Invalid(String),
 }
 
 impl ChatError {
@@ -61,6 +69,9 @@ impl ChatError {
             Self::SendBlocked(_) => "group_send_blocked",
             Self::NotFound(_) => "not_found",
             Self::FetchFailed(_) => "fetch_failed",
+            Self::NotAllowed(_) => "not_allowed",
+            Self::TooOld(_) => "too_old",
+            Self::Invalid(_) => "invalid",
         }
     }
 }
@@ -81,12 +92,109 @@ impl std::fmt::Display for ChatError {
             Self::SendBlocked(GroupSendBlock::AnnouncementOnly) => {
                 f.write_str("Only admins can send messages to this announcement-only group chat")
             }
-            Self::NotFound(msg) | Self::FetchFailed(msg) => f.write_str(msg),
+            Self::NotFound(msg)
+            | Self::FetchFailed(msg)
+            | Self::NotAllowed(msg)
+            | Self::TooOld(msg)
+            | Self::Invalid(msg) => f.write_str(msg),
         }
     }
 }
 
 impl std::error::Error for ChatError {}
+
+/// Whom a message is deleted for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DeleteScope {
+    /// Everyone in the chat ("Delete for everyone").
+    Everyone,
+    /// This number only, on all its devices ("Delete for me").
+    Me,
+}
+
+impl DeleteScope {
+    pub fn parse(raw: &str) -> Option<Self> {
+        match raw.trim() {
+            "everyone" => Some(Self::Everyone),
+            "me" => Some(Self::Me),
+            _ => None,
+        }
+    }
+}
+
+/// What deleting a message did: erased it for everyone (`message`, as it shows now), or
+/// removed it for this number (`removed`, its row id).
+#[derive(Clone, Debug, Serialize, PartialEq, Eq)]
+#[serde(untagged)]
+pub enum MessageDeletion {
+    Everyone { message: Box<ChatMessage> },
+    Me { removed: i64 },
+}
+
+/// How long after sending WhatsApp lets a message be deleted for everyone, by its sender or by
+/// a group admin: 2 days 12 hours.
+pub const DELETE_FOR_EVERYONE_WINDOW_MS: i64 = 60 * 3600 * 1000;
+
+/// How long after sending WhatsApp lets its sender edit a message.
+pub const EDIT_WINDOW_MS: i64 = 15 * 60 * 1000;
+
+/// Who deletes the stored message `target` for everyone at `now_ms`, as WhatsApp allows it:
+/// its sender, for this number's own message, or this number as an admin of the group chat,
+/// for someone else's. WhatsApp checks the rights again.
+pub fn deletion_for_everyone(target: &MessageTarget, now_ms: i64) -> Result<Deletion, ChatError> {
+    if target.deleted.is_some() {
+        return Err(ChatError::NotAllowed(
+            "This message was already deleted for everyone".into(),
+        ));
+    }
+    if matches!(target.kind.as_str(), "system" | "reaction") {
+        return Err(ChatError::NotAllowed(
+            "Notices and reactions can't be deleted for everyone".into(),
+        ));
+    }
+    let deletion = if target.from_me {
+        Deletion::Sender
+    } else if target.admin && chat_kind(&target.chat_jid) == Some(ChatKind::Group) {
+        Deletion::Admin
+    } else {
+        return Err(ChatError::NotAllowed(
+            "You can delete your own messages for everyone, and other people's only in groups where you are an admin".into(),
+        ));
+    };
+    if now_ms - target.timestamp_ms > DELETE_FOR_EVERYONE_WINDOW_MS {
+        return Err(ChatError::TooOld(
+            "Messages can only be deleted for everyone up to 2 days and 12 hours after they were sent".into(),
+        ));
+    }
+    Ok(deletion)
+}
+
+/// Checks that this number may edit the stored message `target` at `now_ms`: its own text
+/// message, or the caption of its own photo, video or document, not deleted, within 15
+/// minutes of sending.
+pub fn check_editable(target: &MessageTarget, now_ms: i64) -> Result<(), ChatError> {
+    if !target.from_me {
+        return Err(ChatError::NotAllowed(
+            "You can only edit your own messages".into(),
+        ));
+    }
+    if target.deleted.is_some() {
+        return Err(ChatError::NotAllowed(
+            "A deleted message can't be edited".into(),
+        ));
+    }
+    if !target.editable_kind() {
+        return Err(ChatError::NotAllowed(
+            "Only text messages and captions of photos, videos and documents can be edited".into(),
+        ));
+    }
+    if now_ms - target.timestamp_ms > EDIT_WINDOW_MS {
+        return Err(ChatError::TooOld(
+            "Messages can only be edited up to 15 minutes after they were sent".into(),
+        ));
+    }
+    Ok(())
+}
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(tag = "state", content = "details")]
@@ -258,6 +366,8 @@ impl WhatsAppEngine {
         *self.client.write().await = Some(client);
         *self.bot_handle.lock().await = Some(handle);
         *self.status.write().await = ConnectionStatus::Connecting;
+        // Files of messages deleted while the daemon was stopping.
+        self.purge_media_cache();
 
         // Process incoming events in a background loop
         let this = Arc::clone(self);
@@ -511,6 +621,10 @@ impl WhatsAppEngine {
             E::MarkChatAsReadUpdate(update) => {
                 let self_jids = self.self_jids().await;
                 self.apply_chat_read_sync(update, &self_jids);
+            }
+            E::DeleteMessageForMeUpdate(update) => {
+                let self_jids = self.self_jids().await;
+                self.apply_delete_for_me(update, &self_jids);
             }
             E::Disconnected(d) => {
                 info!("WhatsApp client disconnected: {:?}", d);
@@ -1108,6 +1222,13 @@ impl WhatsAppEngine {
         if let Err(e) = tokio::fs::write(&cache, &bytes).await {
             warn!("Could not cache media {message_id}: {e}");
         }
+        // Deleted for everyone or for this number while it downloaded: no copy may stay.
+        if let Ok(None) =
+            self.archive
+                .chat_message_media(&self.account_id(), &jid.to_string(), message_id)
+        {
+            let _ = tokio::fs::remove_file(&cache).await;
+        }
         Ok(bytes)
     }
 
@@ -1364,9 +1485,10 @@ impl WhatsAppEngine {
     }
 
     /// Stores live group and personal messages (`origin = 'live'`; own ones from the other
-    /// devices of this number count as `sent`). A personal chat is keyed by the person's
-    /// phone-number JID when it is known, and a chat stored under their LID so far is merged
-    /// into it. An unknown group triggers a list refresh.
+    /// devices of this number count as `sent`), and applies the revokes and edits among them to
+    /// the messages they name. A personal chat is keyed by the person's phone-number JID when it
+    /// is known, and a chat stored under their LID so far is merged into it. An unknown group
+    /// triggers a list refresh.
     fn store_live_chat_messages(
         self: &Arc<Self>,
         messages: &[wa_events::InboundMessage],
@@ -1375,6 +1497,7 @@ impl WhatsAppEngine {
         let mut resolver = JidResolver::new(self);
         // (LID chat, phone-number chat) pairs learned from this batch.
         let mut merges = HashSet::new();
+        let mut changes = Vec::new();
         let rows: Vec<ChatMessageRow> = messages
             .iter()
             .filter_map(|m| {
@@ -1400,24 +1523,43 @@ impl WhatsAppEngine {
                         chat
                     }
                 };
+                let sender_jid = resolver
+                    .participant(&source.sender, source.sender_alt.as_ref())
+                    .0;
+                let timestamp_ms = m.info.timestamp.as_millis();
+                if let Some((target_id, kind)) = change_of(&m.message) {
+                    let wire = sender_wire_jids(
+                        &source.sender,
+                        source.sender_alt.as_ref(),
+                        source.is_from_me,
+                        self_jids,
+                    );
+                    changes.push(MessageChange {
+                        chat_jid,
+                        target_id,
+                        author: ChangeAuthor {
+                            from_me: source.is_from_me,
+                            jids: known_jids(Some(&sender_jid), &wire),
+                        },
+                        at_ms: timestamp_ms,
+                        kind: with_wire_jids(kind, wire),
+                    });
+                    return None;
+                }
                 let envelope = MessageEnvelope {
                     chat_jid,
                     message_id: m.info.id.as_str().to_string(),
-                    sender_jid: Some(
-                        resolver
-                            .participant(&source.sender, source.sender_alt.as_ref())
-                            .0,
-                    ),
+                    sender_jid: Some(sender_jid),
                     push_name: Some(m.info.push_name.to_string()).filter(|n| !n.trim().is_empty()),
                     from_me: source.is_from_me,
-                    timestamp_ms: m.info.timestamp.as_millis(),
+                    timestamp_ms,
                     origin: MessageOrigin::Live,
                     status: source.is_from_me.then_some(MessageStatus::Sent),
                 };
                 message_to_row(&m.message, envelope, &mut resolver)
             })
             .collect();
-        if rows.is_empty() {
+        if rows.is_empty() && changes.is_empty() {
             return;
         }
         let account_id = self.account_id();
@@ -1440,6 +1582,10 @@ impl WhatsAppEngine {
             warn!("Failed to store live chat messages: {e}");
             return;
         }
+        if let Err(e) = self.archive.apply_message_changes(&account_id, &changes) {
+            warn!("Failed to apply deletions and edits of chat messages: {e}");
+        }
+        self.purge_media_cache();
         for (lid, pn) in merges {
             if let Err(e) = self.archive.merge_personal_chat(&account_id, &lid, &pn) {
                 warn!("Failed to merge chat {lid} into {pn}: {e}");
@@ -1449,6 +1595,171 @@ impl WhatsAppEngine {
             // Seen before it was listed.
             self.spawn_group_list_refresh();
         }
+    }
+
+    /// A message this number deleted for itself on another device: removed here too (or, when
+    /// it is not stored yet, once it is).
+    fn apply_delete_for_me(
+        &self,
+        update: &wa_events::DeleteMessageForMeUpdate,
+        self_jids: &[String],
+    ) {
+        let Some(chat_jid) = Self::stored_chat_jid(
+            &update.chat_jid,
+            None,
+            self_jids,
+            &mut JidResolver::new(self),
+        ) else {
+            return;
+        };
+        let change = MessageChange {
+            chat_jid,
+            target_id: update.message_id.clone(),
+            author: ChangeAuthor {
+                from_me: true,
+                jids: Vec::new(),
+            },
+            at_ms: update
+                .action_timestamp
+                .unwrap_or(update.timestamp)
+                .as_millis(),
+            kind: ChangeKind::Remove,
+        };
+        if let Err(e) = self
+            .archive
+            .apply_message_changes(&self.account_id(), &[change])
+        {
+            warn!("Failed to remove a message deleted on another device: {e}");
+        }
+        self.purge_media_cache();
+    }
+
+    /// Deletes the cached files the archive queued: of messages deleted for everyone or for
+    /// this number, and the link preview pictures of edited messages.
+    fn purge_media_cache(&self) {
+        let purges = match self.archive.take_media_purges(&self.account_id()) {
+            Ok(purges) => purges,
+            Err(e) => {
+                warn!("Failed to read the cached media to delete: {e}");
+                return;
+            }
+        };
+        for (chat, message_id) in purges {
+            for kind in ["media", "preview"] {
+                let path = self.media_cache_path(&chat, &message_id, kind);
+                if let Err(e) = std::fs::remove_file(&path)
+                    && e.kind() != std::io::ErrorKind::NotFound
+                {
+                    warn!("Could not delete the cached media of {message_id}: {e}");
+                }
+                self.media_misses.lock().unwrap().remove(&path);
+            }
+        }
+    }
+
+    /// Deletes a stored message for everyone (`deletion`: as its sender, or as a group admin
+    /// for someone else's message, see [`deletion_for_everyone`]), then erases it here.
+    /// WhatsApp checks the rights again. Returns the message as it shows now.
+    pub async fn delete_message_for_everyone(
+        &self,
+        target: &MessageTarget,
+        deletion: Deletion,
+    ) -> Result<ChatMessage> {
+        let client = self.connected_client().await?;
+        let chat = parse_chat_jid(&target.chat_jid)?;
+        let revoke = match deletion {
+            Deletion::Sender => RevokeType::Sender,
+            Deletion::Admin => {
+                // The revoke names the author as the message's key did: in the group's
+                // namespace.
+                let lid = group_uses_lid(&client, &chat).await;
+                let original_sender = match target.sender_jid.as_deref() {
+                    Some(sender) => wire_member(&client, sender, lid).await,
+                    None => None,
+                }
+                .ok_or_else(|| {
+                    ChatError::NotAllowed("The sender of this message is not known".into())
+                })?;
+                RevokeType::Admin { original_sender }
+            }
+        };
+        client
+            .revoke_message_raw(chat, target.message_id.clone(), revoke)
+            .await
+            .map_err(|e| ChatError::FetchFailed(format!("Deleting the message failed: {e}")))?;
+        let message = self
+            .archive
+            .delete_chat_message_for_everyone(
+                &self.account_id(),
+                &target.chat_jid,
+                &target.message_id,
+                deletion,
+            )?
+            .ok_or_else(|| ChatError::NotFound("The message is not stored".into()))?;
+        self.purge_media_cache();
+        Ok(message)
+    }
+
+    /// Deletes a stored message for this number on all its devices (they delete its media
+    /// too), then removes it here. Returns its row id.
+    pub async fn delete_message_for_me(&self, target: &MessageTarget) -> Result<i64> {
+        let client = self.connected_client().await?;
+        let chat = parse_chat_jid(&target.chat_jid)?;
+        // Named as a read sync names messages: a group's members in its namespace, a personal
+        // chat by the LID once this number moved its personal chats to LIDs.
+        let (wire_chat, sender) = if chat.is_group() {
+            let sender = match target.sender_jid.as_deref().filter(|_| !target.from_me) {
+                Some(sender) => {
+                    let lid = group_uses_lid(&client, &chat).await;
+                    wire_member(&client, sender, lid).await
+                }
+                None => None,
+            };
+            (chat, sender)
+        } else {
+            let lid = client.is_lid_migrated().await;
+            (wire_jid(&client, &chat, lid).await, None)
+        };
+        let id = MessageId::new(target.message_id.as_str()).map_err(|e| anyhow!("{e}"))?;
+        let reference = MessageRef::new(&wire_chat, id, sender.as_ref(), target.from_me)
+            .map_err(|e| anyhow!("{e}"))?;
+        client
+            .chat_actions()
+            .delete_message_for_me(&reference, true, Some(target.timestamp_ms / 1000))
+            .await
+            .map_err(|e| ChatError::FetchFailed(format!("Syncing the deletion failed: {e}")))?;
+        let row = self
+            .archive
+            .delete_chat_message_for_me(&self.account_id(), &target.chat_jid, &target.message_id)?
+            .ok_or_else(|| ChatError::NotFound("The message is not stored".into()))?;
+        self.purge_media_cache();
+        Ok(row)
+    }
+
+    /// Replaces the text or caption of an own stored message with `text` (see
+    /// [`check_editable`]), then shows the edit here. Returns the message as it shows now.
+    pub async fn edit_message(&self, target: &MessageTarget, text: &str) -> Result<ChatMessage> {
+        let client = self.connected_client().await?;
+        let chat = parse_chat_jid(&target.chat_jid)?;
+        let content = edited_content(&target.kind, text);
+        let id = MessageId::new(target.message_id.as_str()).map_err(|e| anyhow!("{e}"))?;
+        let reference = MessageRef::new(&chat, id, None, true).map_err(|e| anyhow!("{e}"))?;
+        client
+            .edit_message(EditRequest::new(reference, content.clone()))
+            .await
+            .map_err(|e| ChatError::FetchFailed(format!("Editing the message failed: {e}")))?;
+        let message = self
+            .archive
+            .edit_own_chat_message(
+                &self.account_id(),
+                &target.chat_jid,
+                &target.message_id,
+                &content,
+                now_millis(),
+            )?
+            .ok_or_else(|| ChatError::NotFound("The message is not stored".into()))?;
+        self.purge_media_cache();
+        Ok(message)
     }
 
     /// Applies a receipt for messages of a stored chat: a member got, read or played own
@@ -1600,13 +1911,7 @@ impl WhatsAppEngine {
         // WhatsApp addresses a group's members in the group's namespace, and a personal chat by
         // the LID once this number moved its personal chats to LIDs.
         let (wire_chat, members_lid) = if jid.is_group() {
-            let lid = match client.groups().routing_info(&jid).await {
-                Ok(info) => Some(info.addressing_mode == AddressingMode::Lid),
-                Err(e) => {
-                    debug!("No addressing mode for {chat_jid}, receipts keep stored JIDs: {e}");
-                    None
-                }
-            };
+            let lid = group_uses_lid(&client, &jid).await;
             (jid, lid)
         } else {
             let lid = client.is_lid_migrated().await;
@@ -1722,10 +2027,12 @@ impl WhatsAppEngine {
             )?;
         }
         self.merge_resolved_lid_chats();
+        self.purge_media_cache();
         Ok(stored)
     }
 
-    /// Stores one history-sync conversation. Returns how many messages were new.
+    /// Stores one history-sync conversation, and applies the revokes and edits it lists to the
+    /// messages they name. Returns how many messages were new.
     fn ingest_history_conversation(
         &self,
         account_id: &str,
@@ -1739,7 +2046,7 @@ impl WhatsAppEngine {
             None => return Ok(0),
             Some(ChatKind::Group) => {
                 let info = history_group_info(conversation, self_jids, resolver);
-                let rows =
+                let (rows, changes) =
                     history_message_rows(conversation, &conversation.id, None, self_jids, resolver);
                 let inserted = self.archive.ingest_group_chat_history(
                     account_id,
@@ -1748,6 +2055,7 @@ impl WhatsAppEngine {
                     read.as_ref(),
                     now_secs(),
                 )?;
+                self.archive.apply_message_changes(account_id, &changes)?;
                 (conversation.id.clone(), inserted)
             }
             Some(ChatKind::Personal) => {
@@ -1761,7 +2069,7 @@ impl WhatsAppEngine {
                 if self_jids.contains(&chat_jid) {
                     return Ok(0);
                 }
-                let rows = history_message_rows(
+                let (rows, changes) = history_message_rows(
                     conversation,
                     &chat_jid,
                     Some(&chat_jid),
@@ -1779,6 +2087,7 @@ impl WhatsAppEngine {
                     &rows,
                     read.as_ref(),
                 )?;
+                self.archive.apply_message_changes(account_id, &changes)?;
                 if chat_jid != conversation.id {
                     self.archive
                         .merge_personal_chat(account_id, &conversation.id, &chat_jid)?;
@@ -1921,6 +2230,8 @@ impl MessageEnvelope {
             status: self.status,
             receipts: Vec::new(),
             child_of: None,
+            deleted: None,
+            edited_ms: None,
         }
     }
 }
@@ -2250,45 +2561,109 @@ fn history_group_info(
     }
 }
 
-/// Message rows of one history-sync conversation, stored under `chat_jid`. `peer` is the
-/// person of a personal chat: the sender of its incoming messages, which name no participant.
+/// What one history-sync message brings: a message to store, or a change of another one.
+enum HistoryEntry {
+    Row(Box<ChatMessageRow>),
+    Change(MessageChange),
+}
+
+/// Message rows of one history-sync conversation, stored under `chat_jid`, and the revokes and
+/// edits it lists of other messages. `peer` is the person of a personal chat: the sender of its
+/// incoming messages, which name no participant.
 fn history_message_rows(
     conversation: &wa::Conversation,
     chat_jid: &str,
     peer: Option<&str>,
     self_jids: &[String],
     resolver: &mut JidResolver,
-) -> Vec<ChatMessageRow> {
-    conversation
+) -> (Vec<ChatMessageRow>, Vec<MessageChange>) {
+    let mut rows = Vec::new();
+    let mut changes = Vec::new();
+    for info in conversation
         .messages
         .iter()
         .filter_map(|m| m.message.as_option())
-        .filter_map(|m| history_message_row(chat_jid, peer, m, self_jids, resolver))
-        .collect()
+    {
+        match history_message_row(chat_jid, peer, info, self_jids, resolver) {
+            Some(HistoryEntry::Row(row)) => rows.push(*row),
+            Some(HistoryEntry::Change(change)) => changes.push(change),
+            None => {}
+        }
+    }
+    (rows, changes)
 }
 
+/// One history-sync message. WhatsApp lists a message deleted for everyone as a stub keyed by
+/// the revoke's id that carries the message's time, with the message's id (and, for an admin's
+/// revoke, the admin) as parameters, and an edited message as its newest edit: both are stored
+/// as the message they stand for, under its own id.
 fn history_message_row(
     chat_jid: &str,
     peer: Option<&str>,
     info: &wa::WebMessageInfo,
     self_jids: &[String],
     resolver: &mut JidResolver,
-) -> Option<ChatMessageRow> {
+) -> Option<HistoryEntry> {
+    use wa::web_message_info::StubType;
     let key = info.key.as_option()?;
-    let message_id = key.id.clone().filter(|id| !id.is_empty())?;
+    let key_id = key.id.clone().filter(|id| !id.is_empty())?;
     let from_me = key.from_me.unwrap_or(false);
     let timestamp_ms = i64::try_from(info.message_timestamp?)
         .ok()?
         .checked_mul(1000)?;
+    let participant = info
+        .participant
+        .as_deref()
+        .or(key.participant.as_deref())
+        .filter(|p| !p.is_empty());
     let sender_jid = if from_me {
         self_jids.first().cloned()
     } else {
-        info.participant
-            .as_deref()
-            .or(key.participant.as_deref())
-            .filter(|p| !p.is_empty())
+        participant
             .map(|p| resolver.canonical(p).0)
             .or_else(|| peer.map(str::to_string))
+    };
+    let message = info.message.as_option();
+    let edit = message.and_then(protocol_edit);
+    if edit.is_none()
+        && let Some((target_id, kind)) = message.and_then(change_of)
+    {
+        // The sender as the message named it, which an encrypted edit is keyed by.
+        let wire: Vec<String> = if from_me {
+            self_jids.to_vec()
+        } else {
+            participant
+                .or(key.remote_jid.as_deref())
+                .and_then(|raw| Jid::from_str(raw).ok())
+                .map(|jid| jid.to_non_ad_string())
+                .into_iter()
+                .collect()
+        };
+        return Some(HistoryEntry::Change(MessageChange {
+            chat_jid: chat_jid.to_string(),
+            target_id,
+            author: ChangeAuthor {
+                from_me,
+                jids: known_jids(sender_jid.as_deref(), &wire),
+            },
+            at_ms: timestamp_ms,
+            kind: with_wire_jids(kind, wire),
+        }));
+    }
+    let deletion = match info.message_stub_type {
+        Some(StubType::REVOKE) if message.is_none() => Some(Deletion::Sender),
+        Some(StubType::ADMIN_REVOKE) if message.is_none() => Some(Deletion::Admin),
+        _ => None,
+    };
+    let message_id = match (&edit, deletion) {
+        (Some((target_id, ..)), _) => target_id.clone(),
+        (None, Some(_)) => info
+            .message_stub_parameters
+            .first()
+            .map(|p| p.trim())
+            .filter(|p| !p.is_empty())
+            .map_or(key_id, str::to_string),
+        (None, None) => key_id,
     };
     let envelope = MessageEnvelope {
         chat_jid: chat_jid.to_string(),
@@ -2300,9 +2675,20 @@ fn history_message_row(
         origin: MessageOrigin::History,
         status: info.status.filter(|_| from_me).and_then(web_message_status),
     };
-    let mut row = match info.message.as_option() {
-        Some(message) => message_to_row(message, envelope, resolver),
-        None => info.message_stub_type.map(|stub| {
+    let mut row = match (message, edit, deletion) {
+        (_, Some((_, edited, edited_ms)), _) => {
+            message_to_row(edited, envelope, resolver).map(|mut row| {
+                row.edited_ms = Some(edited_ms.unwrap_or(timestamp_ms));
+                row
+            })
+        }
+        (_, None, Some(deletion)) => {
+            let mut row = envelope.into_row("text", None);
+            row.deleted = Some(deletion);
+            Some(row)
+        }
+        (Some(message), None, None) => message_to_row(message, envelope, resolver),
+        (None, None, None) => info.message_stub_type.map(|stub| {
             let mut text = format!("{stub:?}").to_lowercase().replace('_', " ");
             if !info.message_stub_parameters.is_empty() {
                 text = format!("{text}: {}", info.message_stub_parameters.join(", "));
@@ -2327,7 +2713,121 @@ fn history_message_row(
             })
             .collect();
     }
-    Some(row)
+    Some(HistoryEntry::Row(Box::new(row)))
+}
+
+/// The message a revoke or an edit `message` names (its id), with what it does to it; `None`
+/// for every other message. An edit keeps the encoded message carrying it: a `protocolMessage`,
+/// or a `secretEncryptedMessage` decrypted when the message it names is known.
+fn change_of(message: &wa::Message) -> Option<(String, ChangeKind)> {
+    use wa::message::protocol_message::Type;
+    let edit = |message: &wa::Message| ChangeKind::Edit {
+        message: codec::message_to_vec(message),
+        wire_jids: Vec::new(),
+    };
+    if let Some(envelope) = [message, message.get_base_message()]
+        .into_iter()
+        .find_map(message_edit::extract_envelope)
+    {
+        let target_id = envelope.target_id().filter(|id| !id.is_empty())?;
+        return Some((target_id.to_string(), edit(message)));
+    }
+    let base = shown_message(message);
+    let protocol = base.protocol_message.as_option()?;
+    let target_id = protocol
+        .key
+        .as_option()?
+        .id
+        .clone()
+        .filter(|id| !id.is_empty())?;
+    let kind = match protocol.r#type? {
+        Type::REVOKE => ChangeKind::Revoke,
+        Type::MESSAGE_EDIT => edit(base),
+        _ => return None,
+    };
+    Some((target_id, kind))
+}
+
+/// The message a plain edit `message` (a MESSAGE_EDIT `protocolMessage`) names, its new
+/// content, and when the edit was made when it tells.
+fn protocol_edit(message: &wa::Message) -> Option<(String, &wa::Message, Option<i64>)> {
+    use wa::message::protocol_message::Type;
+    let protocol = shown_message(message).protocol_message.as_option()?;
+    if protocol.r#type? != Type::MESSAGE_EDIT {
+        return None;
+    }
+    let target_id = protocol
+        .key
+        .as_option()?
+        .id
+        .clone()
+        .filter(|id| !id.is_empty())?;
+    Some((
+        target_id,
+        protocol.edited_message.as_option()?,
+        protocol.timestamp_ms.filter(|t| *t > 0),
+    ))
+}
+
+/// `kind` with the JIDs an edit's envelope named its sender by.
+fn with_wire_jids(kind: ChangeKind, wire_jids: Vec<String>) -> ChangeKind {
+    match kind {
+        ChangeKind::Edit { message, .. } => ChangeKind::Edit { message, wire_jids },
+        other => other,
+    }
+}
+
+/// The JIDs a live message's envelope names its sender by: the JID it came from, its other JID
+/// and, for this number's own messages, this number's JIDs.
+fn sender_wire_jids(
+    sender: &Jid,
+    alt: Option<&Jid>,
+    from_me: bool,
+    self_jids: &[String],
+) -> Vec<String> {
+    let own = self_jids.iter().filter(|_| from_me).cloned();
+    let wire: Vec<String> = std::iter::once(sender.to_non_ad_string())
+        .chain(alt.map(Jid::to_non_ad_string))
+        .chain(own)
+        .collect();
+    known_jids(None, &wire)
+}
+
+/// `first` and then `more`, each once.
+fn known_jids(first: Option<&str>, more: &[String]) -> Vec<String> {
+    let mut jids: Vec<String> = Vec::with_capacity(more.len() + 1);
+    for jid in first.into_iter().chain(more.iter().map(String::as_str)) {
+        if !jids.iter().any(|j| j == jid) {
+            jids.push(jid.to_string());
+        }
+    }
+    jids
+}
+
+/// The content an edit of a message of `kind` sends: its new text, or its new caption in the
+/// message type it was sent as.
+fn edited_content(kind: &str, text: &str) -> wa::Message {
+    use whatsapp_rust::waproto::protobuf::MessageField;
+    let mut message = wa::Message::default();
+    match kind {
+        "image" => {
+            let mut image = wa::message::ImageMessage::default();
+            image.caption = Some(text.to_string());
+            message.image_message = MessageField::some(image);
+        }
+        "video" => {
+            let mut video = wa::message::VideoMessage::default();
+            video.caption = Some(text.to_string());
+            message.video_message = MessageField::some(video);
+        }
+        "document" => {
+            let mut document = wa::message::DocumentMessage::default();
+            document.caption = Some(text.to_string());
+            message.document_message = MessageField::some(document);
+        }
+        _ => return wa::Message::text(text.to_string()),
+    }
+    message
 }
 
 /// The status of an own message as a history sync names it; `None` for values this build does
@@ -2398,6 +2898,18 @@ async fn wire_member(client: &Client, stored: &str, lid: Option<bool>) -> Option
         Some(lid) => wire_jid(client, &member, lid).await,
         None => member,
     })
+}
+
+/// Whether a group chat addresses its members by LID (`None` when its routing is unknown):
+/// read receipts, revokes and message keys name them that way.
+async fn group_uses_lid(client: &Client, group: &Jid) -> Option<bool> {
+    match client.groups().routing_info(group).await {
+        Ok(info) => Some(info.addressing_mode == AddressingMode::Lid),
+        Err(e) => {
+            debug!("No addressing mode for {group}, members keep their stored JIDs: {e}");
+            None
+        }
+    }
 }
 
 /// The message range a read or unread sync covers: up to the chat's newest message, named by
@@ -3471,5 +3983,278 @@ mod tests {
         );
         assert_eq!(chat_jid_from_input("status@broadcast"), None);
         assert_eq!(chat_jid_from_input("1@newsletter"), None);
+    }
+
+    const SITI: &str = "628222@s.whatsapp.net";
+
+    /// `inbound` carrying `message` instead of its text.
+    fn carrying(
+        mut inbound: wa_events::InboundMessage,
+        message: wa::Message,
+    ) -> wa_events::InboundMessage {
+        inbound.message = Arc::new(message);
+        inbound
+    }
+
+    /// A protocol message of `kind` naming message `target`, editing it to `edited` when given.
+    fn protocol(
+        kind: wa::message::protocol_message::Type,
+        target: &str,
+        edited: Option<(&str, i64)>,
+    ) -> wa::Message {
+        let mut key = wa::MessageKey::default();
+        key.id = Some(target.to_string());
+        let mut protocol = wa::message::ProtocolMessage::default();
+        protocol.key = protobuf::MessageField::some(key);
+        protocol.r#type = Some(kind);
+        if let Some((text, at_ms)) = edited {
+            protocol.edited_message = protobuf::MessageField::some(wa::Message::text(text));
+            protocol.timestamp_ms = Some(at_ms);
+        }
+        let mut message = wa::Message::default();
+        message.protocol_message = protobuf::MessageField::some(protocol);
+        message
+    }
+
+    fn revoke(target: &str) -> wa::Message {
+        protocol(wa::message::protocol_message::Type::REVOKE, target, None)
+    }
+
+    /// An edit as WhatsApp sends it: the protocol message inside an `editedMessage` wrapper.
+    fn edit(target: &str, text: &str, at_ms: i64) -> wa::Message {
+        let mut wrapper = wa::message::FutureProofMessage::default();
+        wrapper.message = protobuf::MessageField::some(protocol(
+            wa::message::protocol_message::Type::MESSAGE_EDIT,
+            target,
+            Some((text, at_ms)),
+        ));
+        let mut message = wa::Message::default();
+        message.edited_message = protobuf::MessageField::some(wrapper);
+        message
+    }
+
+    /// `(id, kind, body, deleted, edited_ms)` of a stored message.
+    type Shown = (
+        String,
+        String,
+        Option<String>,
+        Option<Deletion>,
+        Option<i64>,
+    );
+
+    /// What a chat's messages show, newest first.
+    fn contents(archive: &Archive, chat: &str) -> Vec<Shown> {
+        archive
+            .list_chat_messages("work", chat, None, None, 50)
+            .unwrap()
+            .messages
+            .into_iter()
+            .map(|m| (m.message_id, m.kind, m.body, m.deleted, m.edited_ms))
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn test_live_revokes_and_edits_change_the_messages_they_name() {
+        use crate::archive::media_fixtures::media;
+        let dir = tempfile::tempdir().unwrap();
+        let (engine, archive) = engine(dir.path());
+        let self_jids = self_jids();
+        engine.store_live_chat_messages(
+            &[
+                at(
+                    carrying(
+                        inbound("P", GROUP, BUDI, false, None),
+                        media(false, "Beach", "/sd"),
+                    ),
+                    1,
+                ),
+                at(inbound("T", GROUP, BUDI, false, None), 2),
+                at(inbound("S", GROUP, SITI, false, None), 3),
+                at(inbound("O", BUDI, SELF_PN, true, None), 4),
+            ],
+            &self_jids,
+        );
+        // The photo was opened: its file is cached in the account folder.
+        let cached = engine.media_cache_path(GROUP, "P", "media");
+        std::fs::create_dir_all(cached.parent().unwrap()).unwrap();
+        std::fs::write(&cached, b"jpeg").unwrap();
+
+        engine.store_live_chat_messages(
+            &[
+                at(
+                    carrying(inbound("RV1", GROUP, BUDI, false, None), revoke("P")),
+                    10,
+                ),
+                at(
+                    carrying(
+                        inbound("ED1", GROUP, BUDI, false, None),
+                        edit("T", "edited text", 11_000),
+                    ),
+                    11,
+                ),
+                // Someone else's revoke in a group comes from an admin.
+                at(
+                    carrying(inbound("RV2", GROUP, BUDI, false, None), revoke("S")),
+                    12,
+                ),
+                // An edit by someone who did not send the message changes nothing.
+                at(
+                    carrying(
+                        inbound("ED2", GROUP, SITI, false, None),
+                        edit("T", "not theirs", 13_000),
+                    ),
+                    13,
+                ),
+                // In a personal chat the other person cannot delete this number's message.
+                at(
+                    carrying(inbound("RV3", BUDI, BUDI, false, None), revoke("O")),
+                    14,
+                ),
+            ],
+            &self_jids,
+        );
+
+        assert_eq!(
+            contents(&archive, GROUP),
+            [
+                (
+                    "S".to_string(),
+                    "text".to_string(),
+                    None,
+                    Some(Deletion::Admin),
+                    None
+                ),
+                (
+                    "T".to_string(),
+                    "text".to_string(),
+                    Some("edited text".to_string()),
+                    None,
+                    Some(11_000)
+                ),
+                (
+                    "P".to_string(),
+                    "image".to_string(),
+                    None,
+                    Some(Deletion::Sender),
+                    None
+                ),
+            ]
+        );
+        assert!(!cached.exists(), "the deleted photo's cached file stays");
+        assert_eq!(contents(&archive, BUDI)[0].3, None);
+    }
+
+    #[tokio::test]
+    async fn test_history_lists_deleted_and_edited_messages_as_themselves() {
+        use wa::web_message_info::StubType;
+        let dir = tempfile::tempdir().unwrap();
+        let (engine, archive) = engine(dir.path());
+        let self_jids = self_jids();
+        // Stored live before it was deleted.
+        engine.store_live_chat_messages(
+            &[at(inbound("LIVE", GROUP, BUDI, false, None), 900)],
+            &self_jids,
+        );
+        let from_budi = |mut info: wa::WebMessageInfo| {
+            info.participant = Some(BUDI.to_string());
+            info
+        };
+        // A message deleted for everyone: a stub keyed by the revoke's id, with the message's
+        // time and id.
+        let stub = |key_id: &str, secs, stub: StubType, parameters: &[&str]| {
+            let mut info = from_budi(web_message(GROUP, key_id, false, secs));
+            info.message = protobuf::MessageField::none();
+            info.message_stub_type = Some(stub);
+            info.message_stub_parameters = parameters.iter().map(|p| p.to_string()).collect();
+            info
+        };
+        let mut edited = from_budi(web_message(GROUP, "ED", false, 2_000));
+        edited.message = protobuf::MessageField::some(edit("ORIG2", "final words", 2_500_000));
+        let group = conversation_of(
+            GROUP,
+            vec![
+                from_budi(web_message(GROUP, "PLAIN", false, 3_000)),
+                edited,
+                stub("RV", 1_000, StubType::REVOKE, &["ORIG"]),
+                stub("AR", 950, StubType::ADMIN_REVOKE, &["GONE", "55009@lid"]),
+                stub("RVL", 900, StubType::REVOKE, &["LIVE"]),
+            ],
+        );
+        let mut resolver = JidResolver::new(&engine);
+        engine
+            .ingest_history_conversation("work", &group, 0, &self_jids, &mut resolver)
+            .unwrap();
+
+        let row = |id: &str, body: Option<&str>, deleted, edited_ms| {
+            (
+                id.to_string(),
+                "text".to_string(),
+                body.map(str::to_string),
+                deleted,
+                edited_ms,
+            )
+        };
+        assert_eq!(
+            contents(&archive, GROUP),
+            [
+                row("PLAIN", Some("text PLAIN"), None, None),
+                row("ORIG2", Some("final words"), None, Some(2_500_000)),
+                row("ORIG", None, Some(Deletion::Sender), None),
+                row("GONE", None, Some(Deletion::Admin), None),
+                row("LIVE", None, Some(Deletion::Sender), None),
+            ]
+        );
+    }
+
+    #[test]
+    fn test_delete_for_me_on_another_device_removes_the_message() {
+        let dir = tempfile::tempdir().unwrap();
+        let (engine, archive) = engine(dir.path());
+        let self_jids = self_jids();
+        engine.store_live_chat_messages(
+            &[
+                at(inbound("D", BUDI, BUDI, false, None), 1),
+                at(inbound("K", BUDI, BUDI, false, None), 2),
+            ],
+            &self_jids,
+        );
+        let page = archive
+            .list_chat_messages("work", BUDI, None, None, 50)
+            .unwrap();
+        let row = page
+            .messages
+            .iter()
+            .find(|m| m.message_id == "D")
+            .unwrap()
+            .id;
+        let update = |id: &str| {
+            wa_events::DeleteMessageForMeUpdate::builder()
+                .chat_jid(jid(BUDI))
+                .message_id(id.to_string())
+                .from_me(false)
+                .timestamp(whatsapp_rust::Timestamp::from_secs(5).unwrap())
+                .action(Box::default())
+                .from_full_sync(false)
+                .build()
+        };
+        engine.apply_delete_for_me(&update("D"), &self_jids);
+        // One deleted before it is stored here goes once it arrives.
+        engine.apply_delete_for_me(&update("LATER"), &self_jids);
+        engine.store_live_chat_messages(
+            &[at(inbound("LATER", BUDI, BUDI, false, None), 3)],
+            &self_jids,
+        );
+
+        let ids: Vec<String> = contents(&archive, BUDI)
+            .into_iter()
+            .map(|(id, ..)| id)
+            .collect();
+        assert_eq!(ids, ["K"]);
+        let removed = archive
+            .list_chat_message_changes("work", BUDI, page.now_ms)
+            .unwrap()
+            .removed;
+        assert_eq!(removed.len(), 2);
+        assert_eq!(removed[0], row);
     }
 }

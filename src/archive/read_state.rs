@@ -711,6 +711,8 @@ mod tests {
             status: from_me.then_some(MessageStatus::Pending),
             receipts: Vec::new(),
             child_of: None,
+            deleted: None,
+            edited_ms: None,
         }
     }
 
