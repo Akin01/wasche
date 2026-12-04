@@ -4,14 +4,14 @@
 
 use anyhow::Result;
 use base64::Engine as _;
-use rusqlite::{OptionalExtension, Transaction, params};
+use rusqlite::{OptionalExtension, ToSql, Transaction, params};
 use serde::Serialize;
 use std::collections::{HashMap, HashSet};
 use whatsapp_rust::prelude::MessageExt;
 use whatsapp_rust::prelude::wa;
 use whatsapp_rust::waproto::codec;
 
-use super::Archive;
+use super::{Archive, ArchiveError};
 
 /// Why a number may not send to a group chat.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -464,6 +464,38 @@ fn is_bare_envelope(message: &wa::Message) -> bool {
     codec::message_encoded_len(&rest) == 0
 }
 
+/// Brings the message tables of an archive to the current layout, in one transaction:
+/// moves the protobuf column `raw` of older archives into `chat_message_raw`, drops the page
+/// index that lacked `id`, and creates the full-text index (built from the stored messages)
+/// with the triggers keeping it current. Steps already done are skipped.
+pub(super) fn migrate_chat_messages(conn: &rusqlite::Connection) -> Result<()> {
+    let has_raw_column: bool = conn.query_row(
+        "SELECT EXISTS (SELECT 1 FROM pragma_table_info('chat_messages') WHERE name = 'raw')",
+        [],
+        |r| r.get(0),
+    )?;
+    let has_fts: bool = conn.query_row(
+        "SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE name = 'chat_messages_fts')",
+        [],
+        |r| r.get(0),
+    )?;
+    let tx = conn.unchecked_transaction()?;
+    if has_raw_column {
+        tx.execute_batch(
+            "INSERT OR IGNORE INTO chat_message_raw (message_id, raw)
+                SELECT id, raw FROM chat_messages WHERE raw IS NOT NULL;
+             ALTER TABLE chat_messages DROP COLUMN raw;",
+        )?;
+    }
+    tx.execute_batch("DROP INDEX IF EXISTS idx_chat_messages_chat_ts;")?;
+    if !has_fts {
+        tx.execute_batch(super::message_search::FTS_SCHEMA)?;
+        tx.execute_batch("INSERT INTO chat_messages_fts (chat_messages_fts) VALUES ('rebuild');")?;
+    }
+    tx.commit()?;
+    Ok(())
+}
+
 /// Reclassifies stored rows of kind `other` that [`shown_content`] now recognises: album items
 /// and animated stickers become photos, videos and stickers, polls and contact cards get their
 /// label, and rows a chat does not show (album headers, poll votes) are removed. Rows it still
@@ -471,8 +503,9 @@ fn is_bare_envelope(message: &wa::Message) -> bool {
 pub(super) fn reclassify_other_chat_messages(conn: &rusqlite::Connection) -> Result<()> {
     let rows: Vec<(i64, Vec<u8>)> = conn
         .prepare(
-            "SELECT id, raw FROM chat_messages
-             WHERE kind = 'other' AND body IS NULL AND raw IS NOT NULL",
+            "SELECT m.id, r.raw FROM chat_messages m
+             JOIN chat_message_raw r ON r.message_id = m.id
+             WHERE m.kind = 'other' AND m.body IS NULL",
         )?
         .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
         .collect::<rusqlite::Result<_>>()?;
@@ -507,10 +540,26 @@ pub(super) fn reclassify_other_chat_messages(conn: &rusqlite::Connection) -> Res
 #[derive(Clone, Debug, Serialize, PartialEq, Eq)]
 pub struct ChatMessagePage {
     pub messages: Vec<ChatMessage>,
-    /// More rows older than the last returned one are stored locally.
+    /// Same as `has_more_before`, kept for existing clients.
     pub has_more: bool,
+    /// Messages older than the oldest returned one are stored locally.
+    pub has_more_before: bool,
+    /// Messages newer than the newest returned one are stored locally.
+    pub has_more_after: bool,
+    /// Row id of the message an `around` page is anchored on.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub anchor_id: Option<i64>,
     /// The last on-demand history request of this chat; `None` when none was sent.
     pub history_sync: Option<ChatHistorySync>,
+}
+
+/// What a page around one message is anchored on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MessageAround<'a> {
+    /// A stored message, by its WhatsApp message id.
+    MessageId(&'a str),
+    /// The newest message at or before this unix-ms time, else the oldest one after it.
+    Time(i64),
 }
 
 /// The last on-demand history request of a chat and the phone's answer to it.
@@ -541,7 +590,7 @@ pub(super) fn shown_name_sql(expr: &str) -> String {
 }
 
 /// Display name of a joined `contacts` row, with the precedence the contacts list uses.
-fn contact_name(alias: &str) -> String {
+pub(super) fn contact_name(alias: &str) -> String {
     format!(
         "COALESCE({}, {}, {})",
         shown_name_sql(&format!("{alias}.full_name")),
@@ -645,6 +694,172 @@ fn history_sync_state(
     Ok(state)
 }
 
+// Conditions on `m` for [`ChatRows::fetch`], with their bound values as `?3` and `?4`.
+const OLDER_THAN: &str = "AND m.timestamp_ms < ?3";
+const AT_OR_OLDER_THAN: &str = "AND m.timestamp_ms <= ?3";
+const NEWER_THAN: &str = "AND m.timestamp_ms > ?3";
+const BETWEEN: &str = "AND m.timestamp_ms > ?3 AND m.timestamp_ms < ?4";
+const SAME_TIME_OLDER: &str = "AND m.timestamp_ms = ?3 AND m.id < ?4";
+const SAME_TIME_NEWER: &str = "AND m.timestamp_ms = ?3 AND m.id > ?4";
+
+/// The stored messages of one chat. Every read walks `idx_chat_messages_page`, in either
+/// direction, so none needs a sort step.
+struct ChatRows<'a> {
+    conn: &'a rusqlite::Connection,
+    account_id: &'a str,
+    chat_jid: &'a str,
+}
+
+/// The query of [`ChatRows::fetch`] for `filter` with `arg_count` bound values.
+fn fetch_sql(filter: &str, oldest_first: bool, arg_count: usize) -> String {
+    let order = if oldest_first { "ASC" } else { "DESC" };
+    format!(
+        "SELECT m.id, m.message_id, m.sender_jid, m.push_name, m.from_me, m.timestamp_ms,
+            m.kind, m.body, m.file_name, m.mime_type, m.thumbnail, m.quoted_id,
+            m.quoted_sender, m.quoted_body, m.origin, {sender_name}, {quoted_name}, r.raw
+         FROM chat_messages m
+         LEFT JOIN contacts c ON c.id = m.sender_jid
+         LEFT JOIN contacts q ON q.id = m.quoted_sender
+         LEFT JOIN chat_message_raw r ON m.kind = 'text' AND r.message_id = m.id
+         WHERE m.account_id = ?1 AND m.chat_jid = ?2 {filter}
+         ORDER BY m.timestamp_ms {order}, m.id {order}
+         LIMIT ?{limit_index}",
+        sender_name = contact_name("c"),
+        quoted_name = contact_name("q"),
+        limit_index = arg_count + 3,
+    )
+}
+
+impl ChatRows<'_> {
+    /// Up to `limit` (-1: all) messages matching `filter` (one of the conditions above, or
+    /// empty) with `args` bound to it, newest first or, with `oldest_first`, oldest first.
+    fn fetch(
+        &self,
+        filter: &str,
+        args: &[i64],
+        oldest_first: bool,
+        limit: i64,
+    ) -> Result<Vec<ChatMessage>> {
+        let sql = fetch_sql(filter, oldest_first, args.len());
+        let mut values: Vec<&dyn ToSql> = Vec::with_capacity(args.len() + 3);
+        values.push(&self.account_id);
+        values.push(&self.chat_jid);
+        values.extend(args.iter().map(|a| a as &dyn ToSql));
+        values.push(&limit);
+        let rows = self
+            .conn
+            .prepare_cached(&sql)?
+            .query_map(values.as_slice(), map_chat_message)?
+            .collect::<rusqlite::Result<_>>()?;
+        Ok(rows)
+    }
+
+    /// Adds the messages sharing a timestamp with either end of `messages` (newest first)
+    /// that it lacks, so a page never splits them.
+    fn complete_timestamp_groups(&self, messages: &mut Vec<ChatMessage>) -> Result<()> {
+        let (Some(newest), Some(oldest)) = (messages.first(), messages.last()) else {
+            return Ok(());
+        };
+        let newer = self.fetch(
+            SAME_TIME_NEWER,
+            &[newest.timestamp_ms, newest.id],
+            false,
+            -1,
+        )?;
+        let older = self.fetch(
+            SAME_TIME_OLDER,
+            &[oldest.timestamp_ms, oldest.id],
+            false,
+            -1,
+        )?;
+        messages.extend(older);
+        if !newer.is_empty() {
+            messages.splice(0..0, newer);
+        }
+        Ok(())
+    }
+
+    /// Whether the chat has a message whose timestamp compares to `ts` by `op` (`<`, `>`…).
+    fn any(&self, op: &str, ts: i64) -> Result<bool> {
+        let exists = self
+            .conn
+            .prepare_cached(&format!(
+                "SELECT EXISTS (SELECT 1 FROM chat_messages
+                 WHERE account_id = ?1 AND chat_jid = ?2 AND timestamp_ms {op} ?3)"
+            ))?
+            .query_row(params![self.account_id, self.chat_jid, ts], |r| r.get(0))?;
+        Ok(exists)
+    }
+
+    /// The page of `messages` (newest first). An empty page tells what lies beyond the
+    /// `after`/`before` bounds it was asked for.
+    fn page(
+        &self,
+        messages: Vec<ChatMessage>,
+        after: Option<i64>,
+        before: Option<i64>,
+        anchor_id: Option<i64>,
+    ) -> Result<ChatMessagePage> {
+        let (has_more_before, has_more_after) = match (messages.last(), messages.first()) {
+            (Some(oldest), Some(newest)) => (
+                self.any("<", oldest.timestamp_ms)?,
+                self.any(">", newest.timestamp_ms)?,
+            ),
+            _ => (
+                after
+                    .map(|a| self.any("<=", a))
+                    .transpose()?
+                    .unwrap_or(false),
+                before
+                    .map(|b| self.any(">=", b))
+                    .transpose()?
+                    .unwrap_or(false),
+            ),
+        };
+        Ok(ChatMessagePage {
+            messages,
+            has_more: has_more_before,
+            has_more_before,
+            has_more_after,
+            anchor_id,
+            history_sync: history_sync_state(self.conn, self.account_id, self.chat_jid)?,
+        })
+    }
+}
+
+/// A [`ChatMessage`] from a row of [`ChatRows::fetch`].
+fn map_chat_message(r: &rusqlite::Row) -> rusqlite::Result<ChatMessage> {
+    let sender_jid: Option<String> = r.get(2)?;
+    let push_name: Option<String> = r.get(3)?;
+    let thumbnail: Option<Vec<u8>> = r.get(10)?;
+    Ok(ChatMessage {
+        id: r.get(0)?,
+        message_id: r.get(1)?,
+        sender_phone: sender_jid.as_deref().and_then(phone_from_jid),
+        sender_name: r
+            .get::<_, Option<String>>(15)?
+            .or_else(|| push_name.clone()),
+        sender_jid,
+        push_name,
+        from_me: r.get(4)?,
+        timestamp_ms: r.get(5)?,
+        kind: r.get(6)?,
+        body: r.get(7)?,
+        file_name: r.get(8)?,
+        mime_type: r.get(9)?,
+        thumbnail: thumbnail.as_deref().map(jpeg_data_url),
+        quoted_id: r.get(11)?,
+        quoted_sender: r.get(12)?,
+        quoted_body: r.get(13)?,
+        origin: r.get(14)?,
+        quoted_sender_name: r.get(16)?,
+        link: r
+            .get::<_, Option<Vec<u8>>>(17)?
+            .as_deref()
+            .and_then(link_preview),
+    })
+}
+
 pub(super) fn insert_messages(
     tx: &Transaction,
     account_id: &str,
@@ -653,14 +868,15 @@ pub(super) fn insert_messages(
     let mut insert = tx.prepare_cached(
         "INSERT INTO chat_messages
             (account_id, chat_jid, message_id, sender_jid, push_name, from_me, timestamp_ms, kind,
-             body, file_name, mime_type, thumbnail, quoted_id, quoted_sender, quoted_body, raw,
-             origin)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)
+             body, file_name, mime_type, thumbnail, quoted_id, quoted_sender, quoted_body, origin)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)
          ON CONFLICT(account_id, chat_jid, message_id) DO NOTHING",
     )?;
+    let mut insert_raw =
+        tx.prepare_cached("INSERT INTO chat_message_raw (message_id, raw) VALUES (?1, ?2)")?;
     let mut inserted = 0;
     for r in rows {
-        inserted += insert.execute(params![
+        let added = insert.execute(params![
             account_id,
             r.chat_jid,
             r.message_id,
@@ -676,9 +892,14 @@ pub(super) fn insert_messages(
             r.quoted_id,
             r.quoted_sender,
             r.quoted_body,
-            r.raw,
             r.origin.as_str(),
         ])?;
+        if added == 1
+            && let Some(raw) = &r.raw
+        {
+            insert_raw.execute(params![tx.last_insert_rowid(), raw])?;
+        }
+        inserted += added;
     }
     touch_personal_chats(tx, account_id, rows)?;
     Ok(inserted)
@@ -1110,8 +1331,9 @@ impl Archive {
     }
 
     /// Newest-first page of a chat's stored messages. `before`/`after` are exclusive unix-ms
-    /// bounds. A page never splits messages sharing one timestamp, so `before = <oldest
-    /// returned timestamp>` continues without gaps.
+    /// bounds; with `after` the page holds the oldest messages newer than it, so paging forward
+    /// leaves no gap. A page never splits messages sharing one timestamp, so `before = <oldest
+    /// returned timestamp>` and `after = <newest returned timestamp>` continue without gaps.
     pub fn list_chat_messages(
         &self,
         account_id: &str,
@@ -1121,106 +1343,92 @@ impl Archive {
         limit: usize,
     ) -> Result<ChatMessagePage> {
         let conn = self.conn.lock().unwrap();
-        let sql = format!(
-            "SELECT m.id, m.message_id, m.sender_jid, m.push_name, m.from_me, m.timestamp_ms,
-                m.kind, m.body, m.file_name, m.mime_type, m.thumbnail, m.quoted_id,
-                m.quoted_sender, m.quoted_body, m.origin, {sender_name}, {quoted_name},
-                CASE WHEN m.kind = 'text' THEN m.raw END
-             FROM chat_messages m
-             LEFT JOIN contacts c ON c.id = m.sender_jid
-             LEFT JOIN contacts q ON q.id = m.quoted_sender
-             WHERE m.account_id = ?1 AND m.chat_jid = ?2
-               AND (?3 IS NULL OR m.timestamp_ms < ?3)
-               AND (?4 IS NULL OR m.timestamp_ms > ?4)
-               AND (?5 IS NULL OR (m.timestamp_ms = ?5 AND m.id < ?6))
-             ORDER BY m.timestamp_ms DESC, m.id DESC
-             LIMIT ?7",
-            sender_name = contact_name("c"),
-            quoted_name = contact_name("q"),
-        );
-        let mut stmt = conn.prepare_cached(&sql)?;
-        let map = |r: &rusqlite::Row| -> rusqlite::Result<ChatMessage> {
-            let sender_jid: Option<String> = r.get(2)?;
-            let push_name: Option<String> = r.get(3)?;
-            let thumbnail: Option<Vec<u8>> = r.get(10)?;
-            Ok(ChatMessage {
-                id: r.get(0)?,
-                message_id: r.get(1)?,
-                sender_phone: sender_jid.as_deref().and_then(phone_from_jid),
-                sender_name: r
-                    .get::<_, Option<String>>(15)?
-                    .or_else(|| push_name.clone()),
-                sender_jid,
-                push_name,
-                from_me: r.get(4)?,
-                timestamp_ms: r.get(5)?,
-                kind: r.get(6)?,
-                body: r.get(7)?,
-                file_name: r.get(8)?,
-                mime_type: r.get(9)?,
-                thumbnail: thumbnail.as_deref().map(jpeg_data_url),
-                quoted_id: r.get(11)?,
-                quoted_sender: r.get(12)?,
-                quoted_body: r.get(13)?,
-                origin: r.get(14)?,
-                quoted_sender_name: r.get(16)?,
-                link: r
-                    .get::<_, Option<Vec<u8>>>(17)?
-                    .as_deref()
-                    .and_then(link_preview),
-            })
+        let chat = ChatRows {
+            conn: &conn,
+            account_id,
+            chat_jid,
         };
-        let mut messages = stmt
-            .query_map(
-                params![
-                    account_id,
-                    chat_jid,
-                    before,
-                    after,
-                    None::<i64>,
-                    None::<i64>,
-                    limit as i64
-                ],
-                map,
-            )?
-            .collect::<rusqlite::Result<Vec<_>>>()?;
-        let Some(last) = messages.last() else {
-            return Ok(ChatMessagePage {
-                messages,
-                has_more: false,
-                history_sync: history_sync_state(&conn, account_id, chat_jid)?,
-            });
+        let limit = limit as i64;
+        let mut messages = match (before, after) {
+            (None, None) => chat.fetch("", &[], false, limit)?,
+            (Some(before), None) => chat.fetch(OLDER_THAN, &[before], false, limit)?,
+            (None, Some(after)) => chat.fetch(NEWER_THAN, &[after], true, limit)?,
+            (Some(before), Some(after)) => chat.fetch(BETWEEN, &[after, before], true, limit)?,
         };
-        let (last_ts, last_id) = (last.timestamp_ms, last.id);
-        if messages.len() == limit {
-            // Complete the timestamp group the page ends in.
-            let rest = stmt
-                .query_map(
-                    params![
-                        account_id,
-                        chat_jid,
-                        None::<i64>,
-                        None::<i64>,
-                        last_ts,
-                        last_id,
-                        -1
-                    ],
-                    map,
-                )?
-                .collect::<rusqlite::Result<Vec<_>>>()?;
-            messages.extend(rest);
+        if after.is_some() {
+            messages.reverse();
         }
-        let has_more = conn
-            .prepare_cached(
-                "SELECT EXISTS (SELECT 1 FROM chat_messages
-                 WHERE account_id = ?1 AND chat_jid = ?2 AND timestamp_ms < ?3)",
-            )?
-            .query_row(params![account_id, chat_jid, last_ts], |r| r.get(0))?;
-        Ok(ChatMessagePage {
-            messages,
-            has_more,
-            history_sync: history_sync_state(&conn, account_id, chat_jid)?,
-        })
+        chat.complete_timestamp_groups(&mut messages)?;
+        chat.page(messages, after, before, None)
+    }
+
+    /// A page of up to `limit` messages around an anchor, newest first: about half at or
+    /// before the anchor and the rest after it, one side filling in where the other runs
+    /// short (timestamp groups at either end are completed, as in [`Self::list_chat_messages`]).
+    /// An unknown message id is [`ArchiveError::NotFound`]; an empty chat gives an empty page.
+    pub fn list_chat_messages_around(
+        &self,
+        account_id: &str,
+        chat_jid: &str,
+        around: MessageAround,
+        limit: usize,
+    ) -> Result<ChatMessagePage> {
+        let conn = self.conn.lock().unwrap();
+        let chat = ChatRows {
+            conn: &conn,
+            account_id,
+            chat_jid,
+        };
+        let anchor = match around {
+            MessageAround::MessageId(message_id) => Some(
+                conn.prepare_cached(
+                    "SELECT id, timestamp_ms FROM chat_messages
+                     WHERE account_id = ?1 AND chat_jid = ?2 AND message_id = ?3",
+                )?
+                .query_row(params![account_id, chat_jid, message_id], |r| {
+                    Ok((r.get(0)?, r.get(1)?))
+                })
+                .optional()?
+                .ok_or_else(|| ArchiveError::NotFound("Message not found".to_string()))?,
+            ),
+            MessageAround::Time(ms) => {
+                let mut nearest = chat.fetch(AT_OR_OLDER_THAN, &[ms], false, 1)?;
+                if nearest.is_empty() {
+                    nearest = chat.fetch(NEWER_THAN, &[ms], true, 1)?;
+                }
+                nearest.first().map(|m| (m.id, m.timestamp_ms))
+            }
+        };
+        let Some((anchor_id, anchor_ts)) = anchor else {
+            return chat.page(Vec::new(), None, None, None);
+        };
+        let limit = limit.max(1);
+        // Up to `limit` messages on each side, the anchor counted as older.
+        let mut older = chat.fetch(
+            SAME_TIME_OLDER,
+            &[anchor_ts, anchor_id + 1],
+            false,
+            limit as i64,
+        )?;
+        if older.len() < limit {
+            let rest = (limit - older.len()) as i64;
+            older.extend(chat.fetch(OLDER_THAN, &[anchor_ts], false, rest)?);
+        }
+        let mut newer = chat.fetch(SAME_TIME_NEWER, &[anchor_ts, anchor_id], true, limit as i64)?;
+        if newer.len() < limit {
+            let rest = (limit - newer.len()) as i64;
+            newer.extend(chat.fetch(NEWER_THAN, &[anchor_ts], true, rest)?);
+        }
+        let keep_older = older
+            .len()
+            .min(limit.div_ceil(2).max(limit.saturating_sub(newer.len())));
+        older.truncate(keep_older);
+        newer.truncate(limit - keep_older);
+        newer.reverse();
+        newer.append(&mut older);
+        let mut messages = newer;
+        chat.complete_timestamp_groups(&mut messages)?;
+        chat.page(messages, None, None, Some(anchor_id))
     }
 
     /// A stored message's attachment metadata for the media endpoints.
@@ -1232,8 +1440,10 @@ impl Archive {
     ) -> Result<Option<StoredMedia>> {
         let conn = self.conn.lock().unwrap();
         conn.query_row(
-            "SELECT kind, mime_type, thumbnail, raw, sender_jid, from_me FROM chat_messages
-             WHERE account_id = ?1 AND chat_jid = ?2 AND message_id = ?3",
+            "SELECT m.kind, m.mime_type, m.thumbnail, r.raw, m.sender_jid, m.from_me
+             FROM chat_messages m
+             LEFT JOIN chat_message_raw r ON r.message_id = m.id
+             WHERE m.account_id = ?1 AND m.chat_jid = ?2 AND m.message_id = ?3",
             params![account_id, chat_jid, message_id],
             |r| {
                 Ok(StoredMedia {
@@ -1623,21 +1833,24 @@ mod tests {
         assert_eq!(count(&archive, "chat_messages"), 2);
     }
 
+    /// An encoded text message linking https://example.com/a, with a preview card when `title`
+    /// is given.
+    fn text_with_link(text: &str, title: Option<&str>) -> Vec<u8> {
+        use whatsapp_rust::waproto::protobuf;
+        let mut ext = wa::message::ExtendedTextMessage::default();
+        ext.text = Some(text.to_string());
+        ext.matched_text = Some("https://example.com/a".to_string());
+        ext.title = title.map(str::to_string);
+        ext.jpeg_thumbnail = title.map(|_| vec![0xFF, 0xD8]);
+        let mut message = wa::Message::default();
+        message.extended_text_message = protobuf::MessageField::some(ext);
+        codec::message_to_vec(&message)
+    }
+
     #[test]
     fn test_link_previews_come_from_the_stored_message() {
-        use whatsapp_rust::prelude::wa;
-        use whatsapp_rust::waproto::protobuf;
         let archive = Archive::in_memory().unwrap();
-        let text_with = |text: &str, title: Option<&str>| {
-            let mut ext = wa::message::ExtendedTextMessage::default();
-            ext.text = Some(text.to_string());
-            ext.matched_text = Some("https://example.com/a".to_string());
-            ext.title = title.map(str::to_string);
-            ext.jpeg_thumbnail = title.map(|_| vec![0xFF, 0xD8]);
-            let mut message = wa::Message::default();
-            message.extended_text_message = protobuf::MessageField::some(ext);
-            codec::message_to_vec(&message)
-        };
+        let text_with = text_with_link;
         let mut card = message("CARD", 2_000, MessageOrigin::Live);
         card.raw = Some(text_with("see https://example.com/a", Some("Example")));
         let mut bare = message("BARE", 1_000, MessageOrigin::Live);
@@ -1875,5 +2088,308 @@ mod tests {
             archive.group_send_block("work", GROUP).unwrap(),
             Some(GroupSendBlock::Left)
         );
+    }
+
+    fn page_ids(page: &ChatMessagePage) -> Vec<&str> {
+        page.messages
+            .iter()
+            .map(|m| m.message_id.as_str())
+            .collect()
+    }
+
+    /// Ten messages m1…m10, one per second from t=1000.
+    fn store_ten_messages(archive: &Archive) {
+        let rows: Vec<_> = (1..=10)
+            .map(|i| message(&format!("m{i}"), i * 1_000, MessageOrigin::History))
+            .collect();
+        archive.insert_chat_messages("work", &rows).unwrap();
+    }
+
+    #[test]
+    fn test_pages_report_more_on_both_sides() {
+        let archive = Archive::in_memory().unwrap();
+        store_ten_messages(&archive);
+        let list = |before, after, limit| {
+            archive
+                .list_chat_messages("work", GROUP, before, after, limit)
+                .unwrap()
+        };
+
+        let latest = list(None, None, 3);
+        assert_eq!(page_ids(&latest), ["m10", "m9", "m8"]);
+        assert!(latest.has_more_before && latest.has_more && !latest.has_more_after);
+        assert_eq!(latest.anchor_id, None);
+
+        let older = list(Some(4_000), None, 2);
+        assert_eq!(page_ids(&older), ["m3", "m2"]);
+        assert!(older.has_more_before && older.has_more_after);
+
+        // `after` pages hold the oldest messages newer than it, so paging forward misses none.
+        let first = list(None, Some(0), 3);
+        assert_eq!(page_ids(&first), ["m3", "m2", "m1"]);
+        assert!(!first.has_more_before && !first.has_more && first.has_more_after);
+        let mut seen = Vec::new();
+        let mut after = 0;
+        loop {
+            let page = list(None, Some(after), 3);
+            seen.extend(page_ids(&page).into_iter().rev().map(str::to_string));
+            if !page.has_more_after {
+                break;
+            }
+            after = page.messages[0].timestamp_ms;
+        }
+        let all: Vec<String> = (1..=10).map(|i| format!("m{i}")).collect();
+        assert_eq!(seen, all);
+
+        let between = list(Some(8_000), Some(2_000), 2);
+        assert_eq!(page_ids(&between), ["m4", "m3"]);
+        assert!(between.has_more_before && between.has_more_after);
+
+        // An empty page tells what lies beyond the bounds it was asked for.
+        let past_newest = list(None, Some(10_000), 5);
+        assert!(past_newest.messages.is_empty());
+        assert!(past_newest.has_more_before && !past_newest.has_more_after);
+        let before_oldest = list(Some(1_000), None, 5);
+        assert!(before_oldest.messages.is_empty());
+        assert!(!before_oldest.has_more_before && before_oldest.has_more_after);
+    }
+
+    #[test]
+    fn test_pages_around_a_message() {
+        let archive = Archive::in_memory().unwrap();
+        store_ten_messages(&archive);
+        let around = |anchor, limit| {
+            archive
+                .list_chat_messages_around("work", GROUP, anchor, limit)
+                .unwrap()
+        };
+        let row_id = |page: &ChatMessagePage, id: &str| {
+            page.messages
+                .iter()
+                .find(|m| m.message_id == id)
+                .map(|m| m.id)
+        };
+
+        let middle = around(MessageAround::MessageId("m5"), 4);
+        assert_eq!(page_ids(&middle), ["m7", "m6", "m5", "m4"]);
+        assert_eq!(middle.anchor_id, row_id(&middle, "m5"));
+        assert!(middle.has_more_before && middle.has_more && middle.has_more_after);
+        let odd = around(MessageAround::MessageId("m5"), 3);
+        assert_eq!(page_ids(&odd), ["m6", "m5", "m4"]);
+
+        // At either end of the chat, the other side fills the page.
+        let newest = around(MessageAround::MessageId("m10"), 4);
+        assert_eq!(page_ids(&newest), ["m10", "m9", "m8", "m7"]);
+        assert!(newest.has_more_before && !newest.has_more_after);
+        let oldest = around(MessageAround::MessageId("m1"), 4);
+        assert_eq!(page_ids(&oldest), ["m4", "m3", "m2", "m1"]);
+        assert!(!oldest.has_more_before && !oldest.has_more && oldest.has_more_after);
+        assert_eq!(oldest.anchor_id, row_id(&oldest, "m1"));
+
+        // By time: the last message at or before it, else the first one after it.
+        let at = around(MessageAround::Time(5_500), 3);
+        assert_eq!(page_ids(&at), ["m6", "m5", "m4"]);
+        assert_eq!(at.anchor_id, row_id(&at, "m5"));
+        let early = around(MessageAround::Time(10), 2);
+        assert_eq!(page_ids(&early), ["m2", "m1"]);
+        assert_eq!(early.anchor_id, row_id(&early, "m1"));
+        let late = around(MessageAround::Time(99_000), 2);
+        assert_eq!(page_ids(&late), ["m10", "m9"]);
+        assert_eq!(late.anchor_id, row_id(&late, "m10"));
+
+        let err = archive
+            .list_chat_messages_around("work", GROUP, MessageAround::MessageId("nope"), 4)
+            .unwrap_err();
+        assert!(matches!(
+            err.downcast_ref::<ArchiveError>(),
+            Some(ArchiveError::NotFound(_))
+        ));
+        assert_eq!(err.to_string(), "Message not found");
+        let empty = archive
+            .list_chat_messages_around(
+                "work",
+                "120363000000000009@g.us",
+                MessageAround::Time(5_000),
+                4,
+            )
+            .unwrap();
+        assert!(empty.messages.is_empty());
+        assert!(!empty.has_more_before && !empty.has_more_after);
+        assert_eq!(empty.anchor_id, None);
+    }
+
+    #[test]
+    fn test_pages_keep_same_time_messages_together() {
+        let archive = Archive::in_memory().unwrap();
+        // m2, m3 and m4 share t=2000.
+        let rows: Vec<_> = [
+            ("m1", 1_000),
+            ("m2", 2_000),
+            ("m3", 2_000),
+            ("m4", 2_000),
+            ("m5", 3_000),
+        ]
+        .into_iter()
+        .map(|(id, ts)| message(id, ts, MessageOrigin::History))
+        .collect();
+        archive.insert_chat_messages("work", &rows).unwrap();
+
+        let forward = archive
+            .list_chat_messages("work", GROUP, None, Some(1_000), 1)
+            .unwrap();
+        assert_eq!(page_ids(&forward), ["m4", "m3", "m2"]);
+        assert!(forward.has_more_before && forward.has_more_after);
+
+        let around = archive
+            .list_chat_messages_around("work", GROUP, MessageAround::MessageId("m3"), 1)
+            .unwrap();
+        assert_eq!(page_ids(&around), ["m4", "m3", "m2"]);
+        assert!(around.has_more_before && around.has_more_after);
+    }
+
+    #[test]
+    fn test_page_queries_walk_the_page_index() {
+        let archive = Archive::in_memory().unwrap();
+        let conn = archive.conn.lock().unwrap();
+        let one = 1_i64;
+        for (filter, arg_count, oldest_first) in [
+            ("", 0, false),
+            (OLDER_THAN, 1, false),
+            (AT_OR_OLDER_THAN, 1, false),
+            (NEWER_THAN, 1, true),
+            (BETWEEN, 2, true),
+            (SAME_TIME_OLDER, 2, false),
+            (SAME_TIME_NEWER, 2, true),
+        ] {
+            let sql = format!(
+                "EXPLAIN QUERY PLAN {}",
+                fetch_sql(filter, oldest_first, arg_count)
+            );
+            let mut values: Vec<&dyn ToSql> = vec![&"work", &GROUP];
+            values.extend(std::iter::repeat_n(&one as &dyn ToSql, arg_count + 1));
+            let plan = conn
+                .prepare(&sql)
+                .unwrap()
+                .query_map(values.as_slice(), |r| r.get::<_, String>(3))
+                .unwrap()
+                .collect::<rusqlite::Result<Vec<_>>>()
+                .unwrap()
+                .join("\n");
+            assert!(plan.contains("idx_chat_messages_page"), "{filter}: {plan}");
+            assert!(!plan.contains("TEMP B-TREE"), "{filter}: {plan}");
+        }
+    }
+
+    #[test]
+    fn test_migration_moves_raw_out_of_chat_messages() {
+        // The message table as archives stored it before `chat_message_raw`.
+        let conn = rusqlite::Connection::open_in_memory().unwrap();
+        conn.execute_batch(
+            "PRAGMA foreign_keys = ON;
+             CREATE TABLE chat_messages (
+                id            INTEGER PRIMARY KEY AUTOINCREMENT,
+                account_id    TEXT NOT NULL,
+                chat_jid      TEXT NOT NULL,
+                message_id    TEXT NOT NULL,
+                sender_jid    TEXT,
+                push_name     TEXT,
+                from_me       INTEGER NOT NULL,
+                timestamp_ms  INTEGER NOT NULL,
+                kind          TEXT NOT NULL,
+                body          TEXT,
+                file_name     TEXT,
+                mime_type     TEXT,
+                thumbnail     BLOB,
+                quoted_id     TEXT,
+                quoted_sender TEXT,
+                quoted_body   TEXT,
+                raw           BLOB,
+                origin        TEXT NOT NULL CHECK (origin IN ('live','history','sent')),
+                UNIQUE (account_id, chat_jid, message_id)
+             );
+             CREATE INDEX idx_chat_messages_chat_ts
+                ON chat_messages (account_id, chat_jid, timestamp_ms DESC);",
+        )
+        .unwrap();
+        let insert = "INSERT INTO chat_messages
+                (account_id, chat_jid, message_id, from_me, timestamp_ms, kind, body, raw, origin)
+             VALUES ('work', ?1, ?2, 0, ?3, 'text', ?4, ?5, 'live')";
+        let card = "see https://example.com/a";
+        conn.execute(
+            insert,
+            params![
+                GROUP,
+                "CARD",
+                2_000,
+                card,
+                text_with_link(card, Some("Example"))
+            ],
+        )
+        .unwrap();
+        conn.execute(
+            insert,
+            params![GROUP, "PLAIN", 1_000, "plain words", None::<Vec<u8>>],
+        )
+        .unwrap();
+
+        conn.execute_batch(crate::archive::SCHEMA).unwrap();
+        migrate_chat_messages(&conn).unwrap();
+        // Opening the archive again finds nothing left to do.
+        migrate_chat_messages(&conn).unwrap();
+
+        let names = |sql: &str| -> Vec<String> {
+            conn.prepare(sql)
+                .unwrap()
+                .query_map([], |r| r.get(0))
+                .unwrap()
+                .collect::<rusqlite::Result<_>>()
+                .unwrap()
+        };
+        let columns = names("SELECT name FROM pragma_table_info('chat_messages')");
+        assert!(!columns.iter().any(|c| c == "raw"), "{columns:?}");
+        let indexes = names(
+            "SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = 'chat_messages'",
+        );
+        assert!(indexes.iter().any(|i| i == "idx_chat_messages_page"));
+        assert!(!indexes.iter().any(|i| i == "idx_chat_messages_chat_ts"));
+
+        let archive = Archive {
+            conn: std::sync::Arc::new(std::sync::Mutex::new(conn)),
+        };
+        assert_eq!(count(&archive, "chat_message_raw"), 1);
+        let page = archive
+            .list_chat_messages("work", GROUP, None, None, 50)
+            .unwrap();
+        assert_eq!(page_ids(&page), ["CARD", "PLAIN"]);
+        let title = page.messages[0]
+            .link
+            .as_ref()
+            .and_then(|l| l.title.as_deref());
+        assert_eq!(title, Some("Example"));
+        let media = archive
+            .chat_message_media("work", GROUP, "CARD")
+            .unwrap()
+            .unwrap();
+        assert!(media.raw.is_some());
+
+        // Messages stored before the migration are searchable.
+        archive
+            .sync_group_chat_overviews("work", &[overview(GROUP, "Family")], 1)
+            .unwrap();
+        let hits = archive
+            .search_chat_messages("plain", None, None, None, 10, 0)
+            .unwrap()
+            .hits;
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].message_id, "PLAIN");
+
+        // Deleting a message deletes its stored protobuf.
+        archive
+            .conn
+            .lock()
+            .unwrap()
+            .execute("DELETE FROM chat_messages WHERE message_id = 'CARD'", [])
+            .unwrap();
+        assert_eq!(count(&archive, "chat_message_raw"), 0);
     }
 }

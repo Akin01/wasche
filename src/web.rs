@@ -10,7 +10,7 @@ use tokio_util::sync::CancellationToken;
 use tracing::{error, info};
 
 use crate::account::AccountManager;
-use crate::archive::{ChatKind, chat_kind};
+use crate::archive::{ChatKind, MessageAround, chat_kind};
 use crate::sidecar::SidecarHandle;
 
 /// ffmpeg filter for standard-quality (non-HD) video trims: the short side is capped at
@@ -2838,8 +2838,8 @@ impl WebDashboard {
 type ApiResponse = (&'static str, &'static str, Vec<u8>);
 
 impl WebDashboard {
-    /// `/api/chats[/:account_id/:jid[/messages[/:message_id/(media|preview)] | /history/sync |
-    /// /avatar | /avatar-image]]` for group (`…@g.us`) and personal chats.
+    /// `/api/chats[/search | /:account_id/:jid[/messages[/:message_id/(media|preview)] |
+    /// /history/sync | /avatar | /avatar-image]]` for group (`…@g.us`) and personal chats.
     async fn route_chats(
         &self,
         method: &str,
@@ -2855,6 +2855,14 @@ impl WebDashboard {
             .collect();
         let refresh = query_param(uri, &["refresh"])
             .is_some_and(|v| v == "1" || v.eq_ignore_ascii_case("true"));
+        if let [only] = segments.as_slice()
+            && only == "search"
+        {
+            if method != "GET" {
+                return error_response("405 Method Not Allowed", "Method not allowed");
+            }
+            return self.search_chat_messages(uri).await;
+        }
         let [account_id, jid, tail @ ..] = segments.as_slice() else {
             if !segments.is_empty() {
                 return error_response("404 Not Found", "Not Found");
@@ -2862,17 +2870,9 @@ impl WebDashboard {
             if method != "GET" {
                 return error_response("405 Method Not Allowed", "Method not allowed");
             }
-            let kind = match query_param(uri, &["kind"]).filter(|k| !k.trim().is_empty()) {
-                None => None,
-                Some(raw) => match ChatKind::parse(&raw) {
-                    Some(kind) => Some(kind),
-                    None => {
-                        return error_response(
-                            "400 Bad Request",
-                            "kind must be 'group' or 'personal'",
-                        );
-                    }
-                },
+            let kind = match chat_kind_param(uri) {
+                Ok(kind) => kind,
+                Err(response) => return response,
             };
             let account_id = query_param(uri, &["account_id", "account"]);
             let query = query_param(uri, &["query", "q"]);
@@ -2925,9 +2925,17 @@ impl WebDashboard {
                     Some(raw) if !raw.trim().is_empty() => raw.trim().parse::<i64>().map(Some),
                     _ => Ok(None),
                 };
-                let (Ok(before), Ok(after)) = (bound("before"), bound("after")) else {
-                    return error_response("400 Bad Request", "Invalid before/after timestamp");
+                let (Ok(before), Ok(after), Ok(around_ms)) =
+                    (bound("before"), bound("after"), bound("around_ms"))
+                else {
+                    return error_response(
+                        "400 Bad Request",
+                        "Invalid before, after or around_ms timestamp",
+                    );
                 };
+                let around_id = query_param(uri, &["around"])
+                    .map(|id| id.trim().to_string())
+                    .filter(|id| !id.is_empty());
                 let limit = match query_param(uri, &["limit"]) {
                     Some(raw) if !raw.trim().is_empty() => match raw.trim().parse::<usize>() {
                         Ok(limit) => limit.clamp(1, 200),
@@ -2935,11 +2943,31 @@ impl WebDashboard {
                     },
                     _ => 50,
                 };
-                match self
-                    .sidecar
-                    .archive()
-                    .list_chat_messages(account_id, jid, before, after, limit)
-                {
+                let around = match (around_id.as_deref(), around_ms) {
+                    (Some(_), Some(_)) => {
+                        return error_response(
+                            "400 Bad Request",
+                            "Use either around or around_ms, not both",
+                        );
+                    }
+                    (Some(id), None) => Some(MessageAround::MessageId(id)),
+                    (None, Some(ms)) => Some(MessageAround::Time(ms)),
+                    (None, None) => None,
+                };
+                let archive = self.sidecar.archive();
+                let page = match around {
+                    Some(_) if before.is_some() || after.is_some() => {
+                        return error_response(
+                            "400 Bad Request",
+                            "around and around_ms cannot be combined with before or after",
+                        );
+                    }
+                    Some(around) => {
+                        archive.list_chat_messages_around(account_id, jid, around, limit)
+                    }
+                    None => archive.list_chat_messages(account_id, jid, before, after, limit),
+                };
+                match page {
                     Ok(page) => json_response("200 OK", &serde_json::json!(page)),
                     Err(e) => archive_error_response(e),
                 }
@@ -3206,6 +3234,50 @@ impl WebDashboard {
         }
     }
 
+    /// `GET /api/chats/search?q=…[&account_id=…&kind=…&jid=…&limit=…&offset=…]`: full-text
+    /// search over stored messages, best match first.
+    async fn search_chat_messages(&self, uri: &str) -> ApiResponse {
+        let kind = match chat_kind_param(uri) {
+            Ok(kind) => kind,
+            Err(response) => return response,
+        };
+        let number = |name: &str, default: usize| match query_param(uri, &[name]) {
+            Some(raw) if !raw.trim().is_empty() => raw.trim().parse::<usize>().ok(),
+            _ => Some(default),
+        };
+        let (Some(limit), Some(offset)) = (number("limit", 30), number("offset", 0)) else {
+            return error_response("400 Bad Request", "Invalid limit or offset");
+        };
+        let account_id = query_param(uri, &["account_id", "account"])
+            .map(|a| a.trim().to_string())
+            .filter(|a| !a.is_empty() && a != "all");
+        let jid = query_param(uri, &["jid"])
+            .map(|j| j.trim().to_string())
+            .filter(|j| !j.is_empty());
+        // A LID chat already merged into the person's phone-number chat lives under that.
+        let jid = match (&account_id, jid) {
+            (Some(account_id), Some(jid)) => Some(
+                self.account_manager
+                    .resolve_chat_jid(account_id, &jid)
+                    .await
+                    .unwrap_or(jid),
+            ),
+            (_, jid) => jid,
+        };
+        let query = query_param(uri, &["q"]).unwrap_or_default();
+        match self.sidecar.archive().search_chat_messages(
+            &query,
+            account_id.as_deref(),
+            kind,
+            jid.as_deref(),
+            limit.clamp(1, 100),
+            offset,
+        ) {
+            Ok(page) => json_response("200 OK", &serde_json::json!(page)),
+            Err(e) => archive_error_response(e),
+        }
+    }
+
     /// `POST|PUT /api/campaigns/:id/recipients`: explicit recipients and/or a whole contact group.
     async fn add_campaign_recipients_api(
         &self,
@@ -3377,6 +3449,16 @@ fn static_mime(mime: &str) -> &'static str {
 fn request_json(request_str: &str) -> Option<serde_json::Value> {
     let (_, body) = request_str.split_once("\r\n\r\n")?;
     serde_json::from_str(body.trim_end_matches('\0')).ok()
+}
+
+/// The optional `kind` query parameter (`group` or `personal`); a 400 response for others.
+fn chat_kind_param(uri: &str) -> Result<Option<ChatKind>, ApiResponse> {
+    match query_param(uri, &["kind"]).filter(|k| !k.trim().is_empty()) {
+        None => Ok(None),
+        Some(raw) => ChatKind::parse(&raw)
+            .map(Some)
+            .ok_or_else(|| error_response("400 Bad Request", "kind must be 'group' or 'personal'")),
+    }
 }
 
 /// First query-string value among `names`, percent-decoded.
@@ -3992,6 +4074,76 @@ mod tests {
         assert_eq!(newer["messages"].as_array().unwrap().len(), 1);
         let (status, _) = call(&web, "GET", &format!("{base}/messages?limit=x"), None).await;
         assert_eq!(status, "400 Bad Request");
+        assert!(!page.as_object().unwrap().contains_key("anchor_id"));
+
+        let (status, around) = call(
+            &web,
+            "GET",
+            &format!("{base}/messages?around=m1&limit=1"),
+            None,
+        )
+        .await;
+        assert_eq!(status, "200 OK", "{around}");
+        assert_eq!(around["messages"][0]["message_id"], "m1");
+        assert_eq!(around["anchor_id"], around["messages"][0]["id"]);
+        assert_eq!(around["has_more_before"], false);
+        assert_eq!(around["has_more_after"], true);
+        let (_, by_time) = call(
+            &web,
+            "GET",
+            &format!("{base}/messages?around_ms=1500&limit=2"),
+            None,
+        )
+        .await;
+        assert_eq!(by_time["messages"][0]["message_id"], "m2");
+        assert_eq!(by_time["anchor_id"], by_time["messages"][1]["id"]);
+        let (status, missing) =
+            call(&web, "GET", &format!("{base}/messages?around=nope"), None).await;
+        assert_eq!(status, "404 Not Found");
+        assert_eq!(missing["error"], "Message not found");
+        for query in [
+            "around=m1&before=2000",
+            "around=m1&around_ms=1",
+            "around_ms=x",
+        ] {
+            let (status, _) = call(&web, "GET", &format!("{base}/messages?{query}"), None).await;
+            assert_eq!(status, "400 Bad Request", "{query}");
+        }
+
+        let (status, found) = call(&web, "GET", "/api/chats/search?q=hello+m1", None).await;
+        assert_eq!(status, "200 OK", "{found}");
+        assert_eq!(found["has_more"], false);
+        let hit = &found["hits"][0];
+        assert_eq!(hit["message_id"], "m1");
+        assert_eq!(hit["account_id"], "work");
+        assert_eq!(hit["chat_jid"], jid);
+        assert_eq!(hit["chat_kind"], "group");
+        assert_eq!(hit["chat_title"], "Family");
+        assert_eq!(hit["sender_name"], "Budi");
+        assert_eq!(hit["snippet"], "\u{2}hello\u{3} \u{2}m1\u{3}");
+        let (_, paged) = call(&web, "GET", "/api/chats/search?q=hello&limit=1", None).await;
+        assert_eq!(paged["hits"].as_array().unwrap().len(), 1);
+        assert_eq!(paged["has_more"], true);
+        let in_chat = format!(
+            "/api/chats/search?q=hello&account_id=work&jid={}",
+            percent_encode_str(jid)
+        );
+        let (_, scoped) = call(&web, "GET", &in_chat, None).await;
+        assert_eq!(scoped["hits"].as_array().unwrap().len(), 2);
+        let (_, personal) =
+            call(&web, "GET", "/api/chats/search?q=hello&kind=personal", None).await;
+        assert_eq!(personal["hits"], json!([]));
+        for uri in [
+            "/api/chats/search",
+            "/api/chats/search?q=h",
+            "/api/chats/search?q=hello&kind=channel",
+            "/api/chats/search?q=hello&limit=x",
+        ] {
+            let (status, _) = call(&web, "GET", uri, None).await;
+            assert_eq!(status, "400 Bad Request", "{uri}");
+        }
+        let (status, _) = call(&web, "POST", "/api/chats/search?q=hello", None).await;
+        assert_eq!(status, "405 Method Not Allowed");
 
         let sync = format!("{base}/history/sync");
         let (status, res) = call(&web, "POST", &sync, Some(json!({ "count": 10 }))).await;

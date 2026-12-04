@@ -6,7 +6,10 @@ use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
 use crate::account::AccountManager;
-use crate::archive::{ContactGroup, ContactImportEntry, InvalidPhoneEntry, NewRecipient};
+use crate::archive::{
+    ChatKind, ContactGroup, ContactImportEntry, InvalidPhoneEntry, MessageAround, NewRecipient,
+    SNIPPET_MATCH_END, SNIPPET_MATCH_START,
+};
 use crate::import::{ColumnOverrides, ParsedSheet};
 use crate::pacing::normalize_phone_number;
 use crate::sidecar::SidecarHandle;
@@ -836,6 +839,45 @@ pub struct GetChatMessagesParams {
     #[schemars(description = "Optional page size, 1-200 (default 50)")]
     #[serde(default)]
     pub limit: Option<usize>,
+    #[schemars(
+        description = "Optional message_id (from a page or a whatsapp_search_messages hit); returns the messages around it, about half older and half newer. Cannot be combined with before_ms or around_ms"
+    )]
+    #[serde(default)]
+    pub around_message_id: Option<String>,
+    #[schemars(
+        description = "Optional unix-millisecond time; returns the messages around the last one sent at or before it (else the first one after it). Cannot be combined with before_ms or around_message_id"
+    )]
+    #[serde(default)]
+    pub around_ms: Option<i64>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct SearchMessagesParams {
+    #[schemars(
+        description = "Words to find, at least 2 characters. Every word must match the start of a word in the message or file name, accents ignored: 'meet tom' finds 'Meeting tomorrow'"
+    )]
+    pub q: String,
+    #[schemars(
+        description = "Optional account ID; omit (or 'all') to search every account. With `chat`, defaults to the active account."
+    )]
+    #[serde(default)]
+    pub account_id: Option<String>,
+    #[schemars(
+        description = "Optional chat kind: 'group' for group chats, 'personal' for 1:1 chats; omit for both"
+    )]
+    #[serde(default)]
+    pub kind: Option<String>,
+    #[schemars(
+        description = "Optional chat JID from whatsapp_list_chats, or a phone number for a personal chat, to search that chat only"
+    )]
+    #[serde(default)]
+    pub chat: Option<String>,
+    #[schemars(description = "Optional page size, 1-100 (default 30)")]
+    #[serde(default)]
+    pub limit: Option<usize>,
+    #[schemars(description = "Optional number of hits to skip, for paging (default 0)")]
+    #[serde(default)]
+    pub offset: Option<usize>,
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
@@ -2862,28 +2904,15 @@ impl WascheMcpServer {
         Parameters(params): Parameters<ListChatsParams>,
     ) -> Result<String, String> {
         let refresh = params.refresh.unwrap_or(false);
-        let kind = match params
-            .kind
-            .as_deref()
-            .map(str::trim)
-            .filter(|k| !k.is_empty())
-        {
-            None => None,
-            Some(raw) => Some(
-                crate::archive::ChatKind::parse(raw)
-                    .ok_or_else(|| "kind must be 'group' or 'personal'".to_string())?,
-            ),
-        };
+        let kind = parse_chat_kind(params.kind.as_deref())?;
         if self.bridge_port.is_some() {
             let mut path = format!(
                 "/api/chats?account_id={}&query={}",
                 crate::web::percent_encode_str(params.account_id.as_deref().unwrap_or("")),
                 crate::web::percent_encode_str(params.query.as_deref().unwrap_or(""))
             );
-            match kind {
-                Some(crate::archive::ChatKind::Group) => path.push_str("&kind=group"),
-                Some(crate::archive::ChatKind::Personal) => path.push_str("&kind=personal"),
-                None => {}
+            if let Some(kind) = kind {
+                path.push_str(&format!("&kind={}", chat_kind_name(kind)));
             }
             if refresh {
                 path.push_str("&refresh=1");
@@ -2937,29 +2966,132 @@ impl WascheMcpServer {
     }
 
     #[tool(
-        description = "Read the locally stored history of a WhatsApp chat (group or personal), newest first. Page backwards with before_ms set to the oldest timestamp_ms of the previous page while `has_more` is true; use whatsapp_sync_chat_history to fetch older messages from the phone. `history_sync` reports the last phone request: `answered_at_ms` (null while the phone has not answered), `received` (new messages) and `status` (`more_available`: request again for older ones, `complete`, or `no_access`: the phone keeps the older messages to itself)."
+        description = "Read the locally stored history of a WhatsApp chat (group or personal), newest first. Page backwards with before_ms set to the oldest timestamp_ms of the previous page while `has_more_before` (same as `has_more`) is true; `has_more_after` tells whether newer messages exist. With around_message_id (e.g. a message_id from whatsapp_search_messages) or around_ms, returns the messages around that point, about half older and half newer, and `anchor_id` (the row `id` of the anchor message). Use whatsapp_sync_chat_history to fetch older messages from the phone. `history_sync` reports the last phone request: `answered_at_ms` (null while the phone has not answered), `received` (new messages) and `status` (`more_available`: request again for older ones, `complete`, or `no_access`: the phone keeps the older messages to itself)."
     )]
     pub async fn whatsapp_get_chat_messages(
         &self,
         Parameters(params): Parameters<GetChatMessagesParams>,
     ) -> Result<String, String> {
+        let around_id = params
+            .around_message_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|id| !id.is_empty());
+        let around = match (around_id, params.around_ms) {
+            (Some(_), Some(_)) => {
+                return Err("Use either around_message_id or around_ms, not both".to_string());
+            }
+            (Some(id), None) => Some(MessageAround::MessageId(id)),
+            (None, Some(ms)) => Some(MessageAround::Time(ms)),
+            (None, None) => None,
+        };
+        if around.is_some() && params.before_ms.is_some() {
+            return Err(
+                "around_message_id and around_ms cannot be combined with before_ms".to_string(),
+            );
+        }
         let account_id = self.chat_account(params.account_id.as_deref()).await?;
         let limit = params.limit.unwrap_or(50).clamp(1, 200);
         let chat = self.chat_jid(&account_id, &params.chat).await?;
         if self.bridge_port.is_some() {
             let mut path = format!("{}/messages?limit={limit}", chat_path(&account_id, &chat));
-            if let Some(before) = params.before_ms {
-                path.push_str(&format!("&before={before}"));
+            match around {
+                Some(MessageAround::MessageId(id)) => {
+                    path.push_str(&format!("&around={}", crate::web::percent_encode_str(id)))
+                }
+                Some(MessageAround::Time(ms)) => path.push_str(&format!("&around_ms={ms}")),
+                None => {
+                    if let Some(before) = params.before_ms {
+                        path.push_str(&format!("&before={before}"));
+                    }
+                }
             }
             return self.bridge_get(&path);
         }
-        let page = self
-            .sidecar
-            .as_ref()
-            .unwrap()
-            .archive()
-            .list_chat_messages(&account_id, &chat, params.before_ms, None, limit)
-            .map_err(|e| format!("Database error reading chat messages: {}", e))?;
+        let archive = self.sidecar.as_ref().unwrap().archive();
+        let page = match around {
+            Some(around) => archive.list_chat_messages_around(&account_id, &chat, around, limit),
+            None => archive.list_chat_messages(&account_id, &chat, params.before_ms, None, limit),
+        }
+        .map_err(|e| match e.downcast_ref::<crate::archive::ArchiveError>() {
+            Some(_) => e.to_string(),
+            None => format!("Database error reading chat messages: {e}"),
+        })?;
+        serde_json::to_string_pretty(&page).map_err(|e| e.to_string())
+    }
+
+    #[tool(
+        description = "Search the stored messages of the WhatsApp chats (group and personal) by text, best match first. Every word must match the start of a word in the message text or file name, accents ignored. Returns `hits`, each with `account_id`, `chat_jid`, `chat_kind`, `chat_title` (group subject or contact name), `message_id`, `row_id`, `timestamp_ms`, `from_me`, `sender_name` and `snippet`: the text around the match, matched words in **bold**, `…` where text was cut. `has_more` is true when more hits follow (page with `offset`). To read a hit in context, call whatsapp_get_chat_messages with `chat` = chat_jid and `around_message_id` = message_id."
+    )]
+    pub async fn whatsapp_search_messages(
+        &self,
+        Parameters(params): Parameters<SearchMessagesParams>,
+    ) -> Result<String, String> {
+        let kind = parse_chat_kind(params.kind.as_deref())?;
+        let limit = params.limit.unwrap_or(30).clamp(1, 100);
+        let offset = params.offset.unwrap_or(0);
+        let (account_id, chat) = match params.chat.as_deref().map(str::trim) {
+            Some(chat) if !chat.is_empty() => {
+                let account_id = self.chat_account(params.account_id.as_deref()).await?;
+                let chat = self.chat_jid(&account_id, chat).await?;
+                (Some(account_id), Some(chat))
+            }
+            _ => (
+                params
+                    .account_id
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|a| !a.is_empty() && *a != "all")
+                    .map(str::to_string),
+                None,
+            ),
+        };
+        let mut page: serde_json::Value = if self.bridge_port.is_some() {
+            let mut path = format!(
+                "/api/chats/search?q={}&limit={limit}&offset={offset}",
+                crate::web::percent_encode_str(&params.q)
+            );
+            if let Some(account_id) = &account_id {
+                path.push_str(&format!(
+                    "&account_id={}",
+                    crate::web::percent_encode_str(account_id)
+                ));
+            }
+            if let Some(kind) = kind {
+                path.push_str(&format!("&kind={}", chat_kind_name(kind)));
+            }
+            if let Some(chat) = &chat {
+                path.push_str(&format!("&jid={}", crate::web::percent_encode_str(chat)));
+            }
+            serde_json::from_str(&self.bridge_get(&path)?).map_err(|e| e.to_string())?
+        } else {
+            let page = self
+                .sidecar
+                .as_ref()
+                .unwrap()
+                .archive()
+                .search_chat_messages(
+                    &params.q,
+                    account_id.as_deref(),
+                    kind,
+                    chat.as_deref(),
+                    limit,
+                    offset,
+                )
+                .map_err(|e| e.to_string())?;
+            serde_json::to_value(page).map_err(|e| e.to_string())?
+        };
+        // Bold reads better in tool output than the dashboard's control-character markers.
+        if let Some(hits) = page.get_mut("hits").and_then(|h| h.as_array_mut()) {
+            for hit in hits {
+                let bold = hit["snippet"]
+                    .as_str()
+                    .map(|s| s.replace([SNIPPET_MATCH_START, SNIPPET_MATCH_END], "**"));
+                if let Some(bold) = bold {
+                    hit["snippet"] = bold.into();
+                }
+            }
+        }
         serde_json::to_string_pretty(&page).map_err(|e| e.to_string())
     }
 
@@ -2995,6 +3127,24 @@ impl WascheMcpServer {
             "anchor_timestamp_ms": anchor.timestamp_ms,
         }))
         .map_err(|e| e.to_string())
+    }
+}
+
+/// An optional chat kind argument: `group`, `personal`, or blank for both.
+fn parse_chat_kind(kind: Option<&str>) -> Result<Option<ChatKind>, String> {
+    match kind.map(str::trim).filter(|k| !k.is_empty()) {
+        None => Ok(None),
+        Some(raw) => ChatKind::parse(raw)
+            .map(Some)
+            .ok_or_else(|| "kind must be 'group' or 'personal'".to_string()),
+    }
+}
+
+/// The `kind` query value of a chat kind.
+fn chat_kind_name(kind: ChatKind) -> &'static str {
+    match kind {
+        ChatKind::Group => "group",
+        ChatKind::Personal => "personal",
     }
 }
 

@@ -13,13 +13,17 @@ use std::sync::{Arc, Mutex};
 use tracing::warn;
 
 mod group_chats;
+mod message_search;
 mod personal_chats;
 
 pub use group_chats::{
     ChatHistorySync, ChatKind, ChatMessage, ChatMessagePage, ChatMessageRow, GroupChat,
     GroupChatDetail, GroupChatHistoryInfo, GroupChatMetadata, GroupChatOverview,
-    GroupChatParticipant, GroupChatParticipantRow, GroupSendBlock, MessageAnchor, MessageOrigin,
-    ShownContent, StoredMedia, chat_kind, shown_content, shown_message,
+    GroupChatParticipant, GroupChatParticipantRow, GroupSendBlock, MessageAnchor, MessageAround,
+    MessageOrigin, ShownContent, StoredMedia, chat_kind, shown_content, shown_message,
+};
+pub use message_search::{
+    MessageSearchHit, MessageSearchPage, SNIPPET_MATCH_END, SNIPPET_MATCH_START,
 };
 pub use personal_chats::{
     ChatContactGroup, ChatDetail, ChatListItem, PersonalChat, PersonalChatDetail,
@@ -200,13 +204,20 @@ CREATE TABLE IF NOT EXISTS chat_messages (
     quoted_id     TEXT,
     quoted_sender TEXT,
     quoted_body   TEXT,
-    raw           BLOB,
     origin        TEXT NOT NULL CHECK (origin IN ('live','history','sent')),
     UNIQUE (account_id, chat_jid, message_id)
 );
 
-CREATE INDEX IF NOT EXISTS idx_chat_messages_chat_ts
-    ON chat_messages (account_id, chat_jid, timestamp_ms DESC);
+-- Pages walk a chat newest first by (timestamp_ms, id): this order needs no sort step.
+CREATE INDEX IF NOT EXISTS idx_chat_messages_page
+    ON chat_messages (account_id, chat_jid, timestamp_ms DESC, id DESC);
+
+-- The stored protobuf of a message (link previews, media keys), kept apart so page scans
+-- do not read it.
+CREATE TABLE IF NOT EXISTS chat_message_raw (
+    message_id INTEGER PRIMARY KEY REFERENCES chat_messages(id) ON DELETE CASCADE,
+    raw        BLOB NOT NULL
+);
 
 CREATE TABLE IF NOT EXISTS wa_personal_chats (
     account_id           TEXT NOT NULL,
@@ -517,6 +528,7 @@ impl Archive {
         )?;
 
         connection.execute_batch(SCHEMA)?;
+        group_chats::migrate_chat_messages(&connection)?;
         group_chats::reclassify_other_chat_messages(&connection)?;
 
         let _ = connection.execute(
@@ -623,6 +635,7 @@ impl Archive {
         let connection = Connection::open_in_memory()?;
         connection.execute_batch("PRAGMA foreign_keys = ON;")?;
         connection.execute_batch(SCHEMA)?;
+        group_chats::migrate_chat_messages(&connection)?;
         Ok(Self {
             conn: Arc::new(Mutex::new(connection)),
         })
