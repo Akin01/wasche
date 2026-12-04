@@ -3,7 +3,9 @@ import {
   createMemo,
   createSignal,
   createUniqueId,
+  flush,
   For,
+  onSettled,
   Show,
   type Component
 } from 'solid-js';
@@ -102,6 +104,21 @@ function chatMatches(c: Chat, q: string, digits: string): boolean {
     (digits.length > 0 && (c.phone_number || '').replace(/\D/g, '').includes(digits))
   );
 }
+
+/** Last row (of the first `count`) that starts at or above `y`; `starts` is ascending. */
+function rowAt(starts: Float64Array, count: number, y: number): number {
+  let lo = 0;
+  let hi = count - 1;
+  while (lo < hi) {
+    const mid = (lo + hi + 1) >> 1;
+    if (starts[mid] <= y) lo = mid;
+    else hi = mid - 1;
+  }
+  return lo;
+}
+
+/** Rows kept rendered past each edge of the scroller, so a fast scroll does not show a gap. */
+const OVERSCAN = 10;
 
 const ROW_CLASS =
   'w-full flex items-center gap-2 h-10 min-[901px]:h-8 pr-2 rounded-lg text-[13px] min-[901px]:text-xs text-left cursor-pointer outline-none transition-colors focus-visible:ring-2 focus-visible:ring-accent/70';
@@ -266,9 +283,45 @@ export default function ChatTree(props: {
   let filterInput: HTMLInputElement | undefined;
   let scroller: HTMLDivElement | undefined;
   /** The two lists share one scroller, so each tab's offset is kept and restored on a switch. */
-  const scrollByKind: Record<ChatKind, number> = { group: 0, personal: 0 };
+  const [scrollByKind, setScrollByKind] = createSignal<Record<ChatKind, number>>({
+    group: 0,
+    personal: 0
+  });
   createEffect(chatTab, (kind) => {
-    if (scroller) scroller.scrollTop = scrollByKind[kind];
+    if (scroller) scroller.scrollTop = scrollByKind()[kind];
+  });
+  /** Takes the scroller's offset into the open tab's slot, at most once a frame. */
+  let scrollFrame = 0;
+  const onScroll = () => {
+    scrollFrame ||= requestAnimationFrame(() => {
+      scrollFrame = 0;
+      if (scroller) {
+        const top = scroller.scrollTop;
+        setScrollByKind((prev) => ({ ...prev, [chatTab()]: top }));
+      }
+    });
+  };
+
+  // Only the rows in view are rendered. A row is `h-10` up to 900 px wide and `h-8` above, in
+  // rem, so its height and the 0.125rem gap between rows are read from the page, not assumed.
+  const [viewportH, setViewportH] = createSignal(window.innerHeight);
+  const [rowH, setRowH] = createSignal(matchMedia('(min-width: 901px)').matches ? 32 : 40);
+  const [rowGap, setRowGap] = createSignal(2);
+  const measure = () => {
+    if (!scroller) return;
+    setViewportH(scroller.clientHeight);
+    setRowGap(parseFloat(getComputedStyle(document.documentElement).fontSize) / 8);
+    const h = treeRef?.querySelector('[role="treeitem"]')?.getBoundingClientRect().height;
+    if (h) setRowH(h);
+  };
+  onSettled(() => {
+    if (!scroller) return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(scroller);
+    return () => {
+      observer.disconnect();
+      cancelAnimationFrame(scrollFrame);
+    };
   });
 
   const text = () => KIND_TEXT[chatTab()];
@@ -300,9 +353,15 @@ export default function ChatTree(props: {
     for (const id of ids) {
       const chats = byAccount.get(id) || [];
       const jids = new Set(chats.map((c) => c.jid));
+      const kidsOf = new Map<string, Chat[]>();
+      for (const c of chats) {
+        if (c.kind !== 'group' || !c.parent_jid) continue;
+        const list = kidsOf.get(c.parent_jid);
+        if (list) list.push(c);
+        else kidsOf.set(c.parent_jid, [c]);
+      }
       const isParent = (c: Chat) => c.kind === 'group' && c.is_parent;
-      const children = (parent: Chat) =>
-        chats.filter((c) => c.kind === 'group' && c.parent_jid === parent.jid);
+      const children = (parent: Chat) => kidsOf.get(parent.jid) || [];
       // Sub-groups whose community is not listed show at the top level.
       const top = chats.filter(
         (c) => c.kind !== 'group' || !c.parent_jid || !jids.has(c.parent_jid)
@@ -380,9 +439,39 @@ export default function ChatTree(props: {
     return out;
   });
 
-  /** Accounts without chats get a placeholder line (not a tree item). */
+  /** Accounts without chats get a placeholder line (not a tree item) one row tall. */
   const emptyAccount = (r: Row) =>
     r.account && r.account.count === 0 && !query().trim() && isOpen(r.key);
+
+  const indexByKey = createMemo(() => new Map(visibleRows().map((r, i) => [r.key, i])));
+
+  /** Top of each visible row in the tree, plus the end of the last one. */
+  const layout = createMemo(() => {
+    const rows = visibleRows();
+    const h = rowH();
+    const gap = rowGap();
+    const starts = new Float64Array(rows.length + 1);
+    for (let i = 0; i < rows.length; i++) {
+      starts[i + 1] = starts[i] + (emptyAccount(rows[i]) ? 2 * h : h) + gap;
+    }
+    return { starts, height: rows.length ? starts[rows.length] - gap : 0 };
+  });
+
+  /** Rows in view, with overscan. The tree is the scroller's first child, so offsets match. */
+  const range = createMemo(
+    () => {
+      const count = visibleRows().length;
+      if (!count) return { start: 0, end: 0 };
+      const { starts, height } = layout();
+      const vh = viewportH();
+      const top = Math.max(0, Math.min(scrollByKind()[chatTab()], height - vh));
+      return {
+        start: Math.max(0, rowAt(starts, count, top) - OVERSCAN),
+        end: Math.min(count, rowAt(starts, count, top + vh) + 1 + OVERSCAN)
+      };
+    },
+    { equals: (a, b) => a.start === b.start && a.end === b.end }
+  );
 
   const selectedKey = () => {
     const sel = focusedChat();
@@ -390,13 +479,67 @@ export default function ChatTree(props: {
   };
 
   /** The one item reachable with Tab: the last focused item, else the selection, else the first. */
-  const tabStop = () => {
-    const keys = visibleRows().map((r) => r.key);
+  const tabStop = createMemo(() => {
+    const index = indexByKey();
     const key = focusKey();
-    if (key && keys.includes(key)) return key;
+    if (key && index.has(key)) return key;
     const sel = selectedKey();
-    return sel && keys.includes(sel) ? sel : keys[0];
+    return sel && index.has(sel) ? sel : visibleRows()[0]?.key;
+  });
+
+  /** The rows in view, plus the Tab stop wherever it is, so Tab and the focused row stay put. */
+  const renderedRows = createMemo(() => {
+    const rows = visibleRows();
+    const { start, end } = range();
+    const out = rows.slice(start, end);
+    const stopKey = tabStop();
+    const stop = stopKey ? indexByKey().get(stopKey) : undefined;
+    if (stop !== undefined && stop < start) out.unshift(rows[stop]);
+    else if (stop !== undefined && stop >= end) out.push(rows[stop]);
+    return out;
+  });
+
+  /** Measures once rows first show: the guessed row height may not match the page's rem. */
+  createEffect(
+    () => visibleRows().length > 0,
+    (shown) => {
+      if (shown) measure();
+    }
+  );
+
+  /** Scrolls the least distance that shows row `i` whole. */
+  const revealRow = (i: number) => {
+    if (!scroller) return;
+    const top = layout().starts[i];
+    const bottom = top + rowH();
+    const view = scroller.scrollTop;
+    const next =
+      top < view
+        ? Math.floor(top)
+        : bottom > view + scroller.clientHeight
+          ? Math.ceil(bottom - scroller.clientHeight)
+          : view;
+    if (next === view) return;
+    scroller.scrollTop = next;
+    const applied = scroller.scrollTop;
+    setScrollByKind((prev) => ({ ...prev, [chatTab()]: applied }));
   };
+
+  /**
+   * A chat opened from elsewhere (a pin, a search hit, a link) scrolls into view when the tree
+   * shows its tab. A tab switch keeps that tab's own offset instead.
+   */
+  createEffect(
+    () => {
+      const key = selectedKey();
+      return { tab: chatTab(), key: key && indexByKey().has(key) ? key : null };
+    },
+    (now, before) => {
+      if (!now.key || (before && (before.tab !== now.tab || before.key === now.key))) return;
+      const i = indexByKey().get(now.key);
+      if (i !== undefined) revealRow(i);
+    }
+  );
 
   const toggle = (key: string, open?: boolean) => {
     const kind = chatTab();
@@ -409,9 +552,16 @@ export default function ChatTree(props: {
     } catch {}
   };
 
+  /** Focuses a row, rendering and scrolling to it first when it is out of view. */
   const focusItem = (key: string) => {
+    const i = indexByKey().get(key);
+    if (i === undefined) return;
     setFocusKey(key);
-    treeRef?.querySelector<HTMLElement>(`[data-key="${CSS.escape(key)}"]`)?.focus();
+    revealRow(i);
+    flush();
+    treeRef
+      ?.querySelector<HTMLElement>(`[data-key="${CSS.escape(key)}"]`)
+      ?.focus({ preventScroll: true });
   };
 
   /** Opens a chat row (in a new pane with `split`) or toggles a branch. */
@@ -427,13 +577,21 @@ export default function ChatTree(props: {
 
   const handleKeyDown = (e: KeyboardEvent, r: Row) => {
     const rows = visibleRows();
-    const idx = rows.findIndex((x) => x.key === r.key);
+    const idx = indexByKey().get(r.key) ?? 0;
+    // PageUp/PageDown move by the rows that fit in the scroller, less one kept for context.
+    const page = Math.max(1, Math.floor(viewportH() / (rowH() + rowGap())) - 1);
     switch (e.key) {
       case 'ArrowDown':
         if (idx < rows.length - 1) focusItem(rows[idx + 1].key);
         break;
       case 'ArrowUp':
         if (idx > 0) focusItem(rows[idx - 1].key);
+        break;
+      case 'PageDown':
+        focusItem(rows[Math.min(rows.length - 1, idx + page)].key);
+        break;
+      case 'PageUp':
+        focusItem(rows[Math.max(0, idx - page)].key);
         break;
       case 'Home':
         focusItem(rows[0].key);
@@ -541,7 +699,7 @@ export default function ChatTree(props: {
         <div
           ref={scroller}
           class="isolate flex-1 min-h-0 overflow-y-auto -mx-1 px-1"
-          onScroll={(e) => (scrollByKind[chatTab()] = e.currentTarget.scrollTop)}
+          onScroll={onScroll}
         >
           <Show
             when={chatsLoaded() || accounts().length > 0}
@@ -573,10 +731,16 @@ export default function ChatTree(props: {
                 </Show>
               }
             >
-              <ul ref={treeRef} role="tree" aria-label={text().tree} class="space-y-0.5">
+              <ul
+                ref={treeRef}
+                role="tree"
+                aria-label={text().tree}
+                class="relative"
+                style={{ height: `${layout().height}px` }}
+              >
                 {/* Keyed by row key: the rows are rebuilt whenever the polled lists change, and
                     an identity-keyed list would remount every row and reload its avatar. */}
-                <For each={visibleRows()} keyed={(r) => r.key}>
+                <For each={renderedRows()} keyed={(r) => r.key}>
                   {(row) => {
                     const selected = () => row().key === selectedKey();
                     const left = () => {
@@ -584,8 +748,9 @@ export default function ChatTree(props: {
                       return c?.kind === 'group' && !!c.left_at;
                     };
                     const offline = () => !!row().account && !row().account!.online;
+                    const top = () => layout().starts[indexByKey().get(row().key) ?? 0];
                     return (
-                      <li role="none">
+                      <li role="none" class="absolute inset-x-0" style={{ top: `${top()}px` }}>
                         <div
                           data-key={row().key}
                           draggable={row().chat ? 'true' : undefined}
@@ -615,6 +780,7 @@ export default function ChatTree(props: {
                           } ${left() ? 'opacity-55 text-text-muted!' : ''} ${offline() ? 'opacity-60 text-text-muted!' : ''}`}
                           onClick={(e) => activate(row(), wantsSplit(e))}
                           onKeyDown={(e) => handleKeyDown(e, row())}
+                          onFocusIn={() => setFocusKey(row().key)}
                         >
                           <Show when={row().expandable}>
                             <button
@@ -739,7 +905,10 @@ export default function ChatTree(props: {
                           </Show>
                         </div>
                         <Show when={emptyAccount(row())}>
-                          <p aria-hidden="true" class="pl-6 py-1.5 text-[11px] text-text-muted">
+                          <p
+                            aria-hidden="true"
+                            class="h-10 min-[901px]:h-8 flex items-center pl-6 text-[11px] text-text-muted"
+                          >
                             {row().account?.online ? text().noneOnline : text().noneOffline}
                           </p>
                         </Show>
