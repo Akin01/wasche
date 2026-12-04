@@ -23,27 +23,69 @@ pub enum MediaAssociation {
     HdVideo,
     /// The short video of a motion photo.
     MotionPhoto,
+    /// The video encoded with HEVC: another codec, not a better quality.
+    HevcVideo,
+    /// The video encoded with AV1: another codec, not a better quality.
+    Av1Video,
+    /// The HD file of a video, streamed while it uploads.
+    StreamedHdVideo,
+    /// The original-quality file of a video.
+    OriginalVideo,
+    /// The original-quality file of a photo.
+    OriginalImage,
 }
 
 impl MediaAssociation {
+    const ALL: [Self; 8] = [
+        Self::HdImage,
+        Self::HdVideo,
+        Self::MotionPhoto,
+        Self::HevcVideo,
+        Self::Av1Video,
+        Self::StreamedHdVideo,
+        Self::OriginalVideo,
+        Self::OriginalImage,
+    ];
+
     /// WhatsApp's `MessageAssociation.AssociationType` number, as stored.
     fn code(self) -> i64 {
         match self {
             Self::HdVideo => 5,
             Self::HdImage => 10,
             Self::MotionPhoto => 12,
+            Self::HevcVideo => 19,
+            Self::Av1Video => 21,
+            Self::StreamedHdVideo => 22,
+            Self::OriginalVideo => 23,
+            Self::OriginalImage => 24,
         }
+    }
+
+    /// A better-quality file of the parent's photo or video: the message shows as HD. The codes
+    /// [`HD_FLAG_SQL`] and [`HD_FILES_SQL`] name.
+    fn is_hd(self) -> bool {
+        matches!(
+            self,
+            Self::HdImage
+                | Self::HdVideo
+                | Self::StreamedHdVideo
+                | Self::OriginalVideo
+                | Self::OriginalImage
+        )
     }
 }
 
-/// Whether the stored message `m` has an HD file. 5 and 10 are the codes of
-/// [`MediaAssociation::HdVideo`] and [`MediaAssociation::HdImage`].
+/// Whether the stored message `m` has an HD file: one of the codes of the
+/// [`MediaAssociation::is_hd`] types.
 pub(super) const HD_FLAG_SQL: &str = "EXISTS (SELECT 1 FROM chat_message_children ch
-    WHERE ch.message_id = m.id AND ch.association IN (5, 10))";
+    WHERE ch.message_id = m.id AND ch.association IN (5, 10, 22, 23, 24))";
 
-/// Joins `hd`, the second message with the HD file of the stored message `m`, if it has one.
-pub(super) const HD_JOIN: &str = "LEFT JOIN chat_message_children hd
-    ON hd.message_id = m.id AND hd.association IN (5, 10)";
+/// The HD files (`child_id`, `raw`) of the stored message `?1`, best first: an original-quality
+/// photo before the HD one, and for videos the HD file, the streamed HD file, then the original.
+/// A photo only has photo files and a video only video files, so one order serves both.
+pub(super) const HD_FILES_SQL: &str = "SELECT child_id, raw FROM chat_message_children
+    WHERE message_id = ?1 AND association IN (5, 10, 22, 23, 24)
+    ORDER BY CASE association WHEN 24 THEN 0 WHEN 10 THEN 1 WHEN 5 THEN 2 WHEN 22 THEN 3 ELSE 4 END";
 
 /// A second message: it completes the message `parent_id` of its chat.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -52,10 +94,11 @@ pub struct ChildOf {
     pub parent_id: String,
 }
 
-/// The message `message` completes, when it is the second message of an HD photo or video or
-/// of a motion photo. Album items name their album the same way but are messages of their own.
+/// The message `message` completes, when it is the second message of a photo or video sent in
+/// HD, original quality or another codec, or of a motion photo. Album items name their album
+/// the same way but are messages of their own.
 pub fn media_child_of(message: &wa::Message) -> Option<ChildOf> {
-    use wa::message_association::AssociationType;
+    use wa::message_association::AssociationType as T;
     [message, message.get_base_message()]
         .into_iter()
         .find_map(|m| {
@@ -65,9 +108,14 @@ pub fn media_child_of(message: &wa::Message) -> Option<ChildOf> {
                 .message_association
                 .as_option()?;
             let association = match link.association_type? {
-                AssociationType::HD_IMAGE_DUAL_UPLOAD => MediaAssociation::HdImage,
-                AssociationType::HD_VIDEO_DUAL_UPLOAD => MediaAssociation::HdVideo,
-                AssociationType::MOTION_PHOTO => MediaAssociation::MotionPhoto,
+                T::HD_IMAGE_DUAL_UPLOAD => MediaAssociation::HdImage,
+                T::HD_VIDEO_DUAL_UPLOAD => MediaAssociation::HdVideo,
+                T::MOTION_PHOTO => MediaAssociation::MotionPhoto,
+                T::HEVC_VIDEO_DUAL_UPLOAD => MediaAssociation::HevcVideo,
+                T::AV1_VIDEO_DUAL_UPLOAD => MediaAssociation::Av1Video,
+                T::STREAMED_HD_VIDEO_DUAL_UPLOAD => MediaAssociation::StreamedHdVideo,
+                T::ORIGINAL_VIDEO_DUAL_UPLOAD => MediaAssociation::OriginalVideo,
+                T::ORIGINAL_IMAGE_DUAL_UPLOAD => MediaAssociation::OriginalImage,
                 _ => return None,
             };
             let parent_id = link
@@ -85,19 +133,21 @@ pub fn media_child_of(message: &wa::Message) -> Option<ChildOf> {
 
 /// The tables of second messages, created by [`migrate`].
 const SCHEMA: &str = "
--- Second messages stored with their parent row.
-CREATE TABLE chat_message_children (
+-- Second messages stored with their parent row; a parent can have one of each type.
+CREATE TABLE IF NOT EXISTS chat_message_children (
     message_id  INTEGER NOT NULL REFERENCES chat_messages(id) ON DELETE CASCADE, -- the parent
-    association INTEGER NOT NULL, -- MessageAssociation type: 5 HD video, 10 HD photo, 12 motion photo
+    -- MessageAssociation type: 5 HD video, 10 HD photo, 12 motion photo, 19 HEVC video,
+    -- 21 AV1 video, 22 streamed HD video, 23 original-quality video, 24 original-quality photo
+    association INTEGER NOT NULL,
     child_id    TEXT NOT NULL,    -- the second message's WhatsApp id
     raw         BLOB NOT NULL,    -- its encoded wa::Message
     PRIMARY KEY (message_id, association)
 );
-CREATE INDEX idx_chat_message_children_child ON chat_message_children (child_id);
+CREATE INDEX IF NOT EXISTS idx_chat_message_children_child ON chat_message_children (child_id);
 
 -- Second messages that arrived before their parent (history pages and the offline queue list
 -- the newer message first), stored with it when it arrives.
-CREATE TABLE chat_message_pending_children (
+CREATE TABLE IF NOT EXISTS chat_message_pending_children (
     account_id  TEXT NOT NULL,
     chat_jid    TEXT NOT NULL,
     parent_id   TEXT NOT NULL,
@@ -106,6 +156,13 @@ CREATE TABLE chat_message_pending_children (
     raw         BLOB NOT NULL,
     received_ms INTEGER NOT NULL,
     PRIMARY KEY (account_id, chat_jid, parent_id, association)
+);
+
+-- The sets of second-message types stored rows were merged for (codes, comma-separated): the
+-- scan runs again when a release adds a type.
+CREATE TABLE IF NOT EXISTS chat_message_children_scans (
+    codes      TEXT PRIMARY KEY,
+    scanned_ms INTEGER NOT NULL
 );";
 
 /// Stores the second message `child_id` of chat `chat_jid` (encoded as `raw`) with its parent
@@ -228,8 +285,8 @@ pub(super) fn adopt_stored_parents(
 }
 
 /// Stores a second message with its parent row, and moves its receipts to the parent (the
-/// parent's own receipt of a member wins). A parent gaining its HD file is marked changed, so
-/// `?changed_since` polls show its HD mark on a chat already open.
+/// parent's own receipt of a member wins). A parent gaining its first HD file is marked
+/// changed, so `?changed_since` polls show its HD mark on a chat already open.
 #[allow(clippy::too_many_arguments)]
 fn attach(
     conn: &Connection,
@@ -248,12 +305,18 @@ fn attach(
              ON CONFLICT DO NOTHING",
         )?
         .execute(params![parent_row, association, child_id, raw])?;
-    let hd = [MediaAssociation::HdImage, MediaAssociation::HdVideo]
+    let hd = MediaAssociation::ALL
         .iter()
-        .any(|a| a.code() == association);
+        .any(|a| a.is_hd() && a.code() == association);
     if added == 1 && hd {
-        conn.prepare_cached("UPDATE chat_messages SET status_ms = ?2 WHERE id = ?1")?
-            .execute(params![parent_row, now_ms()])?;
+        // The HD mark only changes with the first HD file.
+        let hd_files: i64 = conn
+            .prepare_cached(&format!("SELECT COUNT(*) FROM ({HD_FILES_SQL})"))?
+            .query_row([parent_row], |r| r.get(0))?;
+        if hd_files == 1 {
+            conn.prepare_cached("UPDATE chat_messages SET status_ms = ?2 WHERE id = ?1")?
+                .execute(params![parent_row, now_ms()])?;
+        }
     }
     conn.prepare_cached(
         "UPDATE OR IGNORE chat_message_receipts SET message_id = ?4
@@ -302,15 +365,21 @@ pub(super) fn parent_message_id(
     .map_err(Into::into)
 }
 
-/// Creates the tables of second messages and, that first time, merges the second messages an
-/// older archive stored as rows of their own into their parents, in one transaction: the
-/// parent takes the second message's protobuf, receipts, reactions and quotes, and the row goes
-/// with its search entry. A second message whose parent is not stored waits for it. The tables
-/// existing means this ran.
+/// Creates the tables of second messages and merges the second messages stored as rows of their
+/// own (by older versions, or before a type was known) into their parents, in one transaction:
+/// the parent takes the second message's protobuf, receipts, reactions and quotes, and the row
+/// goes with its search entry. A second message whose parent is not stored waits for it. The
+/// scan runs once per set of known types, recorded in `chat_message_children_scans`.
 pub(super) fn migrate(conn: &Connection) -> Result<()> {
+    conn.execute_batch(SCHEMA)?;
+    let codes = MediaAssociation::ALL
+        .iter()
+        .map(|a| a.code().to_string())
+        .collect::<Vec<_>>()
+        .join(",");
     let done: bool = conn.query_row(
-        "SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE name = 'chat_message_children')",
-        [],
+        "SELECT EXISTS (SELECT 1 FROM chat_message_children_scans WHERE codes = ?1)",
+        [&codes],
         |r| r.get(0),
     )?;
     if done {
@@ -318,7 +387,6 @@ pub(super) fn migrate(conn: &Connection) -> Result<()> {
     }
     let started = std::time::Instant::now();
     let tx = conn.unchecked_transaction()?;
-    tx.execute_batch(SCHEMA)?;
     // Second messages are photos and videos; reading only those keeps the scan short.
     let mut children = Vec::new();
     {
@@ -347,7 +415,7 @@ pub(super) fn migrate(conn: &Connection) -> Result<()> {
         }
     }
     let now = now_ms();
-    let mut merged = [0usize; 3];
+    let mut merged = MediaAssociation::ALL.map(|a| (a, 0usize));
     let mut waiting = 0;
     // Chats that got second messages, and personal chats that lost a row.
     let mut merged_in: HashSet<(&str, &str)> = HashSet::new();
@@ -355,11 +423,9 @@ pub(super) fn migrate(conn: &Connection) -> Result<()> {
     for (row, account_id, chat_jid, message_id, child, raw) in &children {
         tx.execute("DELETE FROM chat_messages WHERE id = ?1", [row])?;
         if store_child(&tx, account_id, chat_jid, message_id, child, raw, now)? {
-            merged[match child.association {
-                MediaAssociation::HdImage => 0,
-                MediaAssociation::HdVideo => 1,
-                MediaAssociation::MotionPhoto => 2,
-            }] += 1;
+            if let Some((_, n)) = merged.iter_mut().find(|(a, _)| *a == child.association) {
+                *n += 1;
+            }
             merged_in.insert((account_id, chat_jid));
         } else {
             waiting += 1;
@@ -382,12 +448,16 @@ pub(super) fn migrate(conn: &Connection) -> Result<()> {
             params![account_id, jid],
         )?;
     }
+    tx.execute(
+        "INSERT INTO chat_message_children_scans (codes, scanned_ms) VALUES (?1, ?2)",
+        params![codes, now],
+    )?;
     tx.commit()?;
     if !children.is_empty() {
-        let [photos, videos, motion] = merged;
+        let merged: Vec<_> = merged.iter().filter(|(_, n)| *n > 0).collect();
         info!(
-            "Archive: stored {} second messages with their photo or video ({photos} HD photos, \
-             {videos} HD videos, {motion} motion photos; {waiting} wait for theirs) in {} ms",
+            "Archive: stored {} second messages with their photo or video ({merged:?}; \
+             {waiting} wait for theirs) in {} ms",
             children.len(),
             started.elapsed().as_millis()
         );
@@ -560,15 +630,20 @@ mod tests {
             .collect()
     }
 
-    /// The direct path of the HD photo the media endpoint gets for `id`.
+    /// The direct path of the best HD photo the media endpoint gets for `id`.
     fn hd_path(archive: &Archive, chat: &str, id: &str) -> Option<String> {
-        let hd = archive.chat_message_media("work", chat, id).unwrap()?.hd?;
-        let message = codec::message_decode(&hd.raw).unwrap();
+        let media = archive.chat_message_media("work", chat, id).unwrap()?;
+        let message = codec::message_decode(&media.hd.first()?.raw).unwrap();
         shown_message(&message)
             .image_message
             .as_option()?
             .direct_path
             .clone()
+    }
+
+    /// The ids of the HD files of a stored message, best first.
+    fn hd_ids(media: &crate::archive::StoredMedia) -> Vec<&str> {
+        media.hd.iter().map(|hd| hd.message_id.as_str()).collect()
     }
 
     #[test]
@@ -596,10 +671,7 @@ mod tests {
             .chat_message_media("work", GROUP, "P")
             .unwrap()
             .unwrap();
-        assert_eq!(
-            media.hd.as_ref().map(|hd| hd.message_id.as_str()),
-            Some("C")
-        );
+        assert_eq!(hd_ids(&media), ["C"]);
         assert_eq!(hd_path(&archive, GROUP, "P").as_deref(), Some("/hd"));
         // The second message's id names the photo.
         assert_eq!(
@@ -767,13 +839,13 @@ mod tests {
             .chat_message_media("work", GROUP, "V")
             .unwrap()
             .unwrap();
-        assert_eq!(video.hd.map(|hd| hd.message_id), Some("VC".to_string()));
+        assert_eq!(hd_ids(&video), ["VC"]);
         // The motion video is kept with its photo, which the media endpoint still serves.
         let still = archive
             .chat_message_media("work", GROUP, "M")
             .unwrap()
             .unwrap();
-        assert_eq!((still.kind.as_str(), still.hd), ("image", None));
+        assert_eq!((still.kind.as_str(), hd_ids(&still)), ("image", Vec::new()));
         assert_eq!(count(&archive, "chat_message_children"), 2);
     }
 
@@ -854,7 +926,8 @@ mod tests {
         {
             let conn = archive.conn.lock().unwrap();
             conn.execute_batch(
-                "DROP TABLE chat_message_children; DROP TABLE chat_message_pending_children;",
+                "DROP TABLE chat_message_children; DROP TABLE chat_message_pending_children;
+                 DROP TABLE chat_message_children_scans;",
             )
             .unwrap();
             let mut insert = conn
@@ -977,5 +1050,197 @@ mod tests {
             .unwrap();
         assert_eq!(count(&archive, "chat_message_pending_children"), 0);
         assert_eq!(hd_path(&archive, GROUP, "GONE").as_deref(), Some("/hd"));
+    }
+
+    /// The second message of type `association` that completes `parent`.
+    fn second_of(
+        id: &str,
+        parent: &str,
+        ts: i64,
+        video: bool,
+        association: AssociationType,
+    ) -> ChatMessageRow {
+        let path = format!("/{id}");
+        row(
+            GROUP,
+            id,
+            ts,
+            false,
+            &second(media(video, "Clip", &path), association, parent),
+        )
+    }
+
+    #[test]
+    fn test_every_dual_upload_type_merges_with_its_own_hd_flag() {
+        let archive = archive();
+        let types = [
+            (AssociationType::HEVC_VIDEO_DUAL_UPLOAD, true, false),
+            (AssociationType::AV1_VIDEO_DUAL_UPLOAD, true, false),
+            (AssociationType::STREAMED_HD_VIDEO_DUAL_UPLOAD, true, true),
+            (AssociationType::ORIGINAL_VIDEO_DUAL_UPLOAD, true, true),
+            (AssociationType::ORIGINAL_IMAGE_DUAL_UPLOAD, false, true),
+        ];
+        let mut expected = Vec::new();
+        for (i, (association, video, hd)) in types.into_iter().enumerate() {
+            let ts = 1_000 * (i as i64 + 1);
+            let parent = |id: &str, ts| row(GROUP, id, ts, false, &media(video, "Clip", "/sd"));
+            // The parent first, then (another photo or video) its second message first.
+            let (p, q) = (format!("P{i}"), format!("Q{i}"));
+            archive
+                .insert_chat_messages("work", &[parent(&p, ts)])
+                .unwrap();
+            archive
+                .insert_chat_messages(
+                    "work",
+                    &[second_of(&format!("C{i}"), &p, ts + 1, video, association)],
+                )
+                .unwrap();
+            archive
+                .insert_chat_messages(
+                    "work",
+                    &[second_of(
+                        &format!("D{i}"),
+                        &q,
+                        ts + 501,
+                        video,
+                        association,
+                    )],
+                )
+                .unwrap();
+            archive
+                .insert_chat_messages("work", &[parent(&q, ts + 500)])
+                .unwrap();
+            expected.splice(0..0, [(q, hd), (p, hd)]);
+        }
+        assert_eq!(shown(&archive, GROUP), expected);
+        assert_eq!(count(&archive, "chat_message_pending_children"), 0);
+        assert_eq!(count(&archive, "chat_message_children"), 10);
+    }
+
+    #[test]
+    fn test_several_second_messages_make_one_message() {
+        let archive = archive();
+        archive
+            .insert_chat_messages(
+                "work",
+                &[row(GROUP, "V", 1_000, false, &media(true, "Clip", "/sd"))],
+            )
+            .unwrap();
+        let since = || {
+            archive
+                .list_chat_messages("work", GROUP, None, None, 50)
+                .unwrap()
+                .now_ms
+        };
+        let changes = |since| -> Vec<(String, bool)> {
+            archive
+                .list_chat_message_changes("work", GROUP, since)
+                .unwrap()
+                .messages
+                .into_iter()
+                .map(|m| (m.message_id, m.hd))
+                .collect()
+        };
+        let add = |id: &str, association| {
+            archive
+                .insert_chat_messages("work", &[second_of(id, "V", 1_100, true, association)])
+                .unwrap();
+        };
+        // Another codec is not a better quality: no HD mark, nothing to poll.
+        let before = since();
+        add("D19", AssociationType::HEVC_VIDEO_DUAL_UPLOAD);
+        add("D21", AssociationType::AV1_VIDEO_DUAL_UPLOAD);
+        assert!(changes(before).is_empty());
+        assert_eq!(shown(&archive, GROUP), [("V".to_string(), false)]);
+        // The first better file brings the HD mark; later ones change nothing shown.
+        add("D22", AssociationType::STREAMED_HD_VIDEO_DUAL_UPLOAD);
+        assert_eq!(changes(before), [("V".to_string(), true)]);
+        let later = since() + 1;
+        add("D23", AssociationType::ORIGINAL_VIDEO_DUAL_UPLOAD);
+        add("D5", AssociationType::HD_VIDEO_DUAL_UPLOAD);
+        assert!(changes(later).is_empty());
+
+        assert_eq!(shown(&archive, GROUP), [("V".to_string(), true)]);
+        assert_eq!(search(&archive, "clip"), ["V"]);
+        assert_eq!(changes(before), [("V".to_string(), true)]);
+        let video = archive
+            .chat_message_media("work", GROUP, "V")
+            .unwrap()
+            .unwrap();
+        assert_eq!(hd_ids(&video), ["D5", "D22", "D23"]);
+        assert_eq!(count(&archive, "chat_message_children"), 5);
+
+        // A photo: the original-quality file before the HD one, whatever came first.
+        archive
+            .insert_chat_messages(
+                "work",
+                &[
+                    photo(GROUP, "P", 2_000),
+                    hd_photo(GROUP, "C10", "P", 2_100),
+                    second_of(
+                        "C24",
+                        "P",
+                        2_200,
+                        false,
+                        AssociationType::ORIGINAL_IMAGE_DUAL_UPLOAD,
+                    ),
+                ],
+            )
+            .unwrap();
+        let photo = archive
+            .chat_message_media("work", GROUP, "P")
+            .unwrap()
+            .unwrap();
+        assert_eq!(hd_ids(&photo), ["C24", "C10"]);
+        assert_eq!(hd_path(&archive, GROUP, "P").as_deref(), Some("/C24"));
+    }
+
+    #[test]
+    fn test_types_added_later_merge_stored_rows_once() {
+        let video = row(GROUP, "V", 1_000, false, &media(true, "Clip", "/sd"));
+        let archive = archive_before_migration(&[
+            video,
+            second_of(
+                "D19",
+                "V",
+                1_100,
+                true,
+                AssociationType::HEVC_VIDEO_DUAL_UPLOAD,
+            ),
+            second_of(
+                "D23",
+                "V",
+                1_200,
+                true,
+                AssociationType::ORIGINAL_VIDEO_DUAL_UPLOAD,
+            ),
+            photo(GROUP, "P", 2_000),
+            second_of(
+                "C24",
+                "P",
+                2_100,
+                false,
+                AssociationType::ORIGINAL_IMAGE_DUAL_UPLOAD,
+            ),
+        ]);
+        // As a release that knew fewer types left it: its tables, but no scan for these types.
+        archive.conn.lock().unwrap().execute_batch(SCHEMA).unwrap();
+        assert_eq!(count(&archive, "chat_messages"), 5);
+
+        let migrate_again = || migrate(&archive.conn.lock().unwrap()).unwrap();
+        migrate_again();
+        assert_eq!(
+            shown(&archive, GROUP),
+            [("P".to_string(), true), ("V".to_string(), true)]
+        );
+        assert_eq!(search(&archive, "clip"), ["V"]);
+        assert_eq!(search(&archive, "beach"), ["P"]);
+        assert_eq!(count(&archive, "chat_message_children"), 3);
+        assert_eq!(count(&archive, "chat_message_children_scans"), 1);
+
+        migrate_again();
+        assert_eq!(count(&archive, "chat_messages"), 2);
+        assert_eq!(count(&archive, "chat_message_children"), 3);
+        assert_eq!(count(&archive, "chat_message_children_scans"), 1);
     }
 }

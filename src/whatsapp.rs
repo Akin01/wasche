@@ -1985,35 +1985,40 @@ struct AttachmentSource {
 }
 
 /// The files a full-size request for `stored` (whose message unwrapped is `base`) tries, best
-/// first. With an HD file: the HD file, re-uploaded by the phone when expired, then the
-/// standard file from the cache or WhatsApp's servers only (a phone that could not upload the
-/// HD file again would not upload this one either, and asking again doubles the wait).
-/// Otherwise, or with [`MediaQuality::Sd`]: the standard file, re-uploaded when expired.
+/// first: its better-quality files in the archive's order (an original-quality photo, then the
+/// HD one; for a video the HD file, the streamed HD file, then the original), then the standard
+/// file. Only the first may be re-uploaded by the phone when expired; the others come from the
+/// cache or WhatsApp's servers (a phone that could not upload one file again would not upload
+/// another either, and asking again adds a wait each time). With [`MediaQuality::Sd`] only the
+/// standard file. HEVC and AV1 copies are never served: browsers may not play them.
 fn attachment_sources(
     stored: &StoredMedia,
     base: Option<&wa::Message>,
     quality: MediaQuality,
 ) -> Vec<AttachmentSource> {
-    let hd = stored
+    let better = stored
         .hd
-        .as_ref()
+        .iter()
         .filter(|_| quality == MediaQuality::Hd)
-        .and_then(|hd| {
+        .filter_map(|hd| {
             let message = codec::message_decode(&hd.raw).ok()?;
-            Some(AttachmentSource {
-                message_id: hd.message_id.clone(),
-                media: StoredMediaRef::attachment(shown_message(&message))?,
-                reupload: true,
-            })
+            Some((
+                hd.message_id.clone(),
+                StoredMediaRef::attachment(shown_message(&message))?,
+            ))
         });
     let standard = base
         .and_then(StoredMediaRef::attachment)
-        .map(|media| AttachmentSource {
-            message_id: stored.message_id.clone(),
+        .map(|media| (stored.message_id.clone(), media));
+    better
+        .chain(standard)
+        .enumerate()
+        .map(|(i, (message_id, media))| AttachmentSource {
+            message_id,
             media,
-            reupload: hd.is_none(),
-        });
-    hd.into_iter().chain(standard).collect()
+            reupload: i == 0,
+        })
+        .collect()
 }
 
 /// The bytes `fetch` gets for the first of `sources` it can, with that source; `None` without
@@ -3339,24 +3344,33 @@ mod tests {
     async fn test_full_size_media_prefers_hd_and_falls_back_to_standard() {
         use crate::archive::HdMedia;
         use crate::archive::media_fixtures::{AssociationType, media, second};
-        let sd = media(false, "", "/sd");
-        let hd = second(
-            media(false, "", "/hd"),
-            AssociationType::HD_IMAGE_DUAL_UPLOAD,
-            "P",
-        );
+        let sd = media(true, "", "/sd");
+        // The archive lists a video's better files best first: HD, streamed HD, original.
+        let file = |id: &str, path: &str, association| HdMedia {
+            message_id: id.to_string(),
+            raw: codec::message_to_vec(&second(media(true, "", path), association, "P")),
+        };
         let stored = StoredMedia {
             message_id: "P".to_string(),
-            kind: "image".to_string(),
-            mime_type: Some("image/jpeg".to_string()),
+            kind: "video".to_string(),
+            mime_type: Some("video/mp4".to_string()),
             thumbnail: None,
             raw: Some(codec::message_to_vec(&sd)),
             sender_jid: Some(BUDI.to_string()),
             from_me: false,
-            hd: Some(HdMedia {
-                message_id: "C".to_string(),
-                raw: codec::message_to_vec(&hd),
-            }),
+            hd: vec![
+                file("C5", "/hd", AssociationType::HD_VIDEO_DUAL_UPLOAD),
+                file(
+                    "C22",
+                    "/streamed",
+                    AssociationType::STREAMED_HD_VIDEO_DUAL_UPLOAD,
+                ),
+                file(
+                    "C23",
+                    "/original",
+                    AssociationType::ORIGINAL_VIDEO_DUAL_UPLOAD,
+                ),
+            ],
         };
         let plan = |stored: &StoredMedia, quality| -> Vec<(String, String, bool)> {
             attachment_sources(stored, Some(&sd), quality)
@@ -3365,15 +3379,20 @@ mod tests {
                 .collect()
         };
         let source = |id: &str, path: &str, reupload| (id.to_string(), path.to_string(), reupload);
-        // The HD file first, asking the phone again when it expired; then the standard file,
-        // without asking twice.
+        // The better files in order, then the standard one; only the first asks the phone to
+        // upload it again when it expired.
         assert_eq!(
             plan(&stored, MediaQuality::Hd),
-            [source("C", "/hd", true), source("P", "/sd", false)]
+            [
+                source("C5", "/hd", true),
+                source("C22", "/streamed", false),
+                source("C23", "/original", false),
+                source("P", "/sd", false)
+            ]
         );
         assert_eq!(plan(&stored, MediaQuality::Sd), [source("P", "/sd", true)]);
         let standard_only = StoredMedia {
-            hd: None,
+            hd: Vec::new(),
             ..stored.clone()
         };
         assert_eq!(
@@ -3389,19 +3408,31 @@ mod tests {
             .unwrap();
         assert_eq!(
             (bytes.as_slice(), served.message_id.as_str()),
-            (&b"/hd"[..], "C")
+            (&b"/hd"[..], "C5")
         );
-        // WhatsApp no longer serves the HD file: the standard one is served.
-        let (bytes, served) = first_fetched(&sources, |s| async move {
-            if s.message_id == "C" {
-                Err(anyhow!("expired"))
-            } else {
-                Ok(path(s))
+        // Each file WhatsApp no longer serves falls back to the next one.
+        let failing = |ids: &'static [&'static str]| {
+            move |s: &AttachmentSource| {
+                let failed = ids.contains(&s.message_id.as_str());
+                let bytes = path(s);
+                async move {
+                    if failed {
+                        Err(anyhow!("expired"))
+                    } else {
+                        Ok(bytes)
+                    }
+                }
             }
-        })
-        .await
-        .unwrap()
-        .unwrap();
+        };
+        let (_, served) = first_fetched(&sources, failing(&["C5", "C22"]))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(served.message_id, "C23");
+        let (bytes, served) = first_fetched(&sources, failing(&["C5", "C22", "C23"]))
+            .await
+            .unwrap()
+            .unwrap();
         assert_eq!(
             (bytes.as_slice(), served.message_id.as_str()),
             (&b"/sd"[..], "P")

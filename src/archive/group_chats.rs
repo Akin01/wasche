@@ -12,7 +12,7 @@ use whatsapp_rust::prelude::MessageExt;
 use whatsapp_rust::prelude::wa;
 use whatsapp_rust::waproto::codec;
 
-use super::media_children::{self, ChildOf, HD_FLAG_SQL, HD_JOIN};
+use super::media_children::{self, ChildOf, HD_FILES_SQL, HD_FLAG_SQL};
 use super::read_state::{
     self, HistoryReadState, MemberReceipt, MessageStatus, RECEIPT_COUNT_COLUMNS, ReceiptCounts,
     group_member_total, now_ms,
@@ -293,8 +293,8 @@ pub struct StoredMedia {
     pub raw: Option<Vec<u8>>,
     pub sender_jid: Option<String>,
     pub from_me: bool,
-    /// The HD file of a photo or video sent in HD.
-    pub hd: Option<HdMedia>,
+    /// The better-quality files of a photo or video sent in HD or original quality, best first.
+    pub hd: Vec<HdMedia>,
 }
 
 /// The second message carrying the HD file of a stored photo or video.
@@ -1695,39 +1695,47 @@ impl Archive {
         message_id: &str,
     ) -> Result<Option<StoredMedia>> {
         let conn = self.conn.lock().unwrap();
-        conn.query_row(
-            &format!(
-                "SELECT m.kind, m.mime_type, m.thumbnail, r.raw, m.sender_jid, m.from_me,
-                    hd.child_id, hd.raw, m.message_id
-                 FROM chat_messages m
-                 LEFT JOIN chat_message_raw r ON r.message_id = m.id
-                 {HD_JOIN}
-                 WHERE {MESSAGE_OR_PARENT}
-                 LIMIT 1"
-            ),
-            params![account_id, chat_jid, message_id],
-            |r| {
-                let hd_id: Option<String> = r.get(6)?;
-                Ok(StoredMedia {
-                    message_id: r.get(8)?,
-                    kind: r.get(0)?,
-                    mime_type: r.get(1)?,
-                    thumbnail: r.get(2)?,
-                    raw: r.get(3)?,
-                    sender_jid: r.get(4)?,
-                    from_me: r.get(5)?,
-                    hd: match hd_id {
-                        Some(message_id) => Some(HdMedia {
-                            message_id,
-                            raw: r.get(7)?,
-                        }),
-                        None => None,
-                    },
+        let stored = conn
+            .query_row(
+                &format!(
+                    "SELECT m.id, m.kind, m.mime_type, m.thumbnail, r.raw, m.sender_jid,
+                        m.from_me, m.message_id
+                     FROM chat_messages m
+                     LEFT JOIN chat_message_raw r ON r.message_id = m.id
+                     WHERE {MESSAGE_OR_PARENT}
+                     LIMIT 1"
+                ),
+                params![account_id, chat_jid, message_id],
+                |r| {
+                    Ok((
+                        r.get::<_, i64>(0)?,
+                        StoredMedia {
+                            kind: r.get(1)?,
+                            mime_type: r.get(2)?,
+                            thumbnail: r.get(3)?,
+                            raw: r.get(4)?,
+                            sender_jid: r.get(5)?,
+                            from_me: r.get(6)?,
+                            message_id: r.get(7)?,
+                            hd: Vec::new(),
+                        },
+                    ))
+                },
+            )
+            .optional()?;
+        let Some((row, mut stored)) = stored else {
+            return Ok(None);
+        };
+        stored.hd = conn
+            .prepare_cached(HD_FILES_SQL)?
+            .query_map([row], |r| {
+                Ok(HdMedia {
+                    message_id: r.get(0)?,
+                    raw: r.get(1)?,
                 })
-            },
-        )
-        .optional()
-        .map_err(Into::into)
+            })?
+            .collect::<rusqlite::Result<_>>()?;
+        Ok(Some(stored))
     }
 
     /// The oldest stored message of a chat, the anchor for on-demand history requests.
