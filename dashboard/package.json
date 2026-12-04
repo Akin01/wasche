@@ -12,20 +12,20 @@
     "format:check": "oxfmt --check"
   },
   "dependencies": {
-    "@kobalte/core": "2.0.0-alpha.4",
-    "@solidjs/web": "2.0.0-rc.21",
+    "@kobalte/core": "2.0.0",
+    "@solidjs/web": "2.0.4",
     "lucide-solid": "^1.65.0",
-    "solid-js": "2.0.0-rc.21",
+    "solid-js": "2.0.4",
     "xlsx": "https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz"
   },
   "devDependencies": {
-    "@solidjs/compiler-win32-x64-msvc": "2.0.0-rc.21",
+    "@solidjs/compiler-win32-x64-msvc": "2.0.3",
+    "@solidjs/vite-plugin": "3.0.1",
     "@tailwindcss/vite": "^4.3.3",
     "oxfmt": "^0.76.0",
     "oxlint": "^1.91.0",
     "tailwindcss": "^4.3.3",
     "typescript": "^7.0.2",
-    "vite": "^8.3.6",
-    "vite-plugin-solid": "^3.0.0-next.27"
+    "vite": "^8.3.6"
   }
 }
