@@ -1,5 +1,6 @@
 import { createSignal, For, Match, Show, Switch, type Component } from 'solid-js';
 import { Popover } from '@kobalte/core/popover';
+import { dynamic } from '@solidjs/web';
 import { AlertCircle, Check, CheckCheck, Clock, RefreshCw, X } from '../../icons';
 import { fetchMessageReceipts, type ChatRef } from '../store';
 import type {
@@ -46,8 +47,9 @@ function receiptsSummary(r: MessageReceipts | null | undefined): string | null {
   return null;
 }
 
+/** The icon of `status`. It swaps in place: a bubble on screen goes from the clock to the ticks. */
 function StatusIcon(props: { status: MessageStatus }) {
-  const Icon = STATUS_ICON[props.status].icon;
+  const Icon = dynamic(() => STATUS_ICON[props.status].icon);
   return (
     <Icon
       size={props.status === 'pending' || props.status === 'error' ? 12 : 14}
