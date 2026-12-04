@@ -2838,8 +2838,9 @@ impl WebDashboard {
 type ApiResponse = (&'static str, &'static str, Vec<u8>);
 
 impl WebDashboard {
-    /// `/api/chats[/search | /:account_id/:jid[/messages[/:message_id/(media|preview)] |
-    /// /history/sync | /avatar | /avatar-image]]` for group (`…@g.us`) and personal chats.
+    /// `/api/chats[/search | /:account_id/:jid[/messages[/:message_id/(media|preview|receipts)]
+    /// | /history/sync | /read | /unread | /avatar | /avatar-image]]` for group (`…@g.us`) and
+    /// personal chats.
     async fn route_chats(
         &self,
         method: &str,
@@ -2920,17 +2921,40 @@ impl WebDashboard {
                     }),
                 }
             }
+            ("GET", ["messages", message_id, "receipts"]) => {
+                match self
+                    .sidecar
+                    .archive()
+                    .message_receipts(account_id, jid, message_id)
+                {
+                    Ok(Some(receipts)) => json_response("200 OK", &serde_json::json!(receipts)),
+                    Ok(None) => error_response("404 Not Found", "No own message with this id"),
+                    Err(e) => archive_error_response(e),
+                }
+            }
+            ("POST", [action @ ("read" | "unread")]) => match self
+                .account_manager
+                .mark_chat_read(account_id, jid, *action == "read")
+                .await
+            {
+                Ok(outcome) => json_response("200 OK", &serde_json::json!(outcome)),
+                Err(e) => chat_error_response(&e)
+                    .unwrap_or_else(|| error_response("500 Internal Server Error", &e.to_string())),
+            },
             ("GET", ["messages"]) => {
                 let bound = |name: &str| match query_param(uri, &[name]) {
                     Some(raw) if !raw.trim().is_empty() => raw.trim().parse::<i64>().map(Some),
                     _ => Ok(None),
                 };
-                let (Ok(before), Ok(after), Ok(around_ms)) =
-                    (bound("before"), bound("after"), bound("around_ms"))
-                else {
+                let (Ok(before), Ok(after), Ok(around_ms), Ok(changed_since)) = (
+                    bound("before"),
+                    bound("after"),
+                    bound("around_ms"),
+                    bound("changed_since"),
+                ) else {
                     return error_response(
                         "400 Bad Request",
-                        "Invalid before, after or around_ms timestamp",
+                        "Invalid before, after, around_ms or changed_since timestamp",
                     );
                 };
                 let around_id = query_param(uri, &["around"])
@@ -2955,6 +2979,18 @@ impl WebDashboard {
                     (None, None) => None,
                 };
                 let archive = self.sidecar.archive();
+                if let Some(since) = changed_since {
+                    if around.is_some() || before.is_some() || after.is_some() {
+                        return error_response(
+                            "400 Bad Request",
+                            "changed_since cannot be combined with around, around_ms, before or after",
+                        );
+                    }
+                    return match archive.list_chat_message_changes(account_id, jid, since) {
+                        Ok(changes) => json_response("200 OK", &serde_json::json!(changes)),
+                        Err(e) => archive_error_response(e),
+                    };
+                }
                 let page = match around {
                     Some(_) if before.is_some() || after.is_some() => {
                         return error_response(
@@ -3953,7 +3989,7 @@ mod tests {
     async fn test_group_chat_routes() {
         use crate::archive::{
             ChatMessageRow, Contact, GroupChatMetadata, GroupChatOverview, GroupChatParticipantRow,
-            MessageOrigin,
+            MessageOrigin, MessageStatus, ReceiptKind,
         };
 
         let (web, archive, _dir) = dashboard().await;
@@ -4017,6 +4053,8 @@ mod tests {
             quoted_body: None,
             raw: None,
             origin: MessageOrigin::Live,
+            status: None,
+            receipts: Vec::new(),
         };
         archive
             .insert_chat_messages(
@@ -4040,6 +4078,9 @@ mod tests {
         assert_eq!(group["message_count"], 2);
         assert_eq!(group["last_message_at"], 2_000);
         assert_eq!(group["left_at"], Value::Null);
+        assert_eq!(group["unread_count"], 2);
+        assert_eq!(group["marked_unread"], false);
+        assert_eq!(group["read_upto_ms"], Value::Null);
         let (_, other) = call(&web, "GET", "/api/chats?account_id=sales", None).await;
         assert_eq!(other["total"], 0);
 
@@ -4081,6 +4122,9 @@ mod tests {
         assert_eq!(newest["sender_name"], "Budi");
         assert_eq!(newest["sender_phone"], "+628111");
         assert_eq!(newest["origin"], "live");
+        assert_eq!(newest["status"], Value::Null);
+        assert_eq!(newest["receipts"], Value::Null);
+        assert!(page["now_ms"].as_i64().unwrap() > 0);
         let (_, older) = call(&web, "GET", &format!("{base}/messages?before=2000"), None).await;
         assert_eq!(older["messages"][0]["message_id"], "m1");
         assert_eq!(older["has_more"], false);
@@ -4175,11 +4219,100 @@ mod tests {
         let ghost = format!("/api/chats/ghost/{}/history/sync", percent_encode_str(jid));
         let (status, _) = call(&web, "POST", &ghost, None).await;
         assert_eq!(status, "404 Not Found");
+
+        // Own messages show their ticks; a `changed_since` poll gets the ones that changed.
+        let (_, before) = call(&web, "GET", &format!("{base}/messages?limit=1"), None).await;
+        let mut own = message("o1", 3_000, None);
+        own.from_me = true;
+        own.origin = MessageOrigin::Sent;
+        own.status = Some(MessageStatus::Sent);
+        archive.insert_chat_messages("work", &[own]).unwrap();
+        archive
+            .apply_member_receipts(
+                "work",
+                jid,
+                "628222@s.whatsapp.net",
+                &["o1".to_string()],
+                ReceiptKind::Read,
+                4_000,
+            )
+            .unwrap();
+        let (status, changes) = call(
+            &web,
+            "GET",
+            &format!("{base}/messages?changed_since={}", before["now_ms"]),
+            None,
+        )
+        .await;
+        assert_eq!(status, "200 OK", "{changes}");
+        assert_eq!(changes["messages"].as_array().unwrap().len(), 1);
+        let own = &changes["messages"][0];
+        assert_eq!(own["message_id"], "o1");
+        assert_eq!(own["status"], "read");
+        assert_eq!(
+            own["receipts"],
+            json!({ "delivered": 1, "read": 1, "played": 0, "total": 1 })
+        );
+        assert!(changes["now_ms"].as_i64() >= before["now_ms"].as_i64());
+        for query in [
+            "changed_since=1&before=5",
+            "changed_since=1&around=o1",
+            "changed_since=x",
+        ] {
+            let (status, _) = call(&web, "GET", &format!("{base}/messages?{query}"), None).await;
+            assert_eq!(status, "400 Bad Request", "{query}");
+        }
+
+        let (status, receipts) =
+            call(&web, "GET", &format!("{base}/messages/o1/receipts"), None).await;
+        assert_eq!(status, "200 OK", "{receipts}");
+        assert_eq!(receipts["message_id"], "o1");
+        assert_eq!(receipts["total"], 1);
+        assert_eq!(
+            receipts["members"],
+            json!([{
+                "jid": "628222@s.whatsapp.net",
+                "phone": "+628222",
+                "name": null,
+                "delivered_ms": null,
+                "read_ms": 4_000,
+                "played_ms": null,
+            }])
+        );
+        for message_id in ["m1", "nope"] {
+            let (status, res) = call(
+                &web,
+                "GET",
+                &format!("{base}/messages/{message_id}/receipts"),
+                None,
+            )
+            .await;
+            assert_eq!(status, "404 Not Found", "{message_id}");
+            assert!(res["error"].is_string());
+        }
+
+        // Marking read or unread needs the account online; nothing changes without it.
+        for action in ["read", "unread"] {
+            let (status, res) = call(&web, "POST", &format!("{base}/{action}"), None).await;
+            assert_eq!(status, "409 Conflict", "{action}");
+            assert_eq!(res["code"], "offline");
+            let ghost = format!("/api/chats/ghost/{}/{action}", percent_encode_str(jid));
+            let (status, _) = call(&web, "POST", &ghost, None).await;
+            assert_eq!(status, "404 Not Found", "{action}");
+        }
+        // The own message read the chat up to it; neither offline action changed it.
+        let (_, list) = call(&web, "GET", "/api/chats", None).await;
+        let group = &list["chats"][0];
+        assert_eq!(group["unread_count"], 0);
+        assert_eq!(group["read_upto_ms"], 3_000);
+        assert_eq!(group["marked_unread"], false);
     }
 
     #[tokio::test]
     async fn test_personal_chat_routes() {
-        use crate::archive::{ChatMessageRow, Contact, GroupChatOverview, MessageOrigin};
+        use crate::archive::{
+            ChatMessageRow, Contact, GroupChatOverview, MessageOrigin, MessageStatus,
+        };
 
         let (web, archive, _dir) = dashboard().await;
         archive.add_managed_account("work", 1).unwrap();
@@ -4229,6 +4362,8 @@ mod tests {
             quoted_body: None,
             raw: None,
             origin,
+            status: (origin == MessageOrigin::Sent).then_some(MessageStatus::Sent),
+            receipts: Vec::new(),
         };
         archive
             .insert_chat_messages(
@@ -4269,6 +4404,9 @@ mod tests {
                 "last_message_at": 3_000,
                 "message_count": 1,
                 "updated_at": personal["chats"][0]["updated_at"],
+                "unread_count": 1,
+                "marked_unread": false,
+                "read_upto_ms": null,
             })
         );
         assert_eq!(personal["chats"][1]["name"], "Budi");
@@ -4307,6 +4445,19 @@ mod tests {
             })
             .collect();
         assert_eq!(origins, [("r1", "live"), ("c1", "sent")]);
+        assert_eq!(page["messages"][1]["status"], "sent");
+        assert_eq!(page["messages"][1]["receipts"], Value::Null);
+        // The campaign message read the chat up to it: only the reply is unread.
+        assert_eq!(personal["chats"][1]["unread_count"], 1);
+        assert_eq!(personal["chats"][1]["read_upto_ms"], 1_000);
+        let (status, receipts) =
+            call(&web, "GET", &format!("{base}/messages/c1/receipts"), None).await;
+        assert_eq!(status, "200 OK");
+        assert_eq!(receipts["total"], 1);
+        assert_eq!(receipts["members"], json!([]));
+        let (status, res) = call(&web, "POST", &format!("{base}/read"), None).await;
+        assert_eq!(status, "409 Conflict");
+        assert_eq!(res["code"], "offline");
         let (status, res) = call(&web, "POST", &format!("{base}/history/sync"), None).await;
         assert_eq!(status, "409 Conflict");
         assert_eq!(res["code"], "offline");

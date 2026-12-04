@@ -12,13 +12,23 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 use tracing::warn;
 
+/// What makes a stored message (`m`) count as unread once it is newer than its chat's read
+/// point: incoming, and neither a reaction nor a history notice, which WhatsApp does not count
+/// either. A macro so `concat!` can splice it into SQL constants.
+macro_rules! unread_message_filter {
+    () => {
+        "m.from_me = 0 AND m.kind NOT IN ('reaction', 'system')"
+    };
+}
+
 mod group_chats;
 mod message_search;
 mod personal_chats;
+mod read_state;
 
 pub use group_chats::{
-    ChatHistorySync, ChatKind, ChatMessage, ChatMessagePage, ChatMessageRow, GroupChat,
-    GroupChatDetail, GroupChatHistoryInfo, GroupChatMetadata, GroupChatOverview,
+    ChatHistorySync, ChatKind, ChatMessage, ChatMessageChanges, ChatMessagePage, ChatMessageRow,
+    GroupChat, GroupChatDetail, GroupChatHistoryInfo, GroupChatMetadata, GroupChatOverview,
     GroupChatParticipant, GroupChatParticipantRow, GroupSendBlock, MessageAnchor, MessageAround,
     MessageOrigin, ShownContent, StoredMedia, chat_kind, shown_content, shown_message,
 };
@@ -27,6 +37,10 @@ pub use message_search::{
 };
 pub use personal_chats::{
     ChatContactGroup, ChatDetail, ChatListItem, PersonalChat, PersonalChatDetail,
+};
+pub use read_state::{
+    ChatReadState, HistoryReadState, LatestMessage, MemberReceipt, MessageReceiptMember,
+    MessageReceipts, MessageStatus, ReceiptCounts, ReceiptKind, UnreadMessage,
 };
 
 pub const SCHEMA: &str = "
@@ -172,6 +186,8 @@ CREATE TABLE IF NOT EXISTS wa_group_chats (
     history_answered_at INTEGER,                    -- ms; the phone's answer to it, if any
     history_received    INTEGER NOT NULL DEFAULT 0, -- new messages in that answer
     history_status      TEXT,                       -- end-of-history state of that answer
+    read_upto_ms        INTEGER,                    -- incoming messages newer than this are unread; NULL: all are
+    marked_unread       INTEGER NOT NULL DEFAULT 0, -- marked unread here or on the phone
     updated_at          INTEGER NOT NULL,
     PRIMARY KEY (account_id, jid)
 );
@@ -205,6 +221,8 @@ CREATE TABLE IF NOT EXISTS chat_messages (
     quoted_sender TEXT,
     quoted_body   TEXT,
     origin        TEXT NOT NULL CHECK (origin IN ('live','history','sent')),
+    status        INTEGER, -- own messages: see read_state::MessageStatus; NULL when unknown
+    status_ms     INTEGER, -- when the status or the receipts of this message last changed
     UNIQUE (account_id, chat_jid, message_id)
 );
 
@@ -228,12 +246,28 @@ CREATE TABLE IF NOT EXISTS wa_personal_chats (
     history_answered_at  INTEGER,                   -- ms; the phone's answer to it, if any
     history_received     INTEGER NOT NULL DEFAULT 0, -- new messages in that answer
     history_status       TEXT,                       -- end-of-history state of that answer
+    read_upto_ms         INTEGER,                    -- incoming messages newer than this are unread; NULL: all are
+    marked_unread        INTEGER NOT NULL DEFAULT 0, -- marked unread here or on the phone
     updated_at           INTEGER NOT NULL,
     PRIMARY KEY (account_id, jid)
 );
 
 CREATE INDEX IF NOT EXISTS idx_personal_chats_recent
     ON wa_personal_chats (account_id, last_message_ms DESC);
+
+-- Who got, read and played this number's own messages, one row per member (the person of a
+-- personal chat, or each member of a group chat). Keyed by the message's WhatsApp id rather
+-- than its row, so a receipt that arrives before its message is kept for it.
+CREATE TABLE IF NOT EXISTS chat_message_receipts (
+    account_id   TEXT NOT NULL,
+    chat_jid     TEXT NOT NULL,
+    message_id   TEXT NOT NULL,
+    member_jid   TEXT NOT NULL,
+    delivered_ms INTEGER,
+    read_ms      INTEGER,
+    played_ms    INTEGER,
+    PRIMARY KEY (account_id, chat_jid, message_id, member_jid)
+) WITHOUT ROWID;
 ";
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -529,7 +563,9 @@ impl Archive {
 
         connection.execute_batch(SCHEMA)?;
         group_chats::migrate_chat_messages(&connection)?;
+        read_state::migrate(&connection)?;
         group_chats::reclassify_other_chat_messages(&connection)?;
+        read_state::prune_receipts(&connection)?;
 
         let _ = connection.execute(
             "ALTER TABLE broadcast_campaigns ADD COLUMN account_id TEXT NOT NULL DEFAULT 'default'",
@@ -636,6 +672,7 @@ impl Archive {
         connection.execute_batch("PRAGMA foreign_keys = ON;")?;
         connection.execute_batch(SCHEMA)?;
         group_chats::migrate_chat_messages(&connection)?;
+        read_state::migrate(&connection)?;
         Ok(Self {
             conn: Arc::new(Mutex::new(connection)),
         })
@@ -2205,6 +2242,10 @@ impl Archive {
             "DELETE FROM chat_messages WHERE account_id = ?1",
             params![account_id],
         )?;
+        tx.execute(
+            "DELETE FROM chat_message_receipts WHERE account_id = ?1",
+            params![account_id],
+        )?;
         tx.commit()?;
         Ok(())
     }
@@ -2241,6 +2282,11 @@ impl Archive {
 
         tx.execute(
             "UPDATE chat_messages SET account_id = ?1 WHERE account_id = ?2",
+            params![new_id, old_id],
+        )?;
+
+        tx.execute(
+            "UPDATE chat_message_receipts SET account_id = ?1 WHERE account_id = ?2",
             params![new_id, old_id],
         )?;
 

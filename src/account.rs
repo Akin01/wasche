@@ -12,7 +12,9 @@ use crate::archive::{
     Archive, ChatDetail, ChatKind, ChatListItem, GroupChatDetail, GroupSendBlock, MessageAnchor,
     PersonalChatDetail, chat_kind,
 };
-use crate::whatsapp::{ChatError, ConnectionStatus, WhatsAppEngine, chat_jid_from_input};
+use crate::whatsapp::{
+    ChatError, ChatReadOutcome, ConnectionStatus, WhatsAppEngine, chat_jid_from_input,
+};
 
 /// Cached group chat metadata younger than this is served without asking WhatsApp.
 const GROUP_METADATA_TTL_SECS: i64 = 600;
@@ -601,7 +603,7 @@ impl AccountManager {
     ) -> Result<ChatDetail> {
         Ok(match chat_kind(jid) {
             Some(ChatKind::Personal) => {
-                ChatDetail::Personal(self.personal_chat_detail(account_id, jid).await?)
+                ChatDetail::Personal(Box::new(self.personal_chat_detail(account_id, jid).await?))
             }
             _ => ChatDetail::Group(Box::new(
                 self.group_chat_detail(account_id, jid, refresh).await?,
@@ -709,27 +711,49 @@ impl AccountManager {
         Ok(detail)
     }
 
+    /// The running engine of a managed account; a managed account without one counts as
+    /// offline, any other account is not found.
+    async fn chat_engine(&self, account_id: &str) -> Result<Arc<WhatsAppEngine>> {
+        match self.get_account(Some(account_id)).await {
+            Ok(engine) => Ok(engine),
+            Err(e) => {
+                let managed = self.archive.get_managed_accounts()?;
+                Err(if managed.iter().any(|a| a == account_id) {
+                    ChatError::Offline
+                } else {
+                    ChatError::NotFound(e.to_string())
+                }
+                .into())
+            }
+        }
+    }
+
     /// Asks the account's primary phone for older history of a chat, anchored on the oldest
-    /// stored message. A managed account without a running engine counts as offline.
+    /// stored message.
     pub async fn request_chat_history(
         &self,
         account_id: &str,
         jid: &str,
         count: i32,
     ) -> Result<MessageAnchor> {
-        let engine = match self.get_account(Some(account_id)).await {
-            Ok(engine) => engine,
-            Err(e) => {
-                let managed = self.archive.get_managed_accounts()?;
-                return Err(if managed.iter().any(|a| a == account_id) {
-                    ChatError::Offline
-                } else {
-                    ChatError::NotFound(e.to_string())
-                }
-                .into());
-            }
-        };
-        engine.request_chat_history(jid, count).await
+        self.chat_engine(account_id)
+            .await?
+            .request_chat_history(jid, count)
+            .await
+    }
+
+    /// Marks a stored chat read (sending read receipts) or, with `read` false, unread, on every
+    /// device of the account. See [`WhatsAppEngine::mark_chat_read`].
+    pub async fn mark_chat_read(
+        &self,
+        account_id: &str,
+        jid: &str,
+        read: bool,
+    ) -> Result<ChatReadOutcome> {
+        self.chat_engine(account_id)
+            .await?
+            .mark_chat_read(jid, read)
+            .await
     }
 
     /// Avatar URL of a chat: the cached one (`wa_group_chats` for a group, the contact for a

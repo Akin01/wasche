@@ -899,6 +899,22 @@ pub struct SyncChatHistoryParams {
     pub count: Option<i64>,
 }
 
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct MarkChatReadParams {
+    #[schemars(description = "Optional account ID. Defaults to the active account.")]
+    #[serde(default)]
+    pub account_id: Option<String>,
+    #[schemars(
+        description = "Chat JID from whatsapp_list_chats (group …@g.us or personal …@s.whatsapp.net), or a phone number for a personal chat"
+    )]
+    pub jid: String,
+    #[schemars(
+        description = "true (default) marks the chat read and sends read receipts; false marks it unread"
+    )]
+    #[serde(default)]
+    pub read: Option<bool>,
+}
+
 #[tool_router(server_handler)]
 impl WascheMcpServer {
     #[tool(
@@ -2902,7 +2918,7 @@ impl WascheMcpServer {
     }
 
     #[tool(
-        description = "List the WhatsApp chats of each account: group chats (subject, member count, community parent/sub-group, own role; groups the number left have `left_at` set) and personal 1:1 chats (contact name, phone number), each with `kind`, last message time and stored message count. Personal chats are newest first. Use the returned `jid` with the other chat tools or as `recipient` of whatsapp_send_direct."
+        description = "List the WhatsApp chats of each account: group chats (subject, member count, community parent/sub-group, own role; groups the number left have `left_at` set) and personal 1:1 chats (contact name, phone number), each with `kind`, last message time, stored message count, `unread_count` (incoming messages not read yet) and `marked_unread`. Personal chats are newest first. Use the returned `jid` with the other chat tools or as `recipient` of whatsapp_send_direct."
     )]
     pub async fn whatsapp_list_chats(
         &self,
@@ -2971,7 +2987,7 @@ impl WascheMcpServer {
     }
 
     #[tool(
-        description = "Read the locally stored history of a WhatsApp chat (group or personal), newest first. Page backwards with before_ms set to the oldest timestamp_ms of the previous page while `has_more_before` (same as `has_more`) is true; `has_more_after` tells whether newer messages exist. With around_message_id (e.g. a message_id from whatsapp_search_messages) or around_ms, returns the messages around that point, about half older and half newer, and `anchor_id` (the row `id` of the anchor message). Use whatsapp_sync_chat_history to fetch older messages from the phone. `history_sync` reports the last phone request: `answered_at_ms` (null while the phone has not answered), `received` (new messages) and `status` (`more_available`: request again for older ones, `complete`, or `no_access`: the phone keeps the older messages to itself)."
+        description = "Read the locally stored history of a WhatsApp chat (group or personal), newest first. Page backwards with before_ms set to the oldest timestamp_ms of the previous page while `has_more_before` (same as `has_more`) is true; `has_more_after` tells whether newer messages exist. With around_message_id (e.g. a message_id from whatsapp_search_messages) or around_ms, returns the messages around that point, about half older and half newer, and `anchor_id` (the row `id` of the anchor message). Own messages carry `status` (`pending`, `sent`, `delivered`, `read`, `played` or `error`; null when unknown) and, in group chats, `receipts` with how many members got, read and played them out of `total`. Reading messages does not mark them read. Use whatsapp_sync_chat_history to fetch older messages from the phone. `history_sync` reports the last phone request: `answered_at_ms` (null while the phone has not answered), `received` (new messages) and `status` (`more_available`: request again for older ones, `complete`, or `no_access`: the phone keeps the older messages to itself)."
     )]
     pub async fn whatsapp_get_chat_messages(
         &self,
@@ -3146,6 +3162,33 @@ impl WascheMcpServer {
             "anchor_timestamp_ms": anchor.timestamp_ms,
         }))
         .map_err(|e| e.to_string())
+    }
+
+    #[tool(
+        description = "Mark a WhatsApp chat (group or personal) read or unread on every device of the account. Marking read sends read receipts (blue ticks) for its unread incoming messages, so their senders see them read; nothing else in wasche sends read receipts. Marking unread sends none. Needs the account connected. Returns the chat's `unread_count` and `marked_unread`, plus `receipts_sent` when marked read."
+    )]
+    pub async fn whatsapp_mark_chat_read(
+        &self,
+        Parameters(params): Parameters<MarkChatReadParams>,
+    ) -> Result<String, String> {
+        let account_id = self.chat_account(params.account_id.as_deref()).await?;
+        let chat = self.chat_jid(&account_id, &params.jid).await?;
+        let read = params.read.unwrap_or(true);
+        if self.bridge_port.is_some() {
+            return self.bridge_post_empty(&format!(
+                "{}/{}",
+                chat_path(&account_id, &chat),
+                if read { "read" } else { "unread" }
+            ));
+        }
+        let outcome = self
+            .account_manager
+            .as_ref()
+            .unwrap()
+            .mark_chat_read(&account_id, &chat, read)
+            .await
+            .map_err(|e| e.to_string())?;
+        serde_json::to_string_pretty(&outcome).map_err(|e| e.to_string())
     }
 }
 

@@ -17,20 +17,24 @@ use whatsapp_rust::prelude::{
 };
 use whatsapp_rust::store::SqliteStore;
 use whatsapp_rust::types::events as wa_events;
+use whatsapp_rust::types::message::AddressingMode;
+use whatsapp_rust::types::presence::ReceiptType;
 use whatsapp_rust::wacore::stanza::groups::GroupNotificationAction;
 use whatsapp_rust::wacore::store::DevicePropsOverride;
 use whatsapp_rust::wacore::store::device::default_history_sync_config;
 use whatsapp_rust::wacore_binary::JidExt;
 use whatsapp_rust::waproto::codec;
 use whatsapp_rust::{
-    AppStateResyncMode, GroupHierarchy, GroupMetadata, GroupOverview, ParticipantType,
-    ProfilePictureRequest, ProfilePictureTarget, ProfilePictureType, SubgroupKind, WAPatchName,
+    AppStateResyncMode, GroupHierarchy, GroupMetadata, GroupOverview, MessageId, MessageRef,
+    ParticipantType, ProfilePictureRequest, ProfilePictureTarget, ProfilePictureType, Server,
+    SubgroupKind, SyncActionMessageRange, WAPatchName, message_range,
 };
 
 use crate::archive::{
     Archive, ChatKind, ChatMessageRow, Contact, GroupChatHistoryInfo, GroupChatMetadata,
-    GroupChatOverview, GroupChatParticipantRow, GroupSendBlock, MessageAnchor, MessageOrigin,
-    StoredMedia, chat_kind, shown_content, shown_message,
+    GroupChatOverview, GroupChatParticipantRow, GroupSendBlock, HistoryReadState, LatestMessage,
+    MemberReceipt, MessageAnchor, MessageOrigin, MessageStatus, ReceiptKind, StoredMedia,
+    chat_kind, shown_content, shown_message,
 };
 
 /// Chat failures that callers surface as distinct HTTP statuses / tool errors.
@@ -112,6 +116,16 @@ pub struct QrInfo {
     pub html_path: Option<String>,
 }
 
+/// What marking a chat read or unread left: its unread count and "marked unread" flag and,
+/// when it was marked read, how many messages got a read receipt.
+#[derive(Clone, Debug, Serialize, PartialEq, Eq)]
+pub struct ChatReadOutcome {
+    pub unread_count: i64,
+    pub marked_unread: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub receipts_sent: Option<usize>,
+}
+
 pub struct WhatsAppEngine {
     /// Managed account this engine belongs to; contact syncs link to it. Updated on rename.
     account_id: std::sync::RwLock<String>,
@@ -128,6 +142,9 @@ pub struct WhatsAppEngine {
     /// Bounds parallel media downloads: a scrolled chat requests many previews at once, and
     /// each holds its file in memory until it is cached.
     media_downloads: tokio::sync::Semaphore,
+    /// Chat of each message this device sent that the server has not acked yet, by message
+    /// id: acks name the chat as the server sees it, and refusals may not name it at all.
+    pending_sends: std::sync::Mutex<HashMap<String, String>>,
 }
 
 struct EngineEventHandler {
@@ -158,6 +175,7 @@ impl WhatsAppEngine {
             event_tx: tx,
             media_misses: std::sync::Mutex::new(HashSet::new()),
             media_downloads: tokio::sync::Semaphore::new(4),
+            pending_sends: std::sync::Mutex::new(HashMap::new()),
         });
 
         (engine, rx)
@@ -482,6 +500,18 @@ impl WhatsAppEngine {
                     Err(e) => warn!("Failed to apply group chat update for {jid}: {e}"),
                 }
             }
+            E::Receipt(receipt) => {
+                let self_jids = self.self_jids().await;
+                self.apply_receipt(receipt, &self_jids);
+            }
+            E::ServerAck(ack) => {
+                let self_jids = self.self_jids().await;
+                self.apply_server_ack(ack, &self_jids);
+            }
+            E::MarkChatAsReadUpdate(update) => {
+                let self_jids = self.self_jids().await;
+                self.apply_chat_read_sync(update, &self_jids);
+            }
             E::Disconnected(d) => {
                 info!("WhatsApp client disconnected: {:?}", d);
                 let (stored_phone, _) = self.read_stored_identity();
@@ -673,13 +703,13 @@ impl WhatsAppEngine {
             .unwrap_or_else(|| client.generate_message_id());
         let options = SendOptions::default().with_message_id(message_id.clone());
         let sent_row = self.sent_chat_row(&client, &jid, &message, message_id.as_str());
+        let stored = self.store_outgoing_row(sent_row.as_ref());
 
         let req = whatsapp_rust::SendRequest::new(&jid, message).with_options(options);
-        client
-            .send(req)
-            .await
-            .map_err(|e| anyhow!("Send failed: {}", e))?;
-        self.store_sent_row(sent_row);
+        if let Err(e) = client.send(req).await {
+            self.drop_outgoing_row(sent_row.as_ref(), stored);
+            return Err(anyhow!("Send failed: {}", e));
+        }
 
         Ok(message_id.into_string())
     }
@@ -774,12 +804,12 @@ impl WhatsAppEngine {
             .unwrap_or_else(|| client.generate_message_id());
         let options = SendOptions::default().with_message_id(message_id.clone());
         let sent_row = self.sent_chat_row(&client, &jid, &message, message_id.as_str());
+        let stored = self.store_outgoing_row(sent_row.as_ref());
         let req = whatsapp_rust::SendRequest::new(&jid, message).with_options(options);
-        client
-            .send(req)
-            .await
-            .map_err(|e| anyhow!("Send media failed: {}", e))?;
-        self.store_sent_row(sent_row);
+        if let Err(e) = client.send(req).await {
+            self.drop_outgoing_row(sent_row.as_ref(), stored);
+            return Err(anyhow!("Send media failed: {}", e));
+        }
 
         Ok(message_id.into_string())
     }
@@ -1245,8 +1275,8 @@ impl WhatsAppEngine {
         }
     }
 
-    /// The chat-message row for an outgoing message to a group or personal chat, stored once
-    /// the send succeeds.
+    /// The chat-message row for an outgoing message to a group or personal chat: `pending`
+    /// until the server acks it.
     fn sent_chat_row(
         &self,
         client: &Client,
@@ -1261,7 +1291,7 @@ impl WhatsAppEngine {
             .chain(client.lid().map(|lid| format!("{}@lid", lid.user)))
             .collect();
         let mut resolver = JidResolver::new(self);
-        let chat_jid = Self::sent_chat_jid(jid, &own, &mut resolver)?;
+        let chat_jid = Self::stored_chat_jid(jid, None, &own, &mut resolver)?;
         let envelope = MessageEnvelope {
             chat_jid,
             message_id: message_id.to_string(),
@@ -1270,15 +1300,17 @@ impl WhatsAppEngine {
             from_me: true,
             timestamp_ms: now_millis(),
             origin: MessageOrigin::Sent,
+            status: Some(MessageStatus::Pending),
         };
         message_to_row(message, envelope, &mut resolver)
     }
 
-    /// The chat an outgoing message to `jid` is stored in: the group, or the recipient's personal
-    /// chat keyed by their phone-number JID when it is known. `None` for what is not a chat and for
-    /// this number itself (`self_jids`).
-    fn sent_chat_jid(
+    /// The stored chat `jid` names: the group, or the person's personal chat keyed by their
+    /// phone-number JID when it is known (`alt` is a phone-number alias that came with `jid`).
+    /// `None` for what is not a chat and for this number itself (`self_jids`).
+    fn stored_chat_jid(
         jid: &Jid,
+        alt: Option<&Jid>,
         self_jids: &[String],
         resolver: &mut JidResolver,
     ) -> Option<String> {
@@ -1286,25 +1318,50 @@ impl WhatsAppEngine {
         match stored_chat_kind(&raw, self_jids)? {
             ChatKind::Group => Some(raw),
             ChatKind::Personal => {
-                let chat = resolver.participant(jid, None).0;
+                let chat = resolver.participant(jid, alt).0;
                 (!self_jids.contains(&chat)).then_some(chat)
             }
         }
     }
 
-    fn store_sent_row(&self, row: Option<ChatMessageRow>) {
-        let Some(row) = row else { return };
-        if let Err(e) = self
+    /// Stores an outgoing message before it is sent, so its server ack and receipts find it,
+    /// and remembers its chat for the ack. `true` when the row is new.
+    fn store_outgoing_row(&self, row: Option<&ChatMessageRow>) -> bool {
+        let Some(row) = row else { return false };
+        self.pending_sends
+            .lock()
+            .unwrap()
+            .insert(row.message_id.clone(), row.chat_jid.clone());
+        match self
             .archive
-            .insert_chat_messages(&self.account_id(), std::slice::from_ref(&row))
+            .insert_chat_messages(&self.account_id(), std::slice::from_ref(row))
         {
-            warn!("Failed to store sent chat message: {e}");
+            Ok(inserted) => inserted > 0,
+            Err(e) => {
+                warn!("Failed to store sent chat message: {e}");
+                false
+            }
         }
     }
 
-    /// Stores live group and personal messages (`origin = 'live'`). A personal chat is keyed by
-    /// the person's phone-number JID when it is known, and a chat stored under their LID so far
-    /// is merged into it. An unknown group triggers a list refresh.
+    /// Forgets a send that failed, and removes the row [`Self::store_outgoing_row`] stored for
+    /// it (`stored`).
+    fn drop_outgoing_row(&self, row: Option<&ChatMessageRow>, stored: bool) {
+        let Some(row) = row else { return };
+        self.pending_sends.lock().unwrap().remove(&row.message_id);
+        if stored
+            && let Err(e) =
+                self.archive
+                    .delete_chat_message(&self.account_id(), &row.chat_jid, &row.message_id)
+        {
+            warn!("Failed to remove the unsent chat message: {e}");
+        }
+    }
+
+    /// Stores live group and personal messages (`origin = 'live'`; own ones from the other
+    /// devices of this number count as `sent`). A personal chat is keyed by the person's
+    /// phone-number JID when it is known, and a chat stored under their LID so far is merged
+    /// into it. An unknown group triggers a list refresh.
     fn store_live_chat_messages(
         self: &Arc<Self>,
         messages: &[wa_events::InboundMessage],
@@ -1350,6 +1407,7 @@ impl WhatsAppEngine {
                     from_me: source.is_from_me,
                     timestamp_ms: m.info.timestamp.as_millis(),
                     origin: MessageOrigin::Live,
+                    status: source.is_from_me.then_some(MessageStatus::Sent),
                 };
                 message_to_row(&m.message, envelope, &mut resolver)
             })
@@ -1358,15 +1416,7 @@ impl WhatsAppEngine {
             return;
         }
         let account_id = self.account_id();
-        if let Err(e) = self.archive.insert_chat_messages(&account_id, &rows) {
-            warn!("Failed to store live chat messages: {e}");
-            return;
-        }
-        for (lid, pn) in merges {
-            if let Err(e) = self.archive.merge_personal_chat(&account_id, &lid, &pn) {
-                warn!("Failed to merge chat {lid} into {pn}: {e}");
-            }
-        }
+        // Listed before the messages are stored, so an own message reads its new group up to it.
         let now = now_secs();
         let groups: HashSet<&str> = rows
             .iter()
@@ -1381,10 +1431,252 @@ impl WhatsAppEngine {
                     .unwrap_or(false)
             })
             .count();
+        if let Err(e) = self.archive.insert_chat_messages(&account_id, &rows) {
+            warn!("Failed to store live chat messages: {e}");
+            return;
+        }
+        for (lid, pn) in merges {
+            if let Err(e) = self.archive.merge_personal_chat(&account_id, &lid, &pn) {
+                warn!("Failed to merge chat {lid} into {pn}: {e}");
+            }
+        }
         if inserted > 0 {
             // Seen before it was listed.
             self.spawn_group_list_refresh();
         }
+    }
+
+    /// Applies a receipt for messages of a stored chat: a member got, read or played own
+    /// messages (their ticks), this number read or played the chat on another of its devices
+    /// (the chat's read point moves), or the server refused an own message. Receipts of status
+    /// updates and of this number's other devices getting its own messages are skipped.
+    fn apply_receipt(&self, receipt: &wa_events::Receipt, self_jids: &[String]) {
+        let source = &receipt.source;
+        let mut resolver = JidResolver::new(self);
+        // In a personal chat the receipt of the other person names them as the chat.
+        let alt = source.sender_alt.as_ref().filter(|_| !source.is_from_me);
+        let Some(chat) = Self::stored_chat_jid(&source.chat, alt, self_jids, &mut resolver) else {
+            return;
+        };
+        let ids: Vec<String> = receipt
+            .message_ids
+            .iter()
+            .map(|id| id.as_str().to_string())
+            .collect();
+        let account_id = self.account_id();
+        let at_ms = receipt.timestamp.as_millis();
+        let kind = match &receipt.r#type {
+            ReceiptType::ReadSelf | ReceiptType::PlayedSelf => {
+                if let Err(e) = self
+                    .archive
+                    .apply_self_read(&account_id, &chat, &ids, at_ms)
+                {
+                    warn!("Failed to apply a read of {chat} on another device: {e}");
+                }
+                return;
+            }
+            ReceiptType::ServerError => {
+                if let Err(e) = self.archive.raise_message_status(
+                    &account_id,
+                    &chat,
+                    &ids,
+                    MessageStatus::Error,
+                ) {
+                    warn!("Failed to store a message error in {chat}: {e}");
+                }
+                return;
+            }
+            ReceiptType::Delivered => ReceiptKind::Delivered,
+            ReceiptType::Read => ReceiptKind::Read,
+            ReceiptType::Played => ReceiptKind::Played,
+            _ => return,
+        };
+        let member = resolver
+            .participant(&source.sender, source.sender_alt.as_ref())
+            .0;
+        if self_jids.contains(&member) {
+            return;
+        }
+        if let Err(e) =
+            self.archive
+                .apply_member_receipts(&account_id, &chat, &member, &ids, kind, at_ms)
+        {
+            warn!("Failed to store receipts in {chat}: {e}");
+        }
+    }
+
+    /// The server's answer to a message this device sent: `sent`, or `error` when it refused
+    /// the message. Acks of other stanzas (receipts, notifications) are skipped.
+    fn apply_server_ack(&self, ack: &wa_events::ServerAck, self_jids: &[String]) {
+        if ack.class.as_deref().is_some_and(|class| class != "message") {
+            return;
+        }
+        let sent_to = self.pending_sends.lock().unwrap().remove(&ack.id);
+        // A send from before a restart: the chat the ack names.
+        let Some(chat) = sent_to.or_else(|| {
+            let from = ack.from.as_ref()?;
+            Self::stored_chat_jid(from, None, self_jids, &mut JidResolver::new(self))
+        }) else {
+            return;
+        };
+        let status = if ack.error.is_some() {
+            MessageStatus::Error
+        } else {
+            MessageStatus::Sent
+        };
+        if let Err(e) = self.archive.raise_message_status(
+            &self.account_id(),
+            &chat,
+            std::slice::from_ref(&ack.id),
+            status,
+        ) {
+            warn!("Failed to store the server ack of a message in {chat}: {e}");
+        }
+    }
+
+    /// A chat marked read or unread on another device of this number. A read moves the read
+    /// point to the newest message it covers, else to when it was made.
+    fn apply_chat_read_sync(&self, update: &wa_events::MarkChatAsReadUpdate, self_jids: &[String]) {
+        let Some(read) = update.action.read else {
+            return;
+        };
+        let Some(chat) =
+            Self::stored_chat_jid(&update.jid, None, self_jids, &mut JidResolver::new(self))
+        else {
+            return;
+        };
+        let account_id = self.account_id();
+        let stored = if read {
+            let upto = update
+                .action
+                .message_range
+                .as_option()
+                .and_then(|range| range.last_message_timestamp)
+                .filter(|ts| *ts > 0)
+                .map(unix_ms)
+                .unwrap_or_else(|| {
+                    update
+                        .action_timestamp
+                        .unwrap_or(update.timestamp)
+                        .as_millis()
+                });
+            self.archive
+                .mark_chat_read_upto(&account_id, &chat, Some(upto))
+        } else {
+            self.archive.mark_chat_unread(&account_id, &chat)
+        };
+        if let Err(e) = stored {
+            warn!("Failed to apply the read state of {chat} from another device: {e}");
+        }
+    }
+
+    /// Marks a stored chat read: syncs the read to the other devices of this number, sends
+    /// read receipts for its unread incoming messages (blue ticks; in a personal chat the
+    /// library sends self-only receipts instead when this number turned read receipts off) and
+    /// moves the read point to the newest stored message. With `read` false, marks it unread
+    /// on every device instead. This is the only place read receipts are sent from.
+    pub async fn mark_chat_read(&self, chat_jid: &str, read: bool) -> Result<ChatReadOutcome> {
+        let account_id = self.account_id();
+        let not_found = || -> anyhow::Error {
+            ChatError::NotFound(format!(
+                "Chat '{chat_jid}' is not stored for account '{account_id}'"
+            ))
+            .into()
+        };
+        if self
+            .archive
+            .chat_read_state(&account_id, chat_jid)?
+            .is_none()
+        {
+            return Err(not_found());
+        }
+        let client = self.connected_client().await?;
+        let jid = parse_chat_jid(chat_jid)?;
+        // WhatsApp addresses a group's members in the group's namespace, and a personal chat by
+        // the LID once this number moved its personal chats to LIDs.
+        let (wire_chat, members_lid) = if jid.is_group() {
+            let lid = match client.groups().routing_info(&jid).await {
+                Ok(info) => Some(info.addressing_mode == AddressingMode::Lid),
+                Err(e) => {
+                    debug!("No addressing mode for {chat_jid}, receipts keep stored JIDs: {e}");
+                    None
+                }
+            };
+            (jid, lid)
+        } else {
+            let lid = client.is_lid_migrated().await;
+            (wire_jid(&client, &jid, lid).await, None)
+        };
+        let latest = self.archive.latest_chat_message(&account_id, chat_jid)?;
+        let latest_sender = match &latest {
+            Some(m) if !m.from_me && wire_chat.is_group() => match m.sender_jid.as_deref() {
+                Some(sender) => wire_member(&client, sender, members_lid).await,
+                None => None,
+            },
+            _ => None,
+        };
+        let range = latest
+            .as_ref()
+            .map(|m| read_range(&wire_chat, m, latest_sender.as_ref()));
+        client
+            .chat_actions()
+            .mark_chat_as_read(&wire_chat, read, range)
+            .await
+            .map_err(|e| ChatError::FetchFailed(format!("Syncing the read state failed: {e}")))?;
+
+        if !read {
+            self.archive.mark_chat_unread(&account_id, chat_jid)?;
+            let state = self
+                .archive
+                .chat_read_state(&account_id, chat_jid)?
+                .ok_or_else(not_found)?;
+            return Ok(ChatReadOutcome {
+                unread_count: state.unread_count,
+                marked_unread: true,
+                receipts_sent: None,
+            });
+        }
+
+        let unread = self.archive.unread_messages(&account_id, chat_jid)?;
+        // One batch per sender in a group chat, where each receipt names the sender.
+        let mut batches: Vec<(Option<&str>, Vec<&str>)> = Vec::new();
+        for m in &unread {
+            let sender = if wire_chat.is_group() {
+                match m.sender_jid.as_deref() {
+                    Some(sender) => Some(sender),
+                    None => continue,
+                }
+            } else {
+                None
+            };
+            match batches.iter_mut().find(|(s, _)| *s == sender) {
+                Some((_, ids)) => ids.push(&m.message_id),
+                None => batches.push((sender, vec![&m.message_id])),
+            }
+        }
+        let mut receipts_sent = 0;
+        for (sender, ids) in batches {
+            let participant = match sender {
+                Some(sender) => match wire_member(&client, sender, members_lid).await {
+                    Some(participant) => Some(participant),
+                    None => continue,
+                },
+                None => None,
+            };
+            client
+                .mark_as_read(&wire_chat, participant.as_ref(), &ids)
+                .await
+                .map_err(|e| {
+                    ChatError::FetchFailed(format!("Sending read receipts failed: {e}"))
+                })?;
+            receipts_sent += ids.len();
+        }
+        self.archive.mark_chat_read(&account_id, chat_jid)?;
+        Ok(ChatReadOutcome {
+            unread_count: 0,
+            marked_unread: false,
+            receipts_sent: Some(receipts_sent),
+        })
     }
 
     /// Stores the group and personal conversations of a history sync (initial or on-demand),
@@ -1437,15 +1729,20 @@ impl WhatsAppEngine {
         self_jids: &[String],
         resolver: &mut JidResolver,
     ) -> Result<usize> {
+        let read = history_read_state(conversation, sync_type);
         let (chat_jid, inserted) = match stored_chat_kind(&conversation.id, self_jids) {
             None => return Ok(0),
             Some(ChatKind::Group) => {
                 let info = history_group_info(conversation, self_jids, resolver);
                 let rows =
                     history_message_rows(conversation, &conversation.id, None, self_jids, resolver);
-                let inserted =
-                    self.archive
-                        .ingest_group_chat_history(account_id, &info, &rows, now_secs())?;
+                let inserted = self.archive.ingest_group_chat_history(
+                    account_id,
+                    &info,
+                    &rows,
+                    read.as_ref(),
+                    now_secs(),
+                )?;
                 (conversation.id.clone(), inserted)
             }
             Some(ChatKind::Personal) => {
@@ -1470,9 +1767,13 @@ impl WhatsAppEngine {
                     .into_iter()
                     .filter_map(|n| n.as_deref().map(str::trim))
                     .find(|n| !n.is_empty());
-                let inserted = self
-                    .archive
-                    .ingest_personal_chat_history(account_id, &chat_jid, name, &rows)?;
+                let inserted = self.archive.ingest_personal_chat_history(
+                    account_id,
+                    &chat_jid,
+                    name,
+                    &rows,
+                    read.as_ref(),
+                )?;
                 if chat_jid != conversation.id {
                     self.archive
                         .merge_personal_chat(account_id, &conversation.id, &chat_jid)?;
@@ -1589,6 +1890,8 @@ struct MessageEnvelope {
     from_me: bool,
     timestamp_ms: i64,
     origin: MessageOrigin,
+    /// Where an own message got to, when known.
+    status: Option<MessageStatus>,
 }
 
 impl MessageEnvelope {
@@ -1610,6 +1913,8 @@ impl MessageEnvelope {
             quoted_body: None,
             raw: None,
             origin: self.origin,
+            status: self.status,
+            receipts: Vec::new(),
         }
     }
 }
@@ -1905,8 +2210,9 @@ fn history_message_row(
         from_me,
         timestamp_ms,
         origin: MessageOrigin::History,
+        status: info.status.filter(|_| from_me).and_then(web_message_status),
     };
-    match info.message.as_option() {
+    let mut row = match info.message.as_option() {
         Some(message) => message_to_row(message, envelope, resolver),
         None => info.message_stub_type.map(|stub| {
             let mut text = format!("{stub:?}").to_lowercase().replace('_', " ");
@@ -1915,7 +2221,106 @@ fn history_message_row(
             }
             envelope.into_row("system", Some(text))
         }),
+    }?;
+    if from_me {
+        let at = |ts: Option<i64>| ts.filter(|t| *t > 0).map(unix_ms);
+        row.receipts = info
+            .user_receipt
+            .iter()
+            .filter(|r| !r.user_jid.is_empty())
+            .filter_map(|r| {
+                let member = resolver.canonical(&r.user_jid).0;
+                (!self_jids.contains(&member)).then(|| MemberReceipt {
+                    member_jid: member,
+                    delivered_ms: at(r.receipt_timestamp),
+                    read_ms: at(r.read_timestamp),
+                    played_ms: at(r.played_timestamp),
+                })
+            })
+            .collect();
     }
+    Some(row)
+}
+
+/// The status of an own message as a history sync names it; `None` for values this build does
+/// not know.
+fn web_message_status(status: wa::web_message_info::Status) -> Option<MessageStatus> {
+    use wa::web_message_info::Status as S;
+    Some(match status {
+        S::ERROR => MessageStatus::Error,
+        S::PENDING => MessageStatus::Pending,
+        S::SERVER_ACK => MessageStatus::Sent,
+        S::DELIVERY_ACK => MessageStatus::Delivered,
+        S::READ => MessageStatus::Read,
+        S::PLAYED => MessageStatus::Played,
+        _ => return None,
+    })
+}
+
+/// What a history-sync conversation tells about its chat's read state, measured up to the
+/// newest message time it covers. On-demand answers only bring older messages and tell nothing.
+fn history_read_state(conversation: &wa::Conversation, sync_type: i32) -> Option<HistoryReadState> {
+    if sync_type == wa::history_sync::HistorySyncType::ON_DEMAND as i32 {
+        return None;
+    }
+    let newest_ms = conversation
+        .messages
+        .iter()
+        .filter_map(|m| m.message.as_option()?.message_timestamp)
+        .chain(conversation.conversation_timestamp)
+        .chain(conversation.last_msg_timestamp)
+        .filter_map(|ts| i64::try_from(ts).ok())
+        .max()
+        .map(unix_ms)?;
+    Some(HistoryReadState {
+        unread_count: conversation.unread_count.unwrap_or(0),
+        marked_unread: conversation.marked_as_unread.unwrap_or(false),
+        newest_ms,
+    })
+}
+
+/// Unix milliseconds of a WhatsApp timestamp, which is in seconds; a value too large to be
+/// seconds is already in milliseconds.
+fn unix_ms(ts: i64) -> i64 {
+    if ts >= 100_000_000_000 {
+        ts
+    } else {
+        ts.saturating_mul(1000)
+    }
+}
+
+/// `jid` in the namespace WhatsApp expects on the wire: its LID with `lid`, else its phone-number
+/// JID, as far as this number knows the mapping.
+async fn wire_jid(client: &Client, jid: &Jid, lid: bool) -> Jid {
+    if jid.is_lid() == lid || !(jid.is_lid() || jid.is_pn()) {
+        return jid.clone();
+    }
+    match client.get_lid_pn_entry(jid).await {
+        Ok(Some(entry)) if lid => Jid::new(&*entry.lid, Server::Lid),
+        Ok(Some(entry)) => Jid::new(&*entry.phone_number, Server::Pn),
+        _ => jid.clone(),
+    }
+}
+
+/// A stored group member (`stored`) as a read receipt or message key names them: in the group's
+/// namespace (`lid`), or as stored when that is unknown.
+async fn wire_member(client: &Client, stored: &str, lid: Option<bool>) -> Option<Jid> {
+    let member = Jid::from_str(stored).ok()?;
+    Some(match lid {
+        Some(lid) => wire_jid(client, &member, lid).await,
+        None => member,
+    })
+}
+
+/// The message range a read or unread sync covers: up to the chat's newest message, named by
+/// its key (`sender`: its author on the wire, for an incoming group message), as WhatsApp
+/// Web sends it. Timestamps are in seconds.
+fn read_range(chat: &Jid, latest: &LatestMessage, sender: Option<&Jid>) -> SyncActionMessageRange {
+    let ts = latest.timestamp_ms / 1000;
+    let key = MessageId::new(latest.message_id.clone())
+        .ok()
+        .and_then(|id| MessageRef::new(chat, id, sender, latest.from_me).ok());
+    message_range(ts, None, key.map(|key| (key, ts)))
 }
 
 fn participant_role(kind: ParticipantType) -> &'static str {
@@ -2181,6 +2586,8 @@ mod tests {
     const SELF_PN: &str = "628999@s.whatsapp.net";
     const SELF_LID: &str = "77000@lid";
     const BUDI: &str = "628111@s.whatsapp.net";
+    /// A person whose LID `55001@lid` the tests map to this number.
+    const RINA: &str = "6284445555@s.whatsapp.net";
 
     fn self_jids() -> Vec<String> {
         vec![SELF_PN.to_string(), SELF_LID.to_string()]
@@ -2240,24 +2647,49 @@ mod tests {
             .build()
     }
 
-    fn conversation(id: &str, messages: &[(&str, bool)]) -> wa::Conversation {
+    /// `message` with its time set to `secs`.
+    fn at(mut message: wa_events::InboundMessage, secs: i64) -> wa_events::InboundMessage {
+        let mut info = (*message.info).clone();
+        info.timestamp = whatsapp_rust::Timestamp::from_secs(secs).unwrap();
+        message.info = Arc::new(info);
+        message
+    }
+
+    /// A history-sync message `id` in `chat`, sent at `secs`.
+    fn web_message(chat: &str, id: &str, from_me: bool, secs: u64) -> wa::WebMessageInfo {
+        let mut key = wa::MessageKey::default();
+        key.remote_jid = Some(chat.to_string());
+        key.id = Some(id.to_string());
+        key.from_me = Some(from_me);
+        let mut info = wa::WebMessageInfo::default();
+        info.key = protobuf::MessageField::some(key);
+        info.message_timestamp = Some(secs);
+        info.message = protobuf::MessageField::some(wa::Message::text(format!("text {id}")));
+        info
+    }
+
+    fn conversation_of(id: &str, messages: Vec<wa::WebMessageInfo>) -> wa::Conversation {
         let mut conversation = wa::Conversation::default();
         conversation.id = id.to_string();
-        for (i, (message_id, from_me)) in messages.iter().enumerate() {
-            let mut key = wa::MessageKey::default();
-            key.remote_jid = Some(id.to_string());
-            key.id = Some(message_id.to_string());
-            key.from_me = Some(*from_me);
-            let mut info = wa::WebMessageInfo::default();
-            info.key = protobuf::MessageField::some(key);
-            info.message_timestamp = Some(1_000 + i as u64);
-            info.message =
-                protobuf::MessageField::some(wa::Message::text(format!("text {message_id}")));
+        for info in messages {
             let mut entry = wa::HistorySyncMsg::default();
             entry.message = protobuf::MessageField::some(info);
             conversation.messages.push(entry);
         }
         conversation
+    }
+
+    fn conversation(id: &str, messages: &[(&str, bool)]) -> wa::Conversation {
+        conversation_of(
+            id,
+            messages
+                .iter()
+                .enumerate()
+                .map(|(i, (message_id, from_me))| {
+                    web_message(id, message_id, *from_me, 1_000 + i as u64)
+                })
+                .collect(),
+        )
     }
 
     fn stored(archive: &Archive, chat: &str) -> Vec<(String, Option<String>)> {
@@ -2416,7 +2848,7 @@ mod tests {
         let self_jids = self_jids();
         let mut resolver = JidResolver::new(&engine);
         let mut key =
-            |raw: &str| WhatsAppEngine::sent_chat_jid(&jid(raw), &self_jids, &mut resolver);
+            |raw: &str| WhatsAppEngine::stored_chat_jid(&jid(raw), None, &self_jids, &mut resolver);
         assert_eq!(key(BUDI).as_deref(), Some(BUDI));
         assert_eq!(key("628111:2@s.whatsapp.net").as_deref(), Some(BUDI));
         assert_eq!(
@@ -2432,6 +2864,321 @@ mod tests {
         ] {
             assert_eq!(key(none), None, "{none}");
         }
+    }
+
+    /// A receipt of `kind` for `ids` in `chat` from `sender` (its phone number `alt`), at `secs`.
+    fn receipt(
+        chat: &str,
+        sender: &str,
+        alt: Option<&str>,
+        kind: ReceiptType,
+        ids: &[&str],
+        secs: i64,
+    ) -> wa_events::Receipt {
+        wa_events::Receipt::builder()
+            .source(MessageSource {
+                chat: jid(chat),
+                sender: jid(sender),
+                is_from_me: matches!(kind, ReceiptType::ReadSelf | ReceiptType::PlayedSelf),
+                is_group: chat.ends_with("@g.us"),
+                sender_alt: alt.map(jid),
+                ..Default::default()
+            })
+            .message_ids(ids.iter().map(|id| (*id).into()).collect())
+            .timestamp(whatsapp_rust::Timestamp::from_secs(secs).unwrap())
+            .r#type(kind)
+            .offline(false)
+            .build()
+    }
+
+    /// The status of a stored message and, in a group chat, its (delivered, read) counts.
+    fn ticks(
+        archive: &Archive,
+        chat: &str,
+        id: &str,
+    ) -> (Option<MessageStatus>, Option<(i64, i64)>) {
+        let message = archive
+            .list_chat_messages("work", chat, None, None, 50)
+            .unwrap()
+            .messages
+            .into_iter()
+            .find(|m| m.message_id == id)
+            .unwrap();
+        (
+            message.status,
+            message.receipts.map(|r| (r.delivered, r.read)),
+        )
+    }
+
+    fn unread(archive: &Archive, chat: &str) -> (i64, bool) {
+        let state = archive.chat_read_state("work", chat).unwrap().unwrap();
+        (state.unread_count, state.marked_unread)
+    }
+
+    #[tokio::test]
+    async fn test_receipts_update_ticks_and_read_points() {
+        let dir = tempfile::tempdir().unwrap();
+        let (engine, archive) = engine(dir.path());
+        map_lid(dir.path(), "55001", "6284445555");
+        archive
+            .sync_group_chat_overviews(
+                "work",
+                &[GroupChatOverview {
+                    jid: GROUP.to_string(),
+                    participant_count: Some(3),
+                    ..Default::default()
+                }],
+                1,
+            )
+            .unwrap();
+        let self_jids = self_jids();
+        engine.store_live_chat_messages(
+            &[
+                at(inbound("G1", GROUP, SELF_PN, true, None), 100),
+                at(inbound("P1", RINA, SELF_PN, true, None), 100),
+                at(inbound("P2", RINA, RINA, false, None), 200),
+            ],
+            &self_jids,
+        );
+        // Own messages from another device of this number are on the server already.
+        assert_eq!(
+            ticks(&archive, GROUP, "G1"),
+            (Some(MessageStatus::Sent), Some((0, 0)))
+        );
+        assert_eq!(
+            ticks(&archive, RINA, "P1"),
+            (Some(MessageStatus::Sent), None)
+        );
+        assert_eq!(unread(&archive, RINA), (1, false));
+
+        for r in [
+            // The person reads from their LID; the chat is keyed by their phone number.
+            receipt(
+                "55001@lid",
+                "55001@lid",
+                None,
+                ReceiptType::Read,
+                &["P1"],
+                300,
+            ),
+            receipt(
+                GROUP,
+                "628222@s.whatsapp.net",
+                None,
+                ReceiptType::Delivered,
+                &["G1"],
+                300,
+            ),
+            receipt(
+                GROUP,
+                "77001@lid",
+                Some("628333@s.whatsapp.net"),
+                ReceiptType::Read,
+                &["G1"],
+                310,
+            ),
+            // Another device of this number got the message: not a member's receipt.
+            receipt(
+                GROUP,
+                "628999:3@s.whatsapp.net",
+                None,
+                ReceiptType::Delivered,
+                &["G1"],
+                300,
+            ),
+            receipt(
+                "status@broadcast",
+                BUDI,
+                None,
+                ReceiptType::Read,
+                &["G1"],
+                300,
+            ),
+            // Read on the phone.
+            receipt(RINA, SELF_PN, None, ReceiptType::ReadSelf, &["P2"], 400),
+        ] {
+            engine.apply_receipt(&r, &self_jids);
+        }
+        assert_eq!(
+            ticks(&archive, RINA, "P1"),
+            (Some(MessageStatus::Read), None)
+        );
+        // Both other members got it, one read it.
+        assert_eq!(
+            ticks(&archive, GROUP, "G1"),
+            (Some(MessageStatus::Delivered), Some((2, 1)))
+        );
+        let members: Vec<_> = archive
+            .message_receipts("work", GROUP, "G1")
+            .unwrap()
+            .unwrap()
+            .members
+            .into_iter()
+            .map(|m| m.jid)
+            .collect();
+        assert_eq!(members, ["628333@s.whatsapp.net", "628222@s.whatsapp.net"]);
+        assert_eq!(unread(&archive, RINA), (0, false));
+    }
+
+    #[test]
+    fn test_server_acks_and_read_syncs() {
+        let dir = tempfile::tempdir().unwrap();
+        let (engine, archive) = engine(dir.path());
+        map_lid(dir.path(), "55001", "6284445555");
+        let self_jids = self_jids();
+        let row = |id: &str, ts: i64, from_me: bool| {
+            MessageEnvelope {
+                chat_jid: RINA.to_string(),
+                message_id: id.to_string(),
+                sender_jid: Some(if from_me { SELF_PN } else { RINA }.to_string()),
+                push_name: None,
+                from_me,
+                timestamp_ms: ts,
+                origin: if from_me {
+                    MessageOrigin::Sent
+                } else {
+                    MessageOrigin::Live
+                },
+                status: from_me.then_some(MessageStatus::Pending),
+            }
+            .into_row("text", Some(format!("text {id}")))
+        };
+        archive
+            .insert_chat_messages(
+                "work",
+                &[
+                    row("S1", 1_000, true),
+                    row("S2", 2_000, true),
+                    row("I1", 3_000, false),
+                ],
+            )
+            .unwrap();
+        let ack = |id: &str, class: &str, error: Option<&str>| {
+            wa_events::ServerAck::builder()
+                .id(id.to_string())
+                .class(class.to_string())
+                .from(jid(RINA))
+                .maybe_error(error.map(str::to_string))
+                .build()
+        };
+        engine.apply_server_ack(&ack("S1", "message", None), &self_jids);
+        engine.apply_server_ack(&ack("S2", "message", Some("479")), &self_jids);
+        engine.apply_server_ack(&ack("S2", "receipt", None), &self_jids);
+        assert_eq!(ticks(&archive, RINA, "S1").0, Some(MessageStatus::Sent));
+        assert_eq!(ticks(&archive, RINA, "S2").0, Some(MessageStatus::Error));
+        // A refusal that names no chat finds the message this device sent.
+        let sent = row("S3", 2_500, true);
+        assert!(engine.store_outgoing_row(Some(&sent)));
+        let refusal = wa_events::ServerAck::builder()
+            .id("S3".to_string())
+            .error("479".to_string())
+            .build();
+        engine.apply_server_ack(&refusal, &self_jids);
+        assert_eq!(ticks(&archive, RINA, "S3").0, Some(MessageStatus::Error));
+
+        // Marked unread, then read, on the phone, which names the chat by the person's LID.
+        let sync = |read: bool, last_secs: Option<i64>, at_secs: i64| {
+            let mut action = wa::sync_action_value::MarkChatAsReadAction::default();
+            action.read = Some(read);
+            if let Some(secs) = last_secs {
+                let mut range = wa::sync_action_value::SyncActionMessageRange::default();
+                range.last_message_timestamp = Some(secs);
+                action.message_range = protobuf::MessageField::some(range);
+            }
+            wa_events::MarkChatAsReadUpdate::builder()
+                .jid(jid("55001@lid"))
+                .timestamp(whatsapp_rust::Timestamp::from_secs(at_secs).unwrap())
+                .action(Box::new(action))
+                .from_full_sync(false)
+                .build()
+        };
+        // The reply S2 read the chat up to it; I1 came after.
+        assert_eq!(unread(&archive, RINA), (1, false));
+        engine.apply_chat_read_sync(&sync(false, None, 10), &self_jids);
+        assert_eq!(unread(&archive, RINA), (1, true));
+        // The read covers the messages up to the range's newest one (in seconds).
+        engine.apply_chat_read_sync(&sync(true, Some(2), 10), &self_jids);
+        assert_eq!(unread(&archive, RINA), (1, false));
+        engine.apply_chat_read_sync(&sync(true, Some(3), 10), &self_jids);
+        assert_eq!(unread(&archive, RINA), (0, false));
+        // Without a range, up to when it was made.
+        archive
+            .insert_chat_messages("work", &[row("I2", 20_000, false)])
+            .unwrap();
+        engine.apply_chat_read_sync(&sync(true, None, 10), &self_jids);
+        assert_eq!(unread(&archive, RINA), (1, false));
+        engine.apply_chat_read_sync(&sync(true, None, 30), &self_jids);
+        assert_eq!(unread(&archive, RINA), (0, false));
+    }
+
+    #[test]
+    fn test_history_conversations_carry_read_state() {
+        let dir = tempfile::tempdir().unwrap();
+        let (engine, archive) = engine(dir.path());
+        map_lid(dir.path(), "55001", "6284445555");
+        let self_jids = self_jids();
+        let mut resolver = JidResolver::new(&engine);
+        let initial = wa::history_sync::HistorySyncType::INITIAL_BOOTSTRAP as i32;
+        let on_demand = wa::history_sync::HistorySyncType::ON_DEMAND as i32;
+
+        let mut own = web_message(GROUP, "H2", true, 1_001);
+        own.status = Some(wa::web_message_info::Status::DELIVERY_ACK);
+        for (member, read_secs) in [("55001@lid", 1_005), (SELF_PN, 1_006)] {
+            let mut receipt = wa::UserReceipt::default();
+            receipt.user_jid = member.to_string();
+            receipt.read_timestamp = Some(read_secs);
+            own.user_receipt.push(receipt);
+        }
+        let mut group = conversation_of(
+            GROUP,
+            vec![
+                web_message(GROUP, "H1", false, 1_000),
+                own,
+                web_message(GROUP, "H3", false, 1_002),
+                web_message(GROUP, "H4", false, 1_003),
+            ],
+        );
+        group.unread_count = Some(2);
+        engine
+            .ingest_history_conversation("work", &group, initial, &self_jids, &mut resolver)
+            .unwrap();
+        // The two newest incoming messages are unread.
+        assert_eq!(unread(&archive, GROUP), (2, false));
+        assert_eq!(
+            archive
+                .chat_read_state("work", GROUP)
+                .unwrap()
+                .unwrap()
+                .read_upto_ms,
+            Some(1_000_000)
+        );
+        assert_eq!(
+            ticks(&archive, GROUP, "H2"),
+            (Some(MessageStatus::Delivered), Some((1, 1)))
+        );
+        let info = archive
+            .message_receipts("work", GROUP, "H2")
+            .unwrap()
+            .unwrap();
+        assert_eq!(info.members.len(), 1);
+        assert_eq!(info.members[0].jid, RINA);
+        assert_eq!(info.members[0].read_ms, Some(1_005_000));
+
+        // Marked unread, with no unread count given: nothing is unread.
+        let mut budi = conversation(BUDI, &[("B1", false), ("B2", false)]);
+        budi.marked_as_unread = Some(true);
+        engine
+            .ingest_history_conversation("work", &budi, initial, &self_jids, &mut resolver)
+            .unwrap();
+        assert_eq!(unread(&archive, BUDI), (0, true));
+
+        // An on-demand page only brings older messages; the read state stays.
+        let mut older = conversation_of(GROUP, vec![web_message(GROUP, "H0", false, 900)]);
+        older.unread_count = Some(1);
+        engine
+            .ingest_history_conversation("work", &older, on_demand, &self_jids, &mut resolver)
+            .unwrap();
+        assert_eq!(unread(&archive, GROUP), (2, false));
     }
 
     #[test]

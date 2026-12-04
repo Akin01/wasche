@@ -11,6 +11,10 @@ use whatsapp_rust::prelude::MessageExt;
 use whatsapp_rust::prelude::wa;
 use whatsapp_rust::waproto::codec;
 
+use super::read_state::{
+    self, HistoryReadState, MemberReceipt, MessageStatus, RECEIPT_COUNT_COLUMNS, ReceiptCounts,
+    group_member_total, now_ms,
+};
 use super::{Archive, ArchiveError};
 
 /// Why a number may not send to a group chat.
@@ -163,6 +167,11 @@ pub struct ChatMessageRow {
     /// The encoded `wa::Message`, so new kinds can be rendered later without a re-sync.
     pub raw: Option<Vec<u8>>,
     pub origin: MessageOrigin,
+    /// Where an own message got to; `None` for incoming messages and when unknown. A message
+    /// already stored takes it when it is further along.
+    pub status: Option<MessageStatus>,
+    /// Receipts of an own message (history syncs carry them).
+    pub receipts: Vec<MemberReceipt>,
 }
 
 /// A group chat as listed in the tree.
@@ -183,6 +192,12 @@ pub struct GroupChat {
     pub last_message_at: Option<i64>,
     pub message_count: i64,
     pub updated_at: i64,
+    /// Incoming messages newer than the read point (reactions and history notices aside).
+    pub unread_count: i64,
+    /// Marked unread here or on the phone.
+    pub marked_unread: bool,
+    /// Incoming messages newer than this (unix ms) are unread; `None`: all of them are.
+    pub read_upto_ms: Option<i64>,
 }
 
 #[derive(Clone, Debug, Serialize, PartialEq, Eq)]
@@ -241,6 +256,10 @@ pub struct ChatMessage {
     pub origin: String,
     /// The link preview WhatsApp attached to a text message.
     pub link: Option<LinkPreview>,
+    /// Where an own message got to; `None` for incoming messages and when unknown.
+    pub status: Option<MessageStatus>,
+    /// How many members got, read and played an own message of a group chat.
+    pub receipts: Option<ReceiptCounts>,
 }
 
 /// A text message's link preview, read from its stored protobuf.
@@ -551,7 +570,20 @@ pub struct ChatMessagePage {
     pub anchor_id: Option<i64>,
     /// The last on-demand history request of this chat; `None` when none was sent.
     pub history_sync: Option<ChatHistorySync>,
+    /// The server clock when the page was read: the `changed_since` of the next poll.
+    pub now_ms: i64,
 }
+
+/// Stored messages of a chat whose status or receipts changed since a poll, in row order.
+#[derive(Clone, Debug, Serialize, PartialEq, Eq)]
+pub struct ChatMessageChanges {
+    pub messages: Vec<ChatMessage>,
+    /// The server clock when they were read: the `changed_since` of the next poll.
+    pub now_ms: i64,
+}
+
+/// Most changed messages one `changed_since` poll returns.
+const CHANGES_LIMIT: i64 = 500;
 
 /// What a page around one message is anchored on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -599,16 +631,24 @@ pub(super) fn contact_name(alias: &str) -> String {
     )
 }
 
-const GROUP_CHAT_COLUMNS: &str = "g.account_id, g.jid, g.subject, g.participant_count, g.is_parent,
+const GROUP_CHAT_COLUMNS: &str = concat!(
+    "g.account_id, g.jid, g.subject, g.participant_count, g.is_parent,
     g.parent_jid, g.subgroup_kind, g.self_role, g.is_announcement, g.avatar_url, g.left_at,
     g.updated_at,
     (SELECT MAX(m.timestamp_ms) FROM chat_messages m
         WHERE m.account_id = g.account_id AND m.chat_jid = g.jid),
     (SELECT COUNT(*) FROM chat_messages m
-        WHERE m.account_id = g.account_id AND m.chat_jid = g.jid)";
+        WHERE m.account_id = g.account_id AND m.chat_jid = g.jid),
+    g.read_upto_ms, g.marked_unread,
+    (SELECT COUNT(*) FROM chat_messages m
+        WHERE m.account_id = g.account_id AND m.chat_jid = g.jid
+          AND m.timestamp_ms > COALESCE(g.read_upto_ms, -1) AND ",
+    unread_message_filter!(),
+    ")"
+);
 
 /// Number of columns `GROUP_CHAT_COLUMNS` selects.
-const GROUP_CHAT_COLUMN_COUNT: usize = 14;
+const GROUP_CHAT_COLUMN_COUNT: usize = 17;
 
 fn map_group_chat(row: &rusqlite::Row) -> rusqlite::Result<GroupChat> {
     Ok(GroupChat {
@@ -626,6 +666,9 @@ fn map_group_chat(row: &rusqlite::Row) -> rusqlite::Result<GroupChat> {
         updated_at: row.get(11)?,
         last_message_at: row.get(12)?,
         message_count: row.get(13)?,
+        read_upto_ms: row.get(14)?,
+        marked_unread: row.get(15)?,
+        unread_count: row.get(16)?,
     })
 }
 
@@ -663,7 +706,7 @@ fn replace_participants(
 }
 
 /// The table holding the list row (and on-demand history state) of a chat.
-fn chat_table(jid: &str) -> &'static str {
+pub(super) fn chat_table(jid: &str) -> &'static str {
     match chat_kind(jid) {
         Some(ChatKind::Group) => "wa_group_chats",
         _ => "wa_personal_chats",
@@ -708,26 +751,63 @@ struct ChatRows<'a> {
     conn: &'a rusqlite::Connection,
     account_id: &'a str,
     chat_jid: &'a str,
+    group: bool,
+    /// Members of a group chat other than this number, when known.
+    total: Option<i64>,
+    /// The server clock when the read started, the `now_ms` it answers with.
+    now_ms: i64,
 }
 
-/// The query of [`ChatRows::fetch`] for `filter` with `arg_count` bound values.
-fn fetch_sql(filter: &str, oldest_first: bool, arg_count: usize) -> String {
-    let order = if oldest_first { "ASC" } else { "DESC" };
+/// The query of the messages of chat `?1`/`?2` matching `filter`, ordered by `order`, with
+/// the limit bound as `?{limit_index}`; [`map_chat_message`] reads its rows.
+fn message_sql(filter: &str, order: &str, limit_index: usize) -> String {
     format!(
         "SELECT m.id, m.message_id, m.sender_jid, m.push_name, m.from_me, m.timestamp_ms,
             m.kind, m.body, m.file_name, m.mime_type, m.thumbnail, m.quoted_id,
-            m.quoted_sender, m.quoted_body, m.origin, {sender_name}, {quoted_name}, r.raw
+            m.quoted_sender, m.quoted_body, m.origin, {sender_name}, {quoted_name}, r.raw,
+            m.status, {RECEIPT_COUNT_COLUMNS}
          FROM chat_messages m
          LEFT JOIN contacts c ON c.id = m.sender_jid
          LEFT JOIN contacts q ON q.id = m.quoted_sender
          LEFT JOIN chat_message_raw r ON m.kind = 'text' AND r.message_id = m.id
          WHERE m.account_id = ?1 AND m.chat_jid = ?2 {filter}
-         ORDER BY m.timestamp_ms {order}, m.id {order}
+         ORDER BY {order}
          LIMIT ?{limit_index}",
         sender_name = contact_name("c"),
         quoted_name = contact_name("q"),
-        limit_index = arg_count + 3,
     )
+}
+
+/// The query of [`ChatRows::fetch`] for `filter` with `arg_count` bound values.
+fn fetch_sql(filter: &str, oldest_first: bool, arg_count: usize) -> String {
+    let order = if oldest_first { "ASC" } else { "DESC" };
+    message_sql(
+        filter,
+        &format!("m.timestamp_ms {order}, m.id {order}"),
+        arg_count + 3,
+    )
+}
+
+impl<'a> ChatRows<'a> {
+    fn new(conn: &'a rusqlite::Connection, account_id: &'a str, chat_jid: &'a str) -> Result<Self> {
+        let group = chat_kind(chat_jid) == Some(ChatKind::Group);
+        Ok(Self {
+            conn,
+            account_id,
+            chat_jid,
+            group,
+            total: if group {
+                group_member_total(conn, account_id, chat_jid)?
+            } else {
+                None
+            },
+            now_ms: now_ms(),
+        })
+    }
+
+    fn map(&self, r: &rusqlite::Row) -> rusqlite::Result<ChatMessage> {
+        map_chat_message(r, self.group, self.total)
+    }
 }
 
 impl ChatRows<'_> {
@@ -749,7 +829,7 @@ impl ChatRows<'_> {
         let rows = self
             .conn
             .prepare_cached(&sql)?
-            .query_map(values.as_slice(), map_chat_message)?
+            .query_map(values.as_slice(), |r| self.map(r))?
             .collect::<rusqlite::Result<_>>()?;
         Ok(rows)
     }
@@ -823,15 +903,50 @@ impl ChatRows<'_> {
             has_more_after,
             anchor_id,
             history_sync: history_sync_state(self.conn, self.account_id, self.chat_jid)?,
+            now_ms: self.now_ms,
+        })
+    }
+
+    /// Up to [`CHANGES_LIMIT`] messages whose status or receipts changed at or after
+    /// `since_ms`, in row order.
+    fn changed_since(&self, since_ms: i64) -> Result<ChatMessageChanges> {
+        let messages = self
+            .conn
+            .prepare_cached(&message_sql("AND m.status_ms >= ?3", "m.id", 4))?
+            .query_map(
+                params![self.account_id, self.chat_jid, since_ms, CHANGES_LIMIT],
+                |r| self.map(r),
+            )?
+            .collect::<rusqlite::Result<_>>()?;
+        Ok(ChatMessageChanges {
+            messages,
+            now_ms: self.now_ms,
         })
     }
 }
 
-/// A [`ChatMessage`] from a row of [`ChatRows::fetch`].
-fn map_chat_message(r: &rusqlite::Row) -> rusqlite::Result<ChatMessage> {
+/// A [`ChatMessage`] from a row of [`message_sql`], in a group chat (`group`) of `total` other
+/// members or a personal chat.
+fn map_chat_message(
+    r: &rusqlite::Row,
+    group: bool,
+    total: Option<i64>,
+) -> rusqlite::Result<ChatMessage> {
     let sender_jid: Option<String> = r.get(2)?;
     let push_name: Option<String> = r.get(3)?;
     let thumbnail: Option<Vec<u8>> = r.get(10)?;
+    let from_me: bool = r.get(4)?;
+    let (status, receipts) = if from_me {
+        read_state::own_message_state(
+            group,
+            total,
+            r.get::<_, Option<i64>>(18)?
+                .and_then(MessageStatus::from_code),
+            (r.get(19)?, r.get(20)?, r.get(21)?),
+        )
+    } else {
+        (None, None)
+    };
     Ok(ChatMessage {
         id: r.get(0)?,
         message_id: r.get(1)?,
@@ -841,7 +956,7 @@ fn map_chat_message(r: &rusqlite::Row) -> rusqlite::Result<ChatMessage> {
             .or_else(|| push_name.clone()),
         sender_jid,
         push_name,
-        from_me: r.get(4)?,
+        from_me,
         timestamp_ms: r.get(5)?,
         kind: r.get(6)?,
         body: r.get(7)?,
@@ -857,9 +972,14 @@ fn map_chat_message(r: &rusqlite::Row) -> rusqlite::Result<ChatMessage> {
             .get::<_, Option<Vec<u8>>>(17)?
             .as_deref()
             .and_then(link_preview),
+        status,
+        receipts,
     })
 }
 
+/// Stores chat messages (a message already stored keeps its row) and their read state: the
+/// status and receipts own messages carry (raising those of stored copies), and the read point
+/// of chats this number wrote in, which a reply reads up to. Returns how many rows were new.
 pub(super) fn insert_messages(
     tx: &Transaction,
     account_id: &str,
@@ -868,14 +988,19 @@ pub(super) fn insert_messages(
     let mut insert = tx.prepare_cached(
         "INSERT INTO chat_messages
             (account_id, chat_jid, message_id, sender_jid, push_name, from_me, timestamp_ms, kind,
-             body, file_name, mime_type, thumbnail, quoted_id, quoted_sender, quoted_body, origin)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)
+             body, file_name, mime_type, thumbnail, quoted_id, quoted_sender, quoted_body, origin,
+             status)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)
          ON CONFLICT(account_id, chat_jid, message_id) DO NOTHING",
     )?;
     let mut insert_raw =
         tx.prepare_cached("INSERT INTO chat_message_raw (message_id, raw) VALUES (?1, ?2)")?;
+    let now = now_ms();
     let mut inserted = 0;
+    // Per chat, the newest message this number wrote live or from here.
+    let mut replied: HashMap<&str, i64> = HashMap::new();
     for r in rows {
+        let status = r.status.filter(|_| r.from_me);
         let added = insert.execute(params![
             account_id,
             r.chat_jid,
@@ -893,6 +1018,7 @@ pub(super) fn insert_messages(
             r.quoted_sender,
             r.quoted_body,
             r.origin.as_str(),
+            status.map(MessageStatus::code),
         ])?;
         if added == 1
             && let Some(raw) = &r.raw
@@ -900,8 +1026,30 @@ pub(super) fn insert_messages(
             insert_raw.execute(params![tx.last_insert_rowid(), raw])?;
         }
         inserted += added;
+        if !r.from_me {
+            continue;
+        }
+        // A copy of a stored message brings what the stored one lacks; both mark it changed.
+        if added == 0
+            && let Some(status) = status
+        {
+            read_state::raise_status(tx, account_id, &r.chat_jid, &r.message_id, status, now)?;
+        }
+        if !r.receipts.is_empty()
+            && read_state::upsert_receipts(tx, account_id, &r.chat_jid, &r.message_id, &r.receipts)?
+            && added == 0
+        {
+            read_state::touch_message(tx, account_id, &r.chat_jid, &r.message_id, now)?;
+        }
+        if r.origin != MessageOrigin::History {
+            let newest = replied.entry(r.chat_jid.as_str()).or_insert(r.timestamp_ms);
+            *newest = (*newest).max(r.timestamp_ms);
+        }
     }
     touch_personal_chats(tx, account_id, rows)?;
+    for (chat_jid, ts) in replied {
+        read_state::mark_read_upto(tx, account_id, chat_jid, Some(ts))?;
+    }
     Ok(inserted)
 }
 
@@ -1079,12 +1227,14 @@ impl Archive {
     }
 
     /// Stores one history-sync conversation: group subject/description/participants (only
-    /// while no fresher fetched metadata exists) and its messages. Returns new messages stored.
+    /// while no fresher fetched metadata exists), its messages and, when the conversation
+    /// tells, its read state. Returns new messages stored.
     pub fn ingest_group_chat_history(
         &self,
         account_id: &str,
         info: &GroupChatHistoryInfo,
         messages: &[ChatMessageRow],
+        read: Option<&HistoryReadState>,
         now: i64,
     ) -> Result<usize> {
         let participant_count =
@@ -1137,6 +1287,9 @@ impl Archive {
             replace_participants(&tx, account_id, &info.jid, &info.participants)?;
         }
         let inserted = insert_messages(&tx, account_id, messages)?;
+        if let Some(read) = read {
+            read_state::apply_history_read_state(&tx, account_id, &info.jid, read)?;
+        }
         tx.commit()?;
         Ok(inserted)
     }
@@ -1200,14 +1353,29 @@ impl Archive {
         Ok(inserted > 0)
     }
 
-    /// Stores chat messages; a message already stored (by any origin) is kept as is.
-    /// Returns how many rows were new.
+    /// Stores chat messages; a message already stored (by any origin) is kept, and only takes
+    /// the further status of own messages. Returns how many rows were new.
     pub fn insert_chat_messages(&self, account_id: &str, rows: &[ChatMessageRow]) -> Result<usize> {
         let mut conn = self.conn.lock().unwrap();
         let tx = conn.transaction()?;
         let inserted = insert_messages(&tx, account_id, rows)?;
         tx.commit()?;
         Ok(inserted)
+    }
+
+    /// Removes a stored chat message: an outgoing one whose send failed.
+    pub fn delete_chat_message(
+        &self,
+        account_id: &str,
+        chat_jid: &str,
+        message_id: &str,
+    ) -> Result<()> {
+        let conn = self.conn.lock().unwrap();
+        conn.execute(
+            "DELETE FROM chat_messages WHERE account_id = ?1 AND chat_jid = ?2 AND message_id = ?3",
+            params![account_id, chat_jid, message_id],
+        )?;
+        Ok(())
     }
 
     /// Group chats of one account (or all), ordered by account, then subject (case-insensitive).
@@ -1343,11 +1511,7 @@ impl Archive {
         limit: usize,
     ) -> Result<ChatMessagePage> {
         let conn = self.conn.lock().unwrap();
-        let chat = ChatRows {
-            conn: &conn,
-            account_id,
-            chat_jid,
-        };
+        let chat = ChatRows::new(&conn, account_id, chat_jid)?;
         let limit = limit as i64;
         let mut messages = match (before, after) {
             (None, None) => chat.fetch("", &[], false, limit)?,
@@ -1362,6 +1526,19 @@ impl Archive {
         chat.page(messages, after, before, None)
     }
 
+    /// Stored messages of a chat whose status or receipts changed at or after `since_ms`
+    /// (unix ms), in row order, at most 500: what a poll needs to update the ticks of messages
+    /// it shows. Pass the `now_ms` of the previous answer.
+    pub fn list_chat_message_changes(
+        &self,
+        account_id: &str,
+        chat_jid: &str,
+        since_ms: i64,
+    ) -> Result<ChatMessageChanges> {
+        let conn = self.conn.lock().unwrap();
+        ChatRows::new(&conn, account_id, chat_jid)?.changed_since(since_ms)
+    }
+
     /// A page of up to `limit` messages around an anchor, newest first: about half at or
     /// before the anchor and the rest after it, one side filling in where the other runs
     /// short (timestamp groups at either end are completed, as in [`Self::list_chat_messages`]).
@@ -1374,11 +1551,7 @@ impl Archive {
         limit: usize,
     ) -> Result<ChatMessagePage> {
         let conn = self.conn.lock().unwrap();
-        let chat = ChatRows {
-            conn: &conn,
-            account_id,
-            chat_jid,
-        };
+        let chat = ChatRows::new(&conn, account_id, chat_jid)?;
         let anchor = match around {
             MessageAround::MessageId(message_id) => Some(
                 conn.prepare_cached(
@@ -1606,6 +1779,8 @@ mod tests {
             quoted_body: None,
             raw: None,
             origin,
+            status: None,
+            receipts: Vec::new(),
         }
     }
 
@@ -1647,7 +1822,7 @@ mod tests {
         let older = message("OLD", 1_000, MessageOrigin::History);
         assert_eq!(
             archive
-                .ingest_group_chat_history("work", &info, &[history, older], 2)
+                .ingest_group_chat_history("work", &info, &[history, older], None, 2)
                 .unwrap(),
             1
         );
@@ -1712,7 +1887,13 @@ mod tests {
             ..Default::default()
         };
         archive
-            .ingest_group_chat_history("work", &info, &[message("A", 1, MessageOrigin::Live)], 2)
+            .ingest_group_chat_history(
+                "work",
+                &info,
+                &[message("A", 1, MessageOrigin::Live)],
+                None,
+                2,
+            )
             .unwrap();
 
         let detail = archive
@@ -2334,8 +2515,10 @@ mod tests {
 
         conn.execute_batch(crate::archive::SCHEMA).unwrap();
         migrate_chat_messages(&conn).unwrap();
+        read_state::migrate(&conn).unwrap();
         // Opening the archive again finds nothing left to do.
         migrate_chat_messages(&conn).unwrap();
+        read_state::migrate(&conn).unwrap();
 
         let names = |sql: &str| -> Vec<String> {
             conn.prepare(sql)

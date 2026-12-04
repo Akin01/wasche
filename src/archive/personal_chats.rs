@@ -10,6 +10,7 @@ use super::Archive;
 use super::group_chats::{
     ChatMessageRow, GroupChat, GroupChatDetail, insert_messages, phone_from_jid, shown_name_sql,
 };
+use super::read_state::{self, HistoryReadState};
 
 /// A personal chat as listed in the tree.
 #[derive(Clone, Debug, Serialize, PartialEq, Eq)]
@@ -26,6 +27,12 @@ pub struct PersonalChat {
     pub last_message_at: Option<i64>,
     pub message_count: i64,
     pub updated_at: i64,
+    /// Incoming messages newer than the read point (reactions and history notices aside).
+    pub unread_count: i64,
+    /// Marked unread here or on the phone.
+    pub marked_unread: bool,
+    /// Incoming messages newer than this (unix ms) are unread; `None`: all of them are.
+    pub read_upto_ms: Option<i64>,
 }
 
 /// A contact group the person of a personal chat belongs to.
@@ -61,7 +68,7 @@ pub enum ChatListItem {
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum ChatDetail {
     Group(Box<GroupChatDetail>),
-    Personal(PersonalChatDetail),
+    Personal(Box<PersonalChatDetail>),
 }
 
 /// Columns of a personal chat. `key` is the alias providing `account_id` and `jid`, `p` the
@@ -73,11 +80,15 @@ fn personal_chat_columns(key: &str) -> String {
         c.avatar_url, p.last_message_ms,
         (SELECT COUNT(*) FROM chat_messages m
             WHERE m.account_id = {key}.account_id AND m.chat_jid = {key}.jid),
-        COALESCE(p.updated_at, 0)",
+        COALESCE(p.updated_at, 0), p.read_upto_ms, COALESCE(p.marked_unread, 0),
+        (SELECT COUNT(*) FROM chat_messages m
+            WHERE m.account_id = {key}.account_id AND m.chat_jid = {key}.jid
+              AND m.timestamp_ms > COALESCE(p.read_upto_ms, -1) AND {})",
         shown_name_sql("c.full_name"),
         shown_name_sql("c.first_name"),
         shown_name_sql("p.display_name"),
         shown_name_sql("c.push_name"),
+        unread_message_filter!(),
     )
 }
 
@@ -92,6 +103,9 @@ fn map_personal_chat(row: &rusqlite::Row) -> rusqlite::Result<PersonalChat> {
         last_message_at: row.get(5)?,
         message_count: row.get(6)?,
         updated_at: row.get(7)?,
+        read_upto_ms: row.get(8)?,
+        marked_unread: row.get(9)?,
+        unread_count: row.get(10)?,
     })
 }
 
@@ -165,14 +179,16 @@ impl Archive {
         })
     }
 
-    /// Stores one history-sync personal conversation: its messages, and `name` (the name the
-    /// phone gave the chat) as the chat's display name. Returns new messages stored.
+    /// Stores one history-sync personal conversation: its messages, `name` (the name the phone
+    /// gave the chat) as the chat's display name and, when the conversation tells, its read
+    /// state. Returns new messages stored.
     pub fn ingest_personal_chat_history(
         &self,
         account_id: &str,
         jid: &str,
         name: Option<&str>,
         messages: &[ChatMessageRow],
+        read: Option<&HistoryReadState>,
     ) -> Result<usize> {
         let mut conn = self.conn.lock().unwrap();
         let tx = conn.transaction()?;
@@ -182,6 +198,9 @@ impl Archive {
                 "UPDATE wa_personal_chats SET display_name = ?3 WHERE account_id = ?1 AND jid = ?2",
                 params![account_id, jid, name],
             )?;
+        }
+        if let Some(read) = read {
+            read_state::apply_history_read_state(&tx, account_id, jid, read)?;
         }
         tx.commit()?;
         Ok(inserted)
@@ -200,10 +219,10 @@ impl Archive {
     }
 
     /// Moves the LID chat `lid_jid` into the phone-number chat `pn_jid` of the same person, in
-    /// one transaction: its messages (a message stored under both keeps the phone-number copy),
-    /// the LID as sender or quoted sender of those messages, and its list row (name, newest
-    /// message and history request state fill what the phone-number row lacks). `false` when
-    /// no LID chat is stored.
+    /// one transaction: its messages (a message stored under both keeps the phone-number copy)
+    /// and their receipts, the LID as sender or quoted sender of those messages, and its list
+    /// row (name, newest message, read state and history request state fill what the
+    /// phone-number row lacks). `false` when no LID chat is stored.
     pub fn merge_personal_chat(
         &self,
         account_id: &str,
@@ -243,6 +262,26 @@ impl Archive {
              WHERE account_id = ?1 AND chat_jid = ?3 AND quoted_sender = ?2",
             params![account_id, lid_jid, pn_jid],
         )?;
+        // Receipts follow their messages, and the person's receipts their phone number.
+        tx.execute(
+            "UPDATE OR IGNORE chat_message_receipts SET chat_jid = ?3
+             WHERE account_id = ?1 AND chat_jid = ?2",
+            params![account_id, lid_jid, pn_jid],
+        )?;
+        tx.execute(
+            "DELETE FROM chat_message_receipts WHERE account_id = ?1 AND chat_jid = ?2",
+            params![account_id, lid_jid],
+        )?;
+        tx.execute(
+            "UPDATE OR IGNORE chat_message_receipts SET member_jid = ?3
+             WHERE account_id = ?1 AND chat_jid = ?3 AND member_jid = ?2",
+            params![account_id, lid_jid, pn_jid],
+        )?;
+        tx.execute(
+            "DELETE FROM chat_message_receipts
+             WHERE account_id = ?1 AND chat_jid = ?3 AND member_jid = ?2",
+            params![account_id, lid_jid, pn_jid],
+        )?;
         let keep_pn = |column: &str| {
             format!(
                 "{column} = CASE WHEN wa_personal_chats.history_requested_at IS NULL
@@ -253,15 +292,21 @@ impl Archive {
             &format!(
                 "INSERT INTO wa_personal_chats
                     (account_id, jid, display_name, last_message_ms, history_requested_at,
-                     history_answered_at, history_received, history_status, updated_at)
+                     history_answered_at, history_received, history_status, read_upto_ms,
+                     marked_unread, updated_at)
                  SELECT account_id, ?3, display_name, last_message_ms, history_requested_at,
-                     history_answered_at, history_received, history_status, ?4
+                     history_answered_at, history_received, history_status, read_upto_ms,
+                     marked_unread, ?4
                  FROM wa_personal_chats WHERE account_id = ?1 AND jid = ?2
                  ON CONFLICT(account_id, jid) DO UPDATE SET
                     display_name = coalesce(wa_personal_chats.display_name, excluded.display_name),
                     last_message_ms = max(
                         coalesce(wa_personal_chats.last_message_ms, excluded.last_message_ms),
                         coalesce(excluded.last_message_ms, wa_personal_chats.last_message_ms)),
+                    read_upto_ms = max(
+                        coalesce(wa_personal_chats.read_upto_ms, excluded.read_upto_ms),
+                        coalesce(excluded.read_upto_ms, wa_personal_chats.read_upto_ms)),
+                    marked_unread = max(wa_personal_chats.marked_unread, excluded.marked_unread),
                     {}, {}, {}, {},
                     updated_at = excluded.updated_at",
                 keep_pn("history_answered_at"),
@@ -318,6 +363,8 @@ mod tests {
             } else {
                 MessageOrigin::Live
             },
+            status: None,
+            receipts: Vec::new(),
         }
     }
 
@@ -512,6 +559,7 @@ mod tests {
                     message(BUDI, "B0", 500, false, None),
                     message(BUDI, "B1", 1_000, false, None),
                 ],
+                None,
             )
             .unwrap();
         assert_eq!(inserted, 1);
@@ -521,7 +569,7 @@ mod tests {
 
         // A conversation without stored messages does not open a chat.
         archive
-            .ingest_personal_chat_history("work", SITI, Some("Siti"), &[])
+            .ingest_personal_chat_history("work", SITI, Some("Siti"), &[], None)
             .unwrap();
         assert_eq!(archive.personal_chats(None, None).unwrap().len(), 1);
     }

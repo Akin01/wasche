@@ -258,6 +258,8 @@ mod tests {
             quoted_body: None,
             raw: None,
             origin: MessageOrigin::Live,
+            status: None,
+            receipts: Vec::new(),
         }
     }
 
