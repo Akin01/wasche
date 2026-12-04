@@ -276,6 +276,8 @@ export interface ChatMessage {
   status?: MessageStatus | null;
   /** Own messages in groups only: how many members got, read and played it. */
   receipts?: MessageReceipts | null;
+  /** A photo or video sent in HD: its media is the HD file. Absent from older daemons. */
+  hd?: boolean;
 }
 
 export type MessageStatus = 'pending' | 'sent' | 'delivered' | 'read' | 'played' | 'error';

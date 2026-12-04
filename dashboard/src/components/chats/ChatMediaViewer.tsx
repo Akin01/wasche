@@ -6,13 +6,16 @@ import type { ChatMessage } from '../types';
 import { formatTime } from './format';
 
 /**
- * Full-size view of a chat message's photo or video. The original is downloaded from WhatsApp
- * on first open (and cached by the daemon); the stored thumbnail shows until it arrives.
+ * Full-size view of a chat message's photo or video. The original (the HD file of one sent in
+ * HD) is downloaded from WhatsApp on first open and cached by the daemon; the stored thumbnail
+ * shows until it arrives.
  */
 export default function ChatMediaViewer(props: {
   chat: ChatRef;
   message: ChatMessage | null;
   sender: string;
+  /** The message is a photo or video sent in HD. */
+  hd: boolean;
   onClose: () => void;
 }) {
   const [loaded, setLoaded] = createSignal<string | null>(null);
@@ -42,8 +45,18 @@ export default function ChatMediaViewer(props: {
                 <Dialog.Title class="m-0 text-sm font-semibold text-text-main truncate">
                   {shown()?.sender}
                 </Dialog.Title>
-                <Dialog.Description class="m-0 text-xs text-text-muted tabular-nums">
+                <Dialog.Description class="m-0 flex items-center gap-2 text-xs text-text-muted tabular-nums">
                   <Show when={shown()}>{(s) => formatTime(s().message.timestamp_ms)}</Show>
+                  <Show when={props.hd}>
+                    <span
+                      role="img"
+                      aria-label={isVideo() ? 'HD video' : 'HD photo'}
+                      title={isVideo() ? 'HD video' : 'HD photo'}
+                      class="px-1.5 h-4 rounded-[4px] border border-white/30 text-[11px] font-bold text-white flex items-center"
+                    >
+                      HD
+                    </span>
+                  </Show>
                 </Dialog.Description>
               </div>
               <Show when={failed() !== src()}>

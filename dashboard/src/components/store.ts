@@ -1551,10 +1551,10 @@ export interface ChatSession {
   readonly scrollTarget: Accessor<MessageScrollTarget | null>;
   readonly historySync: Accessor<HistorySyncState>;
   /**
-   * A message's delivery status and group receipts, with the changes polled since its row
-   * loaded applied.
+   * A message's delivery status, group receipts and HD file, with the changes polled since its
+   * row loaded applied.
    */
-  readState(m: ChatMessage): Pick<ChatMessage, 'status' | 'receipts'>;
+  readState(m: ChatMessage): Pick<ChatMessage, 'status' | 'receipts' | 'hd'>;
   /** Details (group metadata and members, or the person's contact info); `refresh` asks WhatsApp. */
   fetchDetail(refresh?: boolean): Promise<void>;
   /** Pages one step back through the stored history; past the cap the newest page drops. */
@@ -1581,8 +1581,8 @@ export interface ChatSession {
   close(): void;
 }
 
-/** The tick state of an own message. */
-type ReadState = Pick<ChatMessage, 'status' | 'receipts'>;
+/** The tick state of an own message, and whether a photo or video has its HD file. */
+type ReadState = Pick<ChatMessage, 'status' | 'receipts' | 'hd'>;
 
 /**
  * How far back each `changed_since` poll reaches before the last answer: a change stamped just
@@ -1604,12 +1604,16 @@ const STATUS_RANK: Record<MessageStatus, number> = {
 const receiptsWeight = (r: MessageReceipts | null | undefined) =>
   r ? r.delivered + r.read + r.played : -1;
 
-/** `a`, or `b` when it is further along (status, then receipt counts); polls can arrive late. */
+/**
+ * `a`, or `b` when it is further along (status, then receipt counts); polls can arrive late.
+ * An HD file either one knows of stays: a message never loses it.
+ */
 function furtherReadState<T extends ReadState>(a: T, b: ReadState): T | ReadState {
   const ra = a.status ? STATUS_RANK[a.status] : 0;
   const rb = b.status ? STATUS_RANK[b.status] : 0;
-  if (rb !== ra) return rb > ra ? b : a;
-  return receiptsWeight(b.receipts) > receiptsWeight(a.receipts) ? b : a;
+  const further =
+    rb !== ra ? (rb > ra ? b : a) : receiptsWeight(b.receipts) > receiptsWeight(a.receipts) ? b : a;
+  return !further.hd && (a.hd || b.hd) ? { ...further, hd: true } : further;
 }
 
 /** Page rows (newest first) as oldest first, without rows the window already holds. */
@@ -1669,8 +1673,9 @@ function createChatSession(ref: ChatRef, messageId?: string): ChatSession {
   const [scrollTarget, setScrollTarget] = createSignal<MessageScrollTarget | null>(null);
   const [historySync, setHistorySync] = createSignal<HistorySyncState>({ status: 'idle' });
   /**
-   * Status and receipts that changed after their row loaded, by row id. Also holds changes of
-   * rows newer than the window, which polled changes can name before the row itself arrives.
+   * Status, receipts and HD files that changed after their row loaded, by row id. Also holds
+   * changes of rows newer than the window, which polled changes can name before the row itself
+   * arrives.
    */
   const [readChanges, setReadChanges] = createSignal<ReadonlyMap<number, ReadState>>(new Map());
   /** The row's state, or a polled change when that one is further along. */
@@ -2030,12 +2035,15 @@ function createChatSession(ref: ChatRef, messageId?: string): ChatSession {
   }
 
   /**
-   * Patches the status and receipts of loaded own messages that changed since the last poll.
-   * Changes of rows newer than the window are kept for when those rows arrive: a message sent
-   * from here is acked, delivered and read within seconds, often before the poll that adds it.
+   * Patches the status and receipts of loaded own messages, and the HD file of loaded photos
+   * and videos, that changed since the last poll. Changes of rows newer than the window are kept
+   * for when those rows arrive: a message sent from here is acked, delivered and read within
+   * seconds, often before the poll that adds it, and a photo's HD file follows it by seconds.
    */
   async function pollReadChanges() {
-    if (changesSeenMs === null || !rows.some((m) => m.from_me)) return;
+    const waiting = (m: ChatMessage) =>
+      m.from_me || ((m.kind === 'image' || m.kind === 'video') && !m.hd);
+    if (changesSeenMs === null || !rows.some(waiting)) return;
     try {
       const since = changesSeenMs - READ_CHANGES_OVERLAP_MS;
       const res = await fetch(`${chatApi(ref)}/messages?changed_since=${since}`);
@@ -2056,7 +2064,11 @@ function createChatSession(ref: ChatRef, messageId?: string): ChatSession {
         const state = known ? furtherReadState(known, m) : m;
         if (known && state === known) continue;
         next ??= new Map(prev);
-        next.set(m.id, { status: state.status ?? null, receipts: state.receipts ?? null });
+        next.set(m.id, {
+          status: state.status ?? null,
+          receipts: state.receipts ?? null,
+          hd: state.hd ?? false
+        });
       }
       if (next) setReadChanges(next);
     } catch (e: unknown) {

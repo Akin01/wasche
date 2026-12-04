@@ -59,8 +59,8 @@ interface RowActions {
   group: boolean;
   openMedia: (m: ChatMessage) => void;
   jumpTo: (messageId: string) => void;
-  /** Status and receipts with the polled changes applied. */
-  readState: (m: ChatMessage) => Pick<ChatMessage, 'status' | 'receipts'>;
+  /** Status, receipts and HD file with the polled changes applied. */
+  readState: (m: ChatMessage) => Pick<ChatMessage, 'status' | 'receipts' | 'hd'>;
 }
 
 const URL_PATTERN = /(https?:\/\/[^\s<>"]+[^\s<>".,:;'!?)\]}])/g;
@@ -173,14 +173,21 @@ function QuotedBlock(props: { m: ChatMessage; onJump: () => void }) {
  * Photo, video or sticker preview; clicking a photo or video opens it full size. The embedded
  * thumbnail is a tiny placeholder that blurs when stretched, so the daemon serves the real
  * picture (a frame for videos). One fixed box holds the loading tile, the picture and the
- * failed tile, so a preview that finishes loading never moves the messages around it.
+ * failed tile, so a preview that finishes loading never moves the messages around it. Photos
+ * and videos sent in HD carry the "HD" mark campaign previews use.
  */
 function VisualPreview(props: { m: ChatMessage; actions: RowActions }) {
   const m = () => props.m;
   const src = () => chatMediaUrl(props.actions.chat, m().message_id, 'preview');
   const [state, setState] = createSignal<'loading' | 'loaded' | 'failed'>('loading');
   const sticker = () => m().kind === 'sticker';
-  const label = () => (m().kind === 'video' ? 'Play video' : 'Open photo');
+  // A polled change can bring the HD file after the row loaded.
+  const hd = () => !!props.actions.readState(m()).hd && !sticker();
+  const hdLabel = () => (m().kind === 'video' ? 'HD video' : 'HD photo');
+  const label = () => {
+    const quality = hd() ? 'HD ' : '';
+    return m().kind === 'video' ? `Play ${quality}video` : `Open ${quality}photo`;
+  };
   const box = () =>
     sticker()
       ? 'w-28 h-28'
@@ -210,6 +217,16 @@ function VisualPreview(props: { m: ChatMessage; actions: RowActions }) {
           onLoad={() => setState('loaded')}
           onError={() => setState('failed')}
         />
+      </Show>
+      <Show when={hd()}>
+        <span
+          role="img"
+          aria-label={hdLabel()}
+          title={hdLabel()}
+          class="absolute top-1.5 left-1.5 z-10 px-1.5 h-4 rounded-[4px] bg-black/60 border border-white/30 text-[11px] font-bold text-white flex items-center"
+        >
+          HD
+        </span>
       </Show>
     </span>
   );
@@ -1090,6 +1107,10 @@ export default function ChatMessages(props: { session: ChatSession }) {
       <ChatMediaViewer
         chat={chat()}
         message={viewing()}
+        hd={(() => {
+          const m = viewing();
+          return !!m && !!props.session.readState(m).hd;
+        })()}
         sender={(() => {
           const m = viewing();
           if (!m) return '';
