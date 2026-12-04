@@ -1,3 +1,4 @@
+import type { JSX } from '@solidjs/web';
 import { createEffect, createMemo, createSignal, createUniqueId, Show } from 'solid-js';
 import {
   AlertTriangle,
@@ -54,12 +55,8 @@ import {
   draggedPane
 } from './chatDrag';
 /** Rows of the header's More menu. */
-const MENU_ITEM =
-  'flex items-center gap-2.5 h-8 px-2.5 rounded-md text-xs text-text-main cursor-pointer outline-none data-highlighted:bg-[#2a3942] data-disabled:opacity-40 data-disabled:cursor-not-allowed';
 
 /** Icon buttons of the pane header: 32 px beside the title, 40 px touch targets on phones. */
-const PANE_BTN =
-  'w-8 h-8 max-[900px]:w-10 max-[900px]:h-10 p-0! shrink-0 rounded-lg! flex items-center justify-center border-none! bg-transparent! text-text-muted! hover:text-text-main! hover:bg-[#2a3942]! aria-pressed:text-accent! aria-pressed:bg-[#202c33]! aria-expanded:text-accent! aria-expanded:bg-[#202c33]! disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-transparent! aria-disabled:opacity-40 aria-disabled:cursor-not-allowed aria-disabled:hover:bg-transparent! aria-disabled:hover:text-text-muted! cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-accent/70';
 
 /**
  * One chat pane: a one-row header (Pin, Refresh, Search, Info, Close pane), the messages and the
@@ -74,7 +71,7 @@ export default function ChatDetail(props: {
   focused: boolean;
   /** More than one pane is open: the focused one gets a ring, and each a Close pane button. */
   multiple: boolean;
-  class?: string;
+  class?: JSX.ClassValue;
 }) {
   const session = () => props.pane.session;
   const chat = () => props.pane.session.ref;
@@ -270,13 +267,14 @@ export default function ChatDetail(props: {
       data-pane-id={props.pane.id}
       aria-label={title()}
       aria-keyshortcuts={props.multiple ? 'Alt+Shift+ArrowLeft Alt+Shift+ArrowRight' : undefined}
-      class={`card relative flex flex-col min-h-0 overflow-hidden ${
-        props.multiple && props.focused ? 'border-accent/60!' : ''
-      } ${
+      class={[
+        'card relative flex flex-col min-h-0 overflow-hidden',
+        props.multiple && props.focused ? 'border-accent/60' : '',
         draggedPane() === props.pane.id
-          ? 'border-accent/60! shadow-[0_18px_48px_-12px_rgba(0,0,0,0.75)]'
-          : ''
-      } ${props.class ?? ''}`}
+          ? 'border-accent/60 shadow-[0_18px_48px_-12px_rgba(0,0,0,0.75)]'
+          : '',
+        props.class ?? ''
+      ]}
       onPointerDown={(e) => {
         focusChatPane(props.pane.id);
         closeInfoOnOutsidePress(e);
@@ -292,7 +290,7 @@ export default function ChatDetail(props: {
           <div
             aria-hidden="true"
             title="Drag to move this pane"
-            class="max-[900px]:hidden absolute top-0 left-1/2 -translate-x-1/2 h-3 px-2 flex items-center justify-center rounded-b-md text-text-muted hover:text-text-main hover:bg-[#2a3942] opacity-0 group-hover/header:opacity-100 transition-opacity duration-150 cursor-grab active:cursor-grabbing touch-none"
+            class="max-[900px]:hidden absolute top-0 left-1/2 -translate-x-1/2 h-3 px-2 flex items-center justify-center rounded-b-md text-text-muted hover:text-text-main hover:bg-surface-hover opacity-0 group-hover/header:opacity-100 transition-opacity duration-150 cursor-grab active:cursor-grabbing touch-none"
             onPointerDown={startHeaderDrag}
           >
             <GripHorizontal size={14} />
@@ -300,7 +298,7 @@ export default function ChatDetail(props: {
         </Show>
         <button
           type="button"
-          class={`${PANE_BTN} min-[901px]:hidden!`}
+          class="pane-btn min-[901px]:hidden"
           aria-label="Back to chats"
           title="Back to chats"
           onClick={back}
@@ -308,9 +306,10 @@ export default function ChatDetail(props: {
           <ArrowLeft size={16} />
         </button>
         <div
-          class={`flex-1 min-w-0 flex items-center gap-2.5 ${
-            props.multiple ? 'min-[901px]:cursor-grab min-[901px]:active:cursor-grabbing' : ''
-          }`}
+          class={[
+            'flex-1 min-w-0 flex items-center gap-2.5',
+            { 'min-[901px]:cursor-grab min-[901px]:active:cursor-grabbing': props.multiple }
+          ]}
           title={props.multiple ? 'Drag to move this pane (or Alt+Shift+Left or Right)' : undefined}
           onPointerDown={startHeaderDrag}
         >
@@ -323,7 +322,7 @@ export default function ChatDetail(props: {
               fallback={
                 <div
                   aria-hidden="true"
-                  class="w-9 h-9 shrink-0 rounded-full bg-[#202c33] border border-border-light flex items-center justify-center text-[11px] font-bold text-accent"
+                  class="w-9 h-9 shrink-0 rounded-full bg-surface border border-border-light flex items-center justify-center text-[11px] font-bold text-accent"
                 >
                   <Show when={isGroup() || personalSummary()?.name} fallback={<User size={16} />}>
                     {initials(title())}
@@ -338,13 +337,13 @@ export default function ChatDetail(props: {
                 {title()}
               </h2>
               <Show when={role() === 'admin' || role() === 'superadmin'}>
-                <span class={`${ROLE_BADGE[role()!]} shrink-0`}>{ROLE_LABEL[role()!]}</span>
+                <span class={[ROLE_BADGE[role()!], 'shrink-0']}>{ROLE_LABEL[role()!]}</span>
               </Show>
               <Show when={groupSummary()?.left_at}>
-                <span class={`${ROLE_BADGE.left} shrink-0`}>Left</span>
+                <span class={[ROLE_BADGE.left, 'shrink-0']}>Left</span>
               </Show>
               <Show when={!connected()}>
-                <span class={`${ROLE_BADGE.offline} shrink-0`}>Offline</span>
+                <span class={[ROLE_BADGE.offline, 'shrink-0']}>Offline</span>
               </Show>
             </div>
             <p class="text-[11px] leading-[14px] text-text-muted truncate mt-0.5 tabular-nums">
@@ -387,7 +386,7 @@ export default function ChatDetail(props: {
               into a More menu. */}
           <TipButton
             placement="bottom"
-            class={`${PANE_BTN} @max-[480px]/header:hidden!`}
+            class="pane-btn @max-[480px]/header:hidden"
             aria-label="Pin chat"
             aria-pressed={pinned() ? 'true' : 'false'}
             tip={pinned() ? 'Unpin from the chat list' : 'Pin to the top of the chat list'}
@@ -397,7 +396,7 @@ export default function ChatDetail(props: {
           </TipButton>
           <TipButton
             placement="bottom"
-            class={`${PANE_BTN} @max-[480px]/header:hidden!`}
+            class="pane-btn @max-[480px]/header:hidden"
             aria-label={isGroup() ? 'Refresh group details' : 'Refresh chat'}
             aria-disabled={!connected() || loading() ? 'true' : undefined}
             tip={
@@ -416,7 +415,7 @@ export default function ChatDetail(props: {
             fallback={
               <TipButton
                 placement="bottom"
-                class={`${PANE_BTN} @max-[480px]/header:hidden!`}
+                class="pane-btn @max-[480px]/header:hidden"
                 aria-label="Mark as unread"
                 aria-disabled={readBlocked() ? 'true' : undefined}
                 tip={
@@ -432,7 +431,7 @@ export default function ChatDetail(props: {
           >
             <TipButton
               placement="bottom"
-              class={`${PANE_BTN} @max-[480px]/header:hidden!`}
+              class="pane-btn @max-[480px]/header:hidden"
               aria-label="Mark as read"
               aria-disabled={readBlocked() ? 'true' : undefined}
               tip={
@@ -447,19 +446,22 @@ export default function ChatDetail(props: {
           </Show>
           <DropdownMenu placement="bottom-end" gutter={6}>
             <DropdownMenu.Trigger
-              class={`${PANE_BTN} @min-[481px]/header:hidden!`}
+              class="pane-btn @min-[481px]/header:hidden"
               aria-label="More actions"
             >
               <MoreVertical size={16} />
             </DropdownMenu.Trigger>
             <DropdownMenu.Portal>
-              <DropdownMenu.Content class="z-50 min-w-48 p-1 rounded-lg bg-[#182229] border border-[#2a3942] shadow-xl outline-none">
-                <DropdownMenu.Item class={MENU_ITEM} onSelect={() => toggleChatPin(chat())}>
+              <DropdownMenu.Content class="z-50 min-w-48 p-1 rounded-lg bg-card border border-border-light shadow-xl outline-none">
+                <DropdownMenu.Item
+                  class="menu-item h-8 data-disabled:opacity-40"
+                  onSelect={() => toggleChatPin(chat())}
+                >
                   <Pin size={14} fill={pinned() ? 'currentColor' : 'none'} />
                   {pinned() ? 'Unpin chat' : 'Pin chat'}
                 </DropdownMenu.Item>
                 <DropdownMenu.Item
-                  class={MENU_ITEM}
+                  class="menu-item h-8 data-disabled:opacity-40"
                   disabled={!connected() || loading()}
                   onSelect={refresh}
                 >
@@ -467,7 +469,7 @@ export default function ChatDetail(props: {
                   {connected() ? 'Refresh' : 'Refresh (offline)'}
                 </DropdownMenu.Item>
                 <DropdownMenu.Item
-                  class={MENU_ITEM}
+                  class="menu-item h-8 data-disabled:opacity-40"
                   disabled={readBlocked()}
                   onSelect={() => (needsRead() ? markRead() : markChatUnread(chat()))}
                 >
@@ -483,7 +485,7 @@ export default function ChatDetail(props: {
           <TipButton
             ref={findBtn}
             placement="bottom"
-            class={PANE_BTN}
+            class="pane-btn"
             aria-label="Search in chat"
             aria-expanded={findOpen() ? 'true' : 'false'}
             aria-controls={findOpen() ? findId : undefined}
@@ -496,7 +498,7 @@ export default function ChatDetail(props: {
           <TipButton
             ref={infoBtn}
             placement="bottom"
-            class={PANE_BTN}
+            class="pane-btn"
             aria-label={infoLabel()}
             aria-expanded={infoOpen() ? 'true' : 'false'}
             aria-controls={drawerId}
@@ -508,7 +510,7 @@ export default function ChatDetail(props: {
           <Show when={props.multiple}>
             <TipButton
               placement="bottom"
-              class={`${PANE_BTN} max-[900px]:hidden!`}
+              class="pane-btn max-[900px]:hidden"
               aria-label="Close pane"
               tip="Close pane"
               onClick={() => closeChatPane(props.pane.id)}
@@ -537,7 +539,7 @@ export default function ChatDetail(props: {
             </span>
             <button
               type="button"
-              class="btn-secondary h-7! px-2.5! text-xs! font-medium rounded-md shrink-0 cursor-pointer disabled:opacity-50"
+              class="btn-secondary h-7 px-2.5 text-xs   shrink-0  disabled:opacity-50"
               disabled={loading() || (!!detail() && !connected())}
               onClick={() => session().fetchDetail(!!detail())}
             >
@@ -552,7 +554,6 @@ export default function ChatDetail(props: {
           <ChatFindBar
             id={findId}
             session={session()}
-            buttonClass={PANE_BTN}
             senderFallback={isGroup() ? 'Unknown sender' : title()}
             inputRef={(el) => (findInput = el)}
             onClose={closeFind}
@@ -624,12 +625,12 @@ export default function ChatDetail(props: {
           aria-label={infoLabel()}
           tabindex="-1"
           inert={!infoOpen()}
-          class={`absolute inset-y-0 right-0 z-20 w-[min(380px,90%)] flex flex-col bg-sidebar border-l border-border-light shadow-[-16px_0_24px_-16px_rgba(0,0,0,0.6)] outline-none duration-180 ease-out motion-reduce:transition-none ${
-            // Visible at once on open (so it takes focus); hidden only after the fade on close.
+          class={[
+            'absolute inset-y-0 right-0 z-20 w-[min(380px,90%)] flex flex-col bg-sidebar border-l border-border-light shadow-[-16px_0_24px_-16px_rgba(0,0,0,0.6)] outline-none duration-180 ease-out motion-reduce:transition-none',
             infoOpen()
               ? 'transition-[translate,opacity] translate-x-0 opacity-100 visible'
               : 'transition-[translate,opacity,visibility] translate-x-3 opacity-0 invisible'
-          }`}
+          ]}
         >
           <Show when={infoUsed()}>
             <div class="flex items-center gap-2 pl-4 pr-2.5 h-12 shrink-0 border-b border-border">
@@ -638,7 +639,7 @@ export default function ChatDetail(props: {
               </h3>
               <TipButton
                 placement="left"
-                class={PANE_BTN}
+                class="pane-btn"
                 aria-label={`Close ${infoLabel().toLowerCase()}`}
                 tip="Close (Esc)"
                 onClick={closeInfo}
@@ -707,7 +708,7 @@ export default function ChatDetail(props: {
                         type="search"
                         placeholder="Filter members by name or number"
                         aria-label="Filter members"
-                        class="search-input w-full!"
+                        class="search-input w-full"
                         value={memberFilter()}
                         onInput={(e) => setMemberFilter(e.currentTarget.value)}
                       />

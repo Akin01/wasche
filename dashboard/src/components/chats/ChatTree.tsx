@@ -1,3 +1,4 @@
+import { dynamic, type JSX } from '@solidjs/web';
 import {
   createEffect,
   createMemo,
@@ -7,6 +8,7 @@ import {
   For,
   onSettled,
   Show,
+  untrack,
   type Component
 } from 'solid-js';
 import {
@@ -89,7 +91,7 @@ interface Row {
 
 /** Icon of a group row: communities, their announcement and general sub-groups, plain groups. */
 function groupIcon(g: GroupChat): {
-  icon: Component<{ size?: number; class?: string }>;
+  icon: Component<{ size?: number; class?: JSX.ClassValue }>;
   tone: string;
 } {
   if (g.is_parent) return { icon: Building2, tone: 'text-info' };
@@ -123,21 +125,15 @@ function rowAt(starts: Float64Array, count: number, y: number): number {
 /** Rows kept rendered past each edge of the scroller, so a fast scroll does not show a gap. */
 const OVERSCAN = 10;
 
-const ROW_CLASS =
-  'w-full flex items-center gap-2 h-10 min-[901px]:h-8 pr-2 rounded-lg text-[13px] min-[901px]:text-xs text-left cursor-pointer outline-none transition-colors focus-visible:ring-2 focus-visible:ring-accent/70';
 const INDENT = { 1: 'pl-2', 2: 'pl-6', 3: 'pl-11' } as const;
-const ICON_BTN =
-  'w-7 h-7 p-0! rounded-md! flex items-center justify-center border-none! bg-transparent! text-text-muted! hover:text-text-main! hover:bg-[#2a3942]! disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-transparent! cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-accent/70';
 /** Row actions shown on hover or keyboard focus; the row's own keys reach the same actions. */
 const ROW_ACTION =
-  'w-6 h-6 p-0! shrink-0 rounded-md! flex items-center justify-center border-none! bg-transparent! hover:bg-white/10! cursor-pointer';
-const ROW_ACTION_IDLE = 'text-text-muted! hover:text-text-main!';
+  'w-6 h-6 p-0 shrink-0 rounded-md   justify-center border-none bg-transparent hover:bg-white/10 ';
+const ROW_ACTION_IDLE = 'text-text-muted hover:text-text-main';
 /** Buttons beside the list filter: 40 px touch targets on phones, 32 px beside the list. */
 const FILTER_BTN =
-  'w-10 h-10 min-[901px]:w-8 min-[901px]:h-8 p-0! shrink-0 rounded-[10px]! min-[901px]:rounded-lg! flex items-center justify-center bg-card! border! border-border-light! text-text-muted! hover:text-text-main! aria-disabled:opacity-40 aria-disabled:cursor-not-allowed aria-disabled:hover:text-text-muted! cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-accent/70';
+  'w-10 h-10 min-[901px]:w-8 min-[901px]:h-8 p-0 shrink-0 rounded-[10px] min-[901px]:rounded-lg   justify-center bg-card border border-border-light text-text-muted hover:text-text-main aria-disabled:opacity-40  aria-disabled:hover:text-text-muted  outline-none focus-visible:ring-2 focus-visible:ring-accent/70';
 /** WhatsApp's unread count: accent with the page's dark text, which passes AA on it. */
-export const UNREAD_PILL =
-  'min-w-[18px] h-[18px] px-1 shrink-0 inline-flex items-center justify-center rounded-full bg-accent text-bg text-[11px] leading-none font-bold tabular-nums';
 /**
  * A chat's unread count, or a dot when it is marked unread with none; its spoken form joins the
  * row's accessible name.
@@ -149,7 +145,7 @@ function UnreadBadge(props: { chat: Chat }) {
       <span
         aria-hidden="true"
         title={unreadLabel(props.chat)}
-        class={count() > 0 ? UNREAD_PILL : 'w-2.5 h-2.5 mx-1 shrink-0 rounded-full bg-accent'}
+        class={count() > 0 ? 'count-pill' : 'w-2.5 h-2.5 mx-1 shrink-0 rounded-full bg-accent'}
       >
         {count() > 0 ? badgeCount(count()) : ''}
       </span>
@@ -165,8 +161,8 @@ export const wantsSplit = (e: MouseEvent | KeyboardEvent) => e.ctrlKey || e.meta
 export function ChatIcon(props: { chat: Chat; selected: boolean }) {
   const icon = () =>
     props.chat.kind === 'group' ? groupIcon(props.chat) : { icon: User, tone: 'text-text-muted' };
-  const Icon = icon().icon;
-  return <Icon size={13} class={`shrink-0 ${props.selected ? 'text-accent' : icon().tone}`} />;
+  const Icon = dynamic(() => icon().icon);
+  return <Icon size={13} class={['shrink-0', props.selected ? 'text-accent' : icon().tone]} />;
 }
 
 /**
@@ -215,11 +211,12 @@ function PinnedChats() {
                     aria-current={selected() ? 'true' : undefined}
                     aria-keyshortcuts="Control+Enter Meta+Enter"
                     title={`${titleOf(pin().chat)}: Ctrl or Cmd+click to open in a new pane`}
-                    class={`w-full flex! items-center gap-2! h-10 min-[901px]:h-8 pl-2 pr-2 group-hover:pr-8 group-focus-within:pr-8 rounded-lg! border-none! text-[13px]! min-[901px]:text-xs! text-left cursor-pointer outline-none transition-colors! focus-visible:ring-2 focus-visible:ring-accent/70 ${
+                    class={[
+                      'w-full flex  gap-2 h-10 min-[901px]:h-8 pl-2 pr-2 group-hover:pr-8 group-focus-within:pr-8 rounded-lg border-none text-[13px] min-[901px]:text-xs text-left  outline-none transition-colors focus-visible:ring-2 focus-visible:ring-accent/70',
                       selected()
-                        ? 'bg-[#2a3942]! text-text-main! font-semibold!'
-                        : 'bg-transparent! hover:bg-[#202c33]! text-[#d1d7db]! font-normal!'
-                    }`}
+                        ? 'bg-surface-hover text-text-main font-semibold'
+                        : 'bg-transparent hover:bg-surface text-text-secondary font-normal'
+                    ]}
                     onClick={(e) => open(wantsSplit(e))}
                     onKeyDown={(e) => {
                       if (e.key !== 'Enter' || !wantsSplit(e)) return;
@@ -236,7 +233,10 @@ function PinnedChats() {
                       />
                     </span>
                     <span
-                      class={`flex-1 min-w-0 truncate ${isUnread(pin().chat) ? 'font-semibold text-text-main' : ''}`}
+                      class={[
+                        'flex-1 min-w-0 truncate',
+                        { 'font-semibold text-text-main': isUnread(pin().chat) }
+                      ]}
                     >
                       {titleOf(pin().chat)}
                     </span>
@@ -257,7 +257,11 @@ function PinnedChats() {
                   </button>
                   <button
                     type="button"
-                    class={`${ROW_ACTION} ${ROW_ACTION_IDLE} absolute right-1 top-1/2 -translate-y-1/2 opacity-0 group-hover:opacity-100 focus-visible:opacity-100 outline-none focus-visible:ring-2 focus-visible:ring-accent/70`}
+                    class={[
+                      ROW_ACTION,
+                      ROW_ACTION_IDLE,
+                      'absolute right-1 top-1/2 -translate-y-1/2 opacity-0 group-hover:opacity-100 focus-visible:opacity-100 outline-none focus-visible:ring-2 focus-visible:ring-accent/70'
+                    ]}
                     aria-label={`Unpin ${titleOf(pin().chat)}`}
                     title="Unpin"
                     onClick={() => toggleChatPin(pin().ref)}
@@ -306,7 +310,7 @@ const KIND_TEXT = {
  */
 export default function ChatTree(props: {
   id?: string;
-  class?: string;
+  class?: JSX.ClassValue;
   /** Shows a button that collapses the side panel holding the tree. */
   onCollapse?: () => void;
 }) {
@@ -324,7 +328,8 @@ export default function ChatTree(props: {
     personal: 0
   });
   createEffect(chatTab, (kind) => {
-    if (scroller) scroller.scrollTop = scrollByKind()[kind];
+    // The tab switch restores that tab's offset once; scrolling must not re-run this.
+    if (scroller) scroller.scrollTop = untrack(() => scrollByKind()[kind]);
   });
   /** Takes the scroller's offset into the open tab's slot, at most once a frame. */
   let scrollFrame = 0;
@@ -381,7 +386,7 @@ export default function ChatTree(props: {
     <span class="flex items-center min-w-0">
       <span class="truncate">{label}</span>
       <Show when={unreadChats()[kind] > 0}>
-        <span aria-hidden="true" class={`${UNREAD_PILL} ml-1 min-w-4! h-4! text-[10px]!`}>
+        <span aria-hidden="true" class="count-pill ml-1 min-w-4 h-4 text-[10px]">
           {badgeCount(unreadChats()[kind])}
         </span>
         <span class="sr-only">, {unreadChats()[kind]} unread</span>
@@ -622,12 +627,13 @@ export default function ChatTree(props: {
   createEffect(
     () => {
       const key = selectedKey();
-      return { tab: chatTab(), key: key && indexByKey().has(key) ? key : null };
+      const index = key ? indexByKey().get(key) : undefined;
+      return { tab: chatTab(), key: index === undefined ? null : key, index };
     },
     (now, before) => {
       if (!now.key || (before && (before.tab !== now.tab || before.key === now.key))) return;
-      const i = indexByKey().get(now.key);
-      if (i !== undefined) revealRow(i);
+      // Scrolls by the layout as it is now; a later layout change is not a new selection.
+      if (now.index !== undefined) untrack(() => revealRow(now.index!));
     }
   );
 
@@ -728,7 +734,10 @@ export default function ChatTree(props: {
     <section
       id={props.id}
       aria-label="Chats by linked number"
-      class={`card p-2.5 flex flex-col min-h-0 max-[900px]:bg-transparent! max-[900px]:border-none! max-[900px]:p-0 ${props.class ?? ''}`}
+      class={[
+        'card p-2.5 flex flex-col min-h-0 max-[900px]:bg-transparent max-[900px]:border-none max-[900px]:p-0',
+        props.class ?? ''
+      ]}
     >
       <PinnedChats />
       <div class="flex items-center gap-1.5 mb-2">
@@ -745,7 +754,7 @@ export default function ChatTree(props: {
         <Show when={props.onCollapse}>
           {(collapse) => (
             <TipButton
-              class={`${ICON_BTN} max-[900px]:hidden!`}
+              class="icon-btn w-7 h-7 rounded-md disabled:opacity-40 disabled:hover:bg-transparent max-[900px]:hidden"
               data-panel-collapse
               aria-label="Collapse chat list"
               tip="Collapse chat list"
@@ -766,13 +775,16 @@ export default function ChatTree(props: {
               type="search"
               placeholder={text().placeholder}
               aria-label={text().filter}
-              class="search-input w-full! max-[900px]:h-10! max-[900px]:rounded-[10px]!"
+              class="search-input w-full max-[900px]:h-10 max-[900px]:rounded-[10px]"
               value={query()}
               onInput={(e) => setQuery(e.currentTarget.value)}
             />
           </div>
           <TipButton
-            class={`${FILTER_BTN} aria-pressed:text-accent-hover! aria-pressed:border-accent/60! aria-pressed:bg-accent-dim!`}
+            class={[
+              FILTER_BTN,
+              'aria-pressed:text-accent-hover aria-pressed:border-accent/60 aria-pressed:bg-accent-dim'
+            ]}
             aria-label="Unread only"
             aria-pressed={unreadOnly() ? 'true' : 'false'}
             tip={unreadOnly() ? 'Show all chats' : 'Show only unread chats'}
@@ -813,7 +825,7 @@ export default function ChatTree(props: {
                       </p>
                       <button
                         type="button"
-                        class="btn-secondary h-8 px-3 text-xs font-medium rounded-lg cursor-pointer"
+                        class="btn-secondary   leading-(--text-xs--line-height)   "
                         onClick={() => switchView('devices')}
                       >
                         Go to Devices
@@ -829,7 +841,7 @@ export default function ChatTree(props: {
                           No unread chats.
                           <button
                             type="button"
-                            class="btn-secondary h-8 px-3 text-xs font-medium rounded-lg cursor-pointer"
+                            class="btn-secondary   leading-(--text-xs--line-height)   "
                             onClick={toggleUnreadOnly}
                           >
                             Show all chats
@@ -885,11 +897,20 @@ export default function ChatTree(props: {
                               ? `${groupTitle(row().chat as GroupChat)}: this number left the group (cached)`
                               : undefined
                           }
-                          class={`group ${ROW_CLASS} ${INDENT[row().level]} ${
+                          class={[
+                            'group',
+                            'tree-row h-10 min-[901px]:h-8 pr-2 text-[13px] min-[901px]:text-xs',
+                            INDENT[row().level],
                             selected()
-                              ? 'bg-[#2a3942] text-text-main font-semibold'
-                              : `hover:bg-[#202c33] ${row().account ? 'font-semibold text-text-main' : 'text-[#d1d7db]'}`
-                          } ${left() ? 'opacity-55 text-text-muted!' : ''} ${offline() ? 'opacity-60 text-text-muted!' : ''}`}
+                              ? 'bg-surface-hover font-semibold'
+                              : ['hover:bg-surface', { 'font-semibold': !!row().account }],
+                            left() || offline()
+                              ? 'text-text-muted'
+                              : selected() || row().account
+                                ? 'text-text-main'
+                                : 'text-text-secondary',
+                            { 'opacity-55': left(), 'opacity-60': offline() }
+                          ]}
                           onClick={(e) => activate(row(), wantsSplit(e))}
                           onKeyDown={(e) => handleKeyDown(e, row())}
                           onFocusIn={() => setFocusKey(row().key)}
@@ -899,7 +920,7 @@ export default function ChatTree(props: {
                               type="button"
                               tabindex={-1}
                               aria-hidden="true"
-                              class="w-4 h-4 shrink-0 flex items-center justify-center text-text-muted! hover:text-text-main! cursor-pointer border-none! bg-transparent! p-0!"
+                              class="w-4 h-4 shrink-0   justify-center text-text-muted hover:text-text-main  border-none bg-transparent p-0"
                               onClick={(e) => {
                                 e.stopPropagation();
                                 toggle(row().key);
@@ -907,7 +928,10 @@ export default function ChatTree(props: {
                             >
                               <ChevronDown
                                 size={13}
-                                class={`transition-transform duration-150 ${isOpen(row().key) ? '' : '-rotate-90'}`}
+                                class={[
+                                  'transition-transform duration-150',
+                                  { '-rotate-90': !isOpen(row().key) }
+                                ]}
                               />
                             </button>
                           </Show>
@@ -916,7 +940,10 @@ export default function ChatTree(props: {
                               <>
                                 <span
                                   aria-hidden="true"
-                                  class={`w-[7px] h-[7px] rounded-full shrink-0 ${a().online ? 'bg-accent' : 'bg-danger'}`}
+                                  class={[
+                                    'w-[7px] h-[7px] rounded-full shrink-0',
+                                    a().online ? 'bg-accent' : 'bg-danger'
+                                  ]}
                                 />
                                 <Smartphone size={13} class="shrink-0 text-text-muted" />
                                 <span class="flex-1 min-w-0 truncate">
@@ -979,9 +1006,10 @@ export default function ChatTree(props: {
                                           {(t) => (
                                             <time
                                               datetime={new Date(t()).toISOString()}
-                                              class={`font-normal tabular-nums text-[11px] whitespace-nowrap group-hover:hidden group-focus-visible:hidden ${
+                                              class={[
+                                                'font-normal tabular-nums text-[11px] whitespace-nowrap group-hover:hidden group-focus-visible:hidden',
                                                 unread ? 'text-accent-hover' : 'text-text-muted'
-                                              }`}
+                                              ]}
                                             >
                                               {listTime(t())}
                                             </time>
@@ -997,7 +1025,7 @@ export default function ChatTree(props: {
                                       type="button"
                                       tabindex={-1}
                                       aria-hidden="true"
-                                      class={`${ROW_ACTION} ${ROW_ACTION_IDLE}`}
+                                      class={[ROW_ACTION, ROW_ACTION_IDLE]}
                                       title="Open in a new pane (Ctrl or Cmd+click)"
                                       onClick={(e) => {
                                         e.stopPropagation();
@@ -1010,7 +1038,10 @@ export default function ChatTree(props: {
                                       type="button"
                                       tabindex={-1}
                                       aria-hidden="true"
-                                      class={`${ROW_ACTION} ${pinned() ? 'text-accent!' : ROW_ACTION_IDLE}`}
+                                      class={[
+                                        ROW_ACTION,
+                                        pinned() ? 'text-accent' : ROW_ACTION_IDLE
+                                      ]}
                                       title={pinned() ? 'Unpin' : 'Pin to the top of the list'}
                                       onClick={(e) => {
                                         e.stopPropagation();

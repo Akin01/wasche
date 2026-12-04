@@ -1,4 +1,12 @@
-import { createEffect, createSignal, createUniqueId, For, onSettled, Show } from 'solid-js';
+import {
+  createEffect,
+  createSignal,
+  createUniqueId,
+  For,
+  onSettled,
+  Show,
+  untrack
+} from 'solid-js';
 import {
   Check,
   Crop,
@@ -37,13 +45,10 @@ import { sendBlockMessage } from './format';
 import TipButton from '../TipButton';
 
 const TOOL_BTN =
-  'w-10 h-10 p-0! shrink-0 rounded-lg! flex items-center justify-center bg-[#202c33]! border! border-border-light! text-[#d1d7db]! hover:text-text-main! hover:bg-[#2a3942]! disabled:opacity-40 disabled:cursor-not-allowed aria-disabled:opacity-40 aria-disabled:cursor-not-allowed aria-disabled:hover:bg-[#202c33]! aria-disabled:hover:text-[#d1d7db]! cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-accent/70';
-
-const STAGED_BTN =
-  'w-7 h-7 p-0! shrink-0 rounded-md! flex items-center justify-center border-none! bg-transparent! text-text-muted! hover:text-text-main! hover:bg-[#2a3942]! cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-accent/70';
+  'icon-btn-filled w-10 h-10 shrink-0 aria-disabled:opacity-40 aria-disabled:hover:bg-surface aria-disabled:hover:text-text-secondary';
 
 const SEND_BTN =
-  'btn-accent h-10! px-3.5! @max-[480px]:w-10 @max-[480px]:px-0! rounded-[10px]! text-xs! font-semibold! gap-1.5! shrink-0 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed outline-none focus-visible:ring-2 focus-visible:ring-accent/70';
+  'btn-accent h-10 px-3.5 @max-[480px]:w-10 @max-[480px]:px-0 rounded-[10px] text-xs font-semibold gap-1.5 shrink-0    outline-none focus-visible:ring-2 focus-visible:ring-accent/70';
 const attachmentKind = (a: ModalAttachment) =>
   a.sendAs === 'document'
     ? 'Document'
@@ -113,7 +118,8 @@ export default function ChatComposer(props: {
   let draft: string | null = null;
   createEffect(editing, (m) => {
     if (m) {
-      if (draft === null) draft = text();
+      // The draft is put aside as it is when the edit starts; typing must not re-run this.
+      if (draft === null) draft = untrack(text);
       setText(m.body ?? '');
       requestAnimationFrame(() => {
         if (!textarea) return;
@@ -246,7 +252,7 @@ export default function ChatComposer(props: {
         <div class="border-t border-border bg-sidebar px-4 py-2.5 max-[900px]:px-3">
           <p
             role="status"
-            class="flex items-center justify-center gap-2 min-h-10 px-4 py-2.5 rounded-lg bg-[#202c33]/60 border border-border text-xs text-text-muted text-center"
+            class="flex items-center justify-center gap-2 min-h-10 px-4 py-2.5 rounded-lg bg-surface/60 border border-border text-xs text-text-muted text-center"
           >
             <Lock size={13} class="shrink-0" />
             {sendBlockMessage(props.detail!.send_block_reason!, props.chat.accountId)}
@@ -291,7 +297,7 @@ export default function ChatComposer(props: {
               </div>
               <button
                 type="button"
-                class={STAGED_BTN}
+                class="icon-btn w-7 h-7 shrink-0 rounded-md"
                 aria-label="Cancel editing"
                 title="Cancel editing (Esc)"
                 onClick={cancelEdit}
@@ -310,7 +316,7 @@ export default function ChatComposer(props: {
               </span>
               <button
                 type="button"
-                class="h-6 px-2.5! rounded-md! text-[11px]! font-semibold! border! border-danger! bg-danger-dim! text-danger! hover:bg-danger! hover:text-white! cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-danger/60"
+                class="h-6 px-2.5 rounded-md text-[11px] font-semibold border border-danger bg-danger-dim text-danger hover:bg-danger hover:text-white  outline-none focus-visible:ring-2 focus-visible:ring-danger/60"
                 onClick={clearStaged}
               >
                 Clear all
@@ -330,7 +336,7 @@ export default function ChatComposer(props: {
                       : undefined;
                   return (
                     <li class="shrink-0 w-[232px] max-sm:w-[196px] flex items-center gap-2 p-1.5 pr-1 rounded-lg border border-border-light bg-sidebar min-w-0">
-                      <div class="relative w-9 h-9 shrink-0 rounded-md overflow-hidden bg-[#202c33] flex items-center justify-center">
+                      <div class="relative w-9 h-9 shrink-0 rounded-md overflow-hidden bg-surface flex items-center justify-center">
                         <Show when={thumb} fallback={<FileText size={16} class="text-info" />}>
                           <img
                             src={thumb}
@@ -359,7 +365,7 @@ export default function ChatComposer(props: {
                       <Show when={att.sendAs === 'media' && att.mimeType.startsWith('image/')}>
                         <button
                           type="button"
-                          class={STAGED_BTN}
+                          class="icon-btn w-7 h-7 shrink-0 rounded-md"
                           aria-label={`Edit ${att.fileName}`}
                           title="Edit photo: crop, draw, filters, text"
                           onClick={() => editPhoto(att)}
@@ -370,7 +376,7 @@ export default function ChatComposer(props: {
                       <Show when={att.sendAs === 'media' && att.mimeType.startsWith('video/')}>
                         <button
                           type="button"
-                          class={STAGED_BTN}
+                          class="icon-btn w-7 h-7 shrink-0 rounded-md"
                           aria-label={`Trim ${att.fileName}`}
                           title="Trim video"
                           onClick={() => trimVideo(att)}
@@ -380,7 +386,7 @@ export default function ChatComposer(props: {
                       </Show>
                       <button
                         type="button"
-                        class={STAGED_BTN}
+                        class="icon-btn w-7 h-7 shrink-0 rounded-md"
                         aria-label={`Remove ${att.fileName}`}
                         title={`Remove ${att.fileName}`}
                         onClick={() => remove(att)}
@@ -398,7 +404,7 @@ export default function ChatComposer(props: {
         <div class="flex items-end gap-2.5 @max-[480px]:gap-2">
           <div class="relative max-sm:hidden" ref={emojiWrap}>
             <TipButton
-              class={`${TOOL_BTN} ${emojiOpen() ? 'border-accent! text-accent!' : ''}`}
+              class={TOOL_BTN}
               aria-label="Insert emoji"
               aria-expanded={emojiOpen() ? 'true' : 'false'}
               tip="Emoji"
@@ -413,7 +419,7 @@ export default function ChatComposer(props: {
                     {(em) => (
                       <button
                         type="button"
-                        class="w-8 h-8 p-0! flex items-center justify-center text-base! rounded-lg! border-none! bg-transparent! hover:bg-[#202c33]! cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-accent/70"
+                        class="w-8 h-8 p-0   justify-center text-base rounded-lg border-none bg-transparent hover:bg-surface  outline-none focus-visible:ring-2 focus-visible:ring-accent/70"
                         onClick={() => {
                           insertToken(textareaId, text, setText, em);
                           setEmojiOpen(false);
@@ -451,9 +457,10 @@ export default function ChatComposer(props: {
             rows={1}
             aria-label={editing() ? `Edit message to ${props.title}` : `Message to ${props.title}`}
             placeholder={placeholder()}
-            class={`flex-1 min-w-0 h-10 min-h-10 max-h-[132px] resize-none rounded-[10px] bg-[#202c33] border px-3.5 py-[10px] text-[13px] leading-[18px] text-text-main placeholder-text-muted outline-none transition-colors focus:border-accent ${
+            class={[
+              'flex-1 min-w-0 h-10 min-h-10 max-h-[132px] resize-none rounded-[10px] bg-surface border px-3.5 py-[10px] text-[13px] leading-[18px] text-text-main placeholder-text-muted outline-none transition-colors focus:border-accent',
               staged().length > 0 || editing() ? 'border-accent' : 'border-border-light'
-            }`}
+            ]}
             value={text()}
             onInput={(e) => {
               setText(e.currentTarget.value);

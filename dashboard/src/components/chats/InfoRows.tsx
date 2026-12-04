@@ -6,7 +6,6 @@ import TipButton from '../TipButton';
 import ChatAvatar from './ChatAvatar';
 
 /** A section of a chat's Info tab. */
-export const INFO_CARD = 'rounded-xl border border-border-light bg-sidebar px-4 py-3';
 export const INFO_CARD_TITLE = 'text-[11px] font-bold uppercase tracking-wide text-text-muted mb-1';
 
 /** Label and value rows of an Info card. */
@@ -45,7 +44,7 @@ export function CopyValue(props: { value: string; label: string }) {
         {props.value}
       </span>
       <TipButton
-        class="w-6 h-6 p-0! shrink-0 rounded-md! flex items-center justify-center border-none! bg-transparent! text-text-muted! hover:text-text-main! hover:bg-[#2a3942]! cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-accent/70"
+        class="w-6 h-6 p-0 shrink-0 rounded-md   justify-center border-none bg-transparent text-text-muted hover:text-text-main hover:bg-surface-hover  outline-none focus-visible:ring-2 focus-visible:ring-accent/70"
         aria-label={props.label}
         tip={copied() ? 'Copied' : props.label}
         onClick={copy}
@@ -96,7 +95,7 @@ export function ProfileFallback(props: { children: JSX.Element }) {
   return (
     <div
       aria-hidden="true"
-      class="w-[72px] h-[72px] rounded-full bg-[#202c33] border border-border-light flex items-center justify-center text-xl font-bold text-accent"
+      class="w-[72px] h-[72px] rounded-full bg-surface border border-border-light flex items-center justify-center text-xl font-bold text-accent"
     >
       {props.children}
     </div>

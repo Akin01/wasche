@@ -104,7 +104,10 @@ export default function GroupChatMembers(props: {
                         <li class="flex items-center gap-3 px-4 py-2 hover:bg-white/[0.03]">
                           <div
                             aria-hidden="true"
-                            class={`w-9 h-9 shrink-0 rounded-full bg-current/12 flex items-center justify-center text-xs font-bold ${senderColor(p().jid)}`}
+                            class={[
+                              'w-9 h-9 shrink-0 rounded-full bg-current/12 flex items-center justify-center text-xs font-bold',
+                              senderColor(p().jid)
+                            ]}
                           >
                             <Show when={letters()} fallback={<User size={16} />}>
                               {letters()}

@@ -2,9 +2,7 @@ import { createSignal, Show, For } from 'solid-js';
 import { trimVideoAttachment, captureVideoFrame, setActiveModal, activeModal } from '../store';
 import {
   formatBytes,
-  GHOST_BTN,
   isHdVideo,
-  PRIMARY_BTN,
   SD_VIDEO_SHORT_SIDE,
   toggleState,
   type TrimSelection
@@ -362,20 +360,20 @@ export default function VideoTrimmerModal(props: {
     target.addEventListener('pointercancel', onUp);
   };
 
-  const LABEL = 'text-[11px] text-[#8696a0] font-medium';
+  const LABEL = 'text-[11px] text-text-muted font-medium';
 
   return (
     <div class="space-y-3">
       {/* File line */}
       <div class="flex items-center gap-2.5 min-w-0 text-xs">
-        <div class="w-8 h-8 rounded-lg bg-[#00a884]/15 border border-[#00a884]/30 text-[#00a884] flex items-center justify-center shrink-0">
+        <div class="w-8 h-8 rounded-lg bg-accent/15 border border-accent/30 text-accent flex items-center justify-center shrink-0">
           <Film size={15} />
         </div>
         <div class="min-w-0">
-          <strong class="text-[#e9edef] font-semibold truncate block">
+          <strong class="text-text-main font-semibold truncate block">
             {props.data.fileName || 'Video'}
           </strong>
-          <span class="text-[11px] text-[#8696a0] block truncate">
+          <span class="text-[11px] text-text-muted block truncate">
             <Show when={videoDuration() > 0} fallback="Loading video…">
               {formatTime(videoDuration())} long. The cut is re-encoded as H.264 for WhatsApp.
             </Show>
@@ -384,7 +382,7 @@ export default function VideoTrimmerModal(props: {
       </div>
 
       {/* Player with its controls underneath, so nothing covers the picture */}
-      <div class="rounded-xl overflow-hidden border border-[#2a3942] bg-black">
+      <div class="rounded-xl overflow-hidden border border-border-light bg-black">
         <div class="flex items-center justify-center h-[min(32vh,280px)] min-h-40">
           <video
             ref={setVideoRef}
@@ -414,11 +412,11 @@ export default function VideoTrimmerModal(props: {
             }}
           />
         </div>
-        <div class="flex items-center justify-between gap-2 flex-wrap px-2.5 py-2 bg-[#111b21] border-t border-[#2a3942]">
+        <div class="flex items-center justify-between gap-2 flex-wrap px-2.5 py-2 bg-panel border-t border-border-light">
           <div class="flex items-center gap-2">
             <button
               type="button"
-              class="w-8 h-8 p-0! rounded-full! flex items-center justify-center border-none! bg-[#00a884]! text-[#0b141a]! hover:bg-[#02906f]! cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-white/70"
+              class="w-8 h-8 p-0 rounded-full   justify-center border-none bg-accent text-bg hover:bg-accent-dark  outline-none focus-visible:ring-2 focus-visible:ring-white/70"
               onClick={togglePlay}
               aria-label={videoPlaying() ? 'Pause' : 'Play selection'}
               title={videoPlaying() ? 'Pause' : 'Play the selection (loops)'}
@@ -433,9 +431,7 @@ export default function VideoTrimmerModal(props: {
             <button
               type="button"
               aria-pressed={videoMuted() ? 'false' : 'true'}
-              class={`${GHOST_BTN} h-8! ${
-                videoMuted() ? 'text-[#f15c6d]! border-[#f15c6d]/40! bg-[#f15c6d]/10!' : ''
-              }`}
+              class={['btn-ghost h-8', { 'border-danger/40': videoMuted() }]}
               onClick={() => {
                 const v = videoRef();
                 if (!v) return;
@@ -452,9 +448,9 @@ export default function VideoTrimmerModal(props: {
               </Show>
               <span>{videoMuted() ? 'No audio' : 'Audio'}</span>
             </button>
-            <span class="text-[11px] text-[#e9edef] tabular-nums">
+            <span class="text-[11px] text-text-main tabular-nums">
               {formatTime(videoCurrentTime())}
-              <span class="text-[#8696a0]"> / {formatTime(videoDuration())}</span>
+              <span class="text-text-muted"> / {formatTime(videoDuration())}</span>
             </span>
           </div>
           {/* Frames are saved onto a campaign's attachment; a staged video has nowhere to put them. */}
@@ -463,7 +459,7 @@ export default function VideoTrimmerModal(props: {
               <button
                 type="button"
                 disabled={isCapturing()}
-                class={GHOST_BTN}
+                class="btn-ghost"
                 title="Attach the current frame as a photo"
                 onClick={() => handleCaptureFrame(true)}
               >
@@ -473,7 +469,7 @@ export default function VideoTrimmerModal(props: {
               <button
                 type="button"
                 disabled={isCapturing()}
-                class={GHOST_BTN}
+                class="btn-ghost"
                 title="Use the current frame as the video's cover"
                 onClick={() => handleCaptureFrame(false)}
               >
@@ -486,17 +482,17 @@ export default function VideoTrimmerModal(props: {
       </div>
 
       {/* Trim */}
-      <div class="bg-[#111b21] border border-[#2a3942] rounded-xl p-3 space-y-2.5">
+      <div class="bg-panel border border-border-light rounded-xl p-3 space-y-2.5">
         <div class="flex items-center justify-between gap-2 flex-wrap">
           <div class="flex items-center gap-2 text-xs min-w-0">
-            <span class="font-semibold text-[#e9edef] flex items-center gap-1.5">
-              <Scissors size={13} class="text-[#00a884]" />
+            <span class="font-semibold text-text-main flex items-center gap-1.5">
+              <Scissors size={13} class="text-accent" />
               Trim
             </span>
-            <span class="text-[11px] text-[#8696a0] tabular-nums">
+            <span class="text-[11px] text-text-muted tabular-nums">
               {formatPrecise(startTime())} to {formatPrecise(endTime())}
             </span>
-            <span class="px-2 py-0.5 rounded-full text-[11px] font-bold bg-[#00a884]/15 text-[#00a884] border border-[#00a884]/30 tabular-nums">
+            <span class="px-2 py-0.5 rounded-full text-[11px] font-bold bg-accent/15 text-accent border border-accent/30 tabular-nums">
               {selectedDuration().toFixed(1)} s
             </span>
           </div>
@@ -511,9 +507,10 @@ export default function VideoTrimmerModal(props: {
               type="button"
               aria-pressed={videoPreserveHd() ? 'true' : 'false'}
               disabled={!canHd()}
-              class={`h-8 px-2.5 rounded-lg! text-[11px]! font-bold! flex items-center gap-1 cursor-pointer border! transition-colors outline-none focus-visible:ring-2 focus-visible:ring-accent/70 disabled:opacity-40 disabled:cursor-default ${toggleState(
-                videoPreserveHd()
-              )}`}
+              class={[
+                'h-8 px-2.5 rounded-lg text-[11px] font-bold     border  outline-none focus-visible:ring-2 focus-visible:ring-accent/70 disabled:opacity-40 ',
+                toggleState(videoPreserveHd())
+              ]}
               onClick={() => setVideoPreserveHd(!videoPreserveHd())}
               title={
                 !canHd()
@@ -533,7 +530,7 @@ export default function VideoTrimmerModal(props: {
 
         {/* Filmstrip: click to seek, drag a handle to trim, drag the selection to slide it */}
         <div
-          class="relative h-14 bg-[#0b141a] rounded-lg border border-[#2a3942] overflow-hidden select-none cursor-pointer touch-none"
+          class="relative h-14 bg-bg rounded-lg border border-border-light overflow-hidden select-none cursor-pointer touch-none"
           onClick={(e) => {
             const rect = e.currentTarget.getBoundingClientRect();
             const p = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
@@ -558,7 +555,7 @@ export default function VideoTrimmerModal(props: {
             style={{ width: `calc(100% - ${pct(endTime())})` }}
           />
           <div
-            class="absolute inset-y-0 border-y-2 border-[#00a884] cursor-grab active:cursor-grabbing"
+            class="absolute inset-y-0 border-y-2 border-accent cursor-grab active:cursor-grabbing"
             style={{ left: pct(startTime()), width: pct(endTime() - startTime()) }}
             onPointerDown={dragWindow}
             onClick={(e) => {
@@ -575,13 +572,13 @@ export default function VideoTrimmerModal(props: {
             aria-valuemax={Math.max(0, endTime() - MIN_SPAN)}
             aria-valuenow={startTime()}
             aria-valuetext={formatPrecise(startTime())}
-            class="absolute inset-y-0 w-3.5 bg-[#00a884] rounded-l-md flex items-center justify-center cursor-ew-resize outline-none focus-visible:ring-2 focus-visible:ring-white touch-none"
+            class="absolute inset-y-0 w-3.5 bg-accent rounded-l-md flex items-center justify-center cursor-ew-resize outline-none focus-visible:ring-2 focus-visible:ring-white touch-none"
             style={{ left: pct(startTime()) }}
             onPointerDown={(e) => dragHandle(e, 'start')}
             onKeyDown={(e) => handleKey(e, 'start')}
             onClick={(e) => e.stopPropagation()}
           >
-            <span class="w-0.5 h-5 bg-[#0b141a] rounded-full" />
+            <span class="w-0.5 h-5 bg-bg rounded-full" />
           </div>
           <div
             role="slider"
@@ -591,13 +588,13 @@ export default function VideoTrimmerModal(props: {
             aria-valuemax={videoDuration()}
             aria-valuenow={endTime()}
             aria-valuetext={formatPrecise(endTime())}
-            class="absolute inset-y-0 w-3.5 bg-[#00a884] rounded-r-md flex items-center justify-center cursor-ew-resize outline-none focus-visible:ring-2 focus-visible:ring-white touch-none"
+            class="absolute inset-y-0 w-3.5 bg-accent rounded-r-md flex items-center justify-center cursor-ew-resize outline-none focus-visible:ring-2 focus-visible:ring-white touch-none"
             style={{ left: `calc(${pct(endTime())} - 0.875rem)` }}
             onPointerDown={(e) => dragHandle(e, 'end')}
             onKeyDown={(e) => handleKey(e, 'end')}
             onClick={(e) => e.stopPropagation()}
           >
-            <span class="w-0.5 h-5 bg-[#0b141a] rounded-full" />
+            <span class="w-0.5 h-5 bg-bg rounded-full" />
           </div>
           <div
             class="absolute inset-y-0 w-0.5 -ml-px bg-white shadow-[0_0_6px_rgba(255,255,255,0.9)] pointer-events-none"
@@ -611,18 +608,18 @@ export default function VideoTrimmerModal(props: {
           <span class={LABEL}>
             Drag the green handles, or focus one and use the arrow keys (Shift for 1 s steps).
           </span>
-          <span class="text-[11px] text-[#8696a0] tabular-nums">
-            About <strong class="text-[#e9edef]">{formatFileSize(estSize())}</strong> after
+          <span class="text-[11px] text-text-muted tabular-nums">
+            About <strong class="text-text-main">{formatFileSize(estSize())}</strong> after
             compression
           </span>
         </div>
       </div>
 
       {/* Footer */}
-      <div class="flex items-center justify-end gap-2.5 pt-3 border-t border-[#222d34]">
+      <div class="flex items-center justify-end gap-2.5 pt-3 border-t border-border">
         <button
           type="button"
-          class="btn-cancel h-8 px-3.5 text-xs font-medium rounded-lg cursor-pointer"
+          class="btn-cancel   leading-(--text-xs--line-height)   "
           onClick={props.onClose}
         >
           Cancel
@@ -630,7 +627,7 @@ export default function VideoTrimmerModal(props: {
         <button
           type="button"
           disabled={isTrimming() || selectedDuration() <= 0}
-          class={`${PRIMARY_BTN} h-8!`}
+          class="btn-primary h-8"
           onClick={handleTrimVideo}
         >
           <Show when={isTrimming()} fallback={<Scissors size={13} />}>

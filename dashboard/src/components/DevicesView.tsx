@@ -19,19 +19,19 @@ export default function DevicesView() {
   return (
     <div class="space-y-6">
       {/* Top Header Card */}
-      <div class="card rounded-2xl p-4 px-5 flex items-center justify-between flex-wrap gap-4">
+      <div class="card  p-4 px-5 flex items-center justify-between flex-wrap gap-4">
         <div class="flex items-center gap-3">
-          <div class="w-10 h-10 rounded-xl bg-[#202c33] border border-[#2a3942] flex items-center justify-center text-[#00a884]">
+          <div class="w-10 h-10 rounded-xl bg-surface border border-border-light flex items-center justify-center text-accent">
             <Smartphone size={20} />
           </div>
           <div>
-            <h2 class="text-sm font-bold text-[#e9edef]">WhatsApp accounts</h2>
-            <p class="text-xs text-[#8696a0]">Link numbers by QR code or phone pairing code.</p>
+            <h2 class="text-sm font-bold text-text-main">WhatsApp accounts</h2>
+            <p class="text-xs text-text-muted">Link numbers by QR code or phone pairing code.</p>
           </div>
         </div>
 
         <button
-          class="btn-accent h-8 px-3 text-xs font-medium rounded-lg flex items-center gap-1.5 cursor-pointer"
+          class="btn-accent   leading-(--text-xs--line-height)      "
           onClick={() => setActiveModal({ type: 'add_account' })}
         >
           <Plus size={13} />
@@ -44,7 +44,7 @@ export default function DevicesView() {
         <Show
           when={accounts().length > 0}
           fallback={
-            <div class="col-span-full card rounded-2xl p-10 text-center text-[#8696a0]">
+            <div class="col-span-full card  p-10 text-center text-text-muted">
               No accounts yet. Add an account to link your first number.
             </div>
           }
@@ -52,10 +52,14 @@ export default function DevicesView() {
           <For each={accounts()}>
             {(acc) => (
               <div
-                class="card rounded-2xl p-5 relative transition-all"
+                class="card  p-5 relative transition-all"
                 style={{
-                  border: acc.is_active ? '1px solid #00a884' : '1px solid #222d34',
-                  background: acc.is_active ? 'rgba(24, 34, 41, 0.95)' : undefined,
+                  border: acc.is_active
+                    ? '1px solid var(--color-accent)'
+                    : '1px solid var(--color-border)',
+                  background: acc.is_active
+                    ? 'color-mix(in oklab, var(--color-card) 95%, transparent)'
+                    : undefined,
                   'box-shadow': 'none'
                 }}
               >
@@ -63,9 +67,9 @@ export default function DevicesView() {
                 <Show when={acc.is_active}>
                   <div
                     style={{
-                      border: '1px solid #00a884',
+                      border: '1px solid var(--color-accent)',
                       background: 'transparent',
-                      color: '#00a884',
+                      color: 'var(--color-accent)',
                       'box-shadow': 'none'
                     }}
                     class="absolute top-3.5 right-3.5 px-2.5 py-0.5 rounded-full text-[11px] font-bold flex items-center gap-1"
@@ -75,14 +79,14 @@ export default function DevicesView() {
                   </div>
                 </Show>
                 <div class="flex items-center gap-3 mb-4">
-                  <div class="w-10 h-10 rounded-full bg-[#202c33] border border-[#2a3942] flex items-center justify-center text-accent font-bold text-sm shrink-0">
+                  <div class="w-10 h-10 rounded-full bg-surface border border-border-light flex items-center justify-center text-accent font-bold text-sm shrink-0">
                     {acc.account_id.charAt(0).toUpperCase()}
                   </div>
                   <div class="min-w-0 pr-12">
                     <div class="flex items-center gap-2">
-                      <strong class="text-sm text-[#e9edef] truncate">{acc.account_id}</strong>
+                      <strong class="text-sm text-text-main truncate">{acc.account_id}</strong>
                     </div>
-                    <div class="text-xs font-mono text-[#00a884]">
+                    <div class="text-xs font-mono text-accent">
                       {acc.phone_number ? (
                         <MaskedPhone value={`+${acc.phone_number}`} />
                       ) : (
@@ -92,13 +96,14 @@ export default function DevicesView() {
                   </div>
                 </div>
 
-                <div class="flex items-center justify-between text-xs py-2 border-y border-[#222d34] mb-4">
-                  <span class="text-[#8696a0]">Connection:</span>
-                  <span class={`pill ${getAccountStatusState(acc.status).toLowerCase()}`}>
+                <div class="flex items-center justify-between text-xs py-2 border-y border-border mb-4">
+                  <span class="text-text-muted">Connection:</span>
+                  <span class={['pill', getAccountStatusState(acc.status).toLowerCase()]}>
                     <span
-                      class={`status-dot mr-1 ${
+                      class={[
+                        'status-dot mr-1',
                         getAccountStatusState(acc.status) === 'Connected' ? 'online' : 'offline'
-                      }`}
+                      ]}
                     />
                     {getAccountStatusState(acc.status)}
                   </span>
@@ -111,22 +116,22 @@ export default function DevicesView() {
                     fallback={
                       <button
                         style={{
-                          border: '1px solid #00a884',
+                          border: '1px solid var(--color-accent)',
                           background: 'transparent',
-                          color: '#00a884',
+                          color: 'var(--color-accent)',
                           'box-shadow': 'none'
                         }}
-                        class="h-8 px-3 text-xs font-semibold rounded-lg flex-1 flex items-center justify-center gap-1.5 cursor-default select-none"
+                        class="h-8 px-3 leading-(--text-xs--line-height)   flex-1   justify-center   select-none"
                         disabled
                       >
-                        <Check size={13} class="text-[#00a884]" />
+                        <Check size={13} class="text-accent" />
                         <span>Active</span>
                       </button>
                     }
                   >
                     <button
                       style={{ 'box-shadow': 'none' }}
-                      class="btn-secondary h-8 px-3 text-xs font-medium rounded-lg flex-1 cursor-pointer hover:border-[#00a884] hover:text-[#00a884] transition-colors"
+                      class="btn-secondary   leading-(--text-xs--line-height)   flex-1    "
                       onClick={() => setActiveAccount(acc.account_id)}
                     >
                       Set active
@@ -135,7 +140,7 @@ export default function DevicesView() {
 
                   <Show when={getAccountStatusState(acc.status) !== 'Connected'}>
                     <button
-                      class="btn-accent h-8 px-2.5 text-xs font-medium rounded-lg flex items-center justify-center gap-1 cursor-pointer"
+                      class="btn-accent   leading-(--text-xs--line-height)       "
                       title="Scan QR code"
                       onClick={() => setActiveModal({ type: 'qr', accountId: acc.account_id })}
                     >
@@ -144,7 +149,7 @@ export default function DevicesView() {
                     </button>
 
                     <button
-                      class="btn-secondary h-8 px-2.5 text-xs font-medium rounded-lg flex items-center justify-center gap-1 cursor-pointer"
+                      class="btn-secondary   leading-(--text-xs--line-height)       "
                       title="Pair with phone code"
                       onClick={() =>
                         setActiveModal({ type: 'pair_phone', accountId: acc.account_id })
@@ -201,7 +206,7 @@ export default function DevicesView() {
                   </button>
 
                   <button
-                    class="token-chip-btn text-[#f15c6d]"
+                    class="token-chip-btn "
                     title="Remove account"
                     onClick={() =>
                       setActiveModal({

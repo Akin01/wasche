@@ -65,14 +65,14 @@ export default function ChatMediaViewer(props: {
                   download
                   aria-label="Download original"
                   title="Download original"
-                  class="focus-ring w-9 h-9 shrink-0 rounded-full flex items-center justify-center text-[#d1d7db] hover:text-text-main hover:bg-white/10 transition-colors"
+                  class="focus-ring w-9 h-9 shrink-0 rounded-full flex items-center justify-center text-text-secondary hover:text-text-main hover:bg-white/10 transition-colors"
                 >
                   <Download size={18} />
                 </a>
               </Show>
               <Dialog.CloseButton
                 aria-label="Close preview"
-                class="focus-ring w-9 h-9 shrink-0 rounded-full flex items-center justify-center text-[#d1d7db] hover:text-text-main hover:bg-white/10 transition-colors cursor-pointer border-none! bg-transparent! p-0!"
+                class="focus-ring w-9 h-9 shrink-0    justify-center      border-none bg-transparent p-0"
               >
                 <X size={20} />
               </Dialog.CloseButton>
@@ -119,9 +119,10 @@ export default function ChatMediaViewer(props: {
                     <img
                       src={src()}
                       alt={shown()?.message.body || 'Photo'}
-                      class={`relative max-w-full max-h-[calc(100vh-7rem)] object-contain rounded-lg transition-opacity duration-150 ${
+                      class={[
+                        'relative max-w-full max-h-[calc(100vh-7rem)] object-contain rounded-lg transition-opacity duration-150',
                         loaded() === src() ? 'opacity-100' : 'opacity-0 min-w-48 min-h-48'
-                      }`}
+                      ]}
                       onLoad={() => setLoaded(src())}
                       onError={() => setFailed(src())}
                     />

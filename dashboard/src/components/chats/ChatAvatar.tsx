@@ -17,7 +17,7 @@ export default function ChatAvatar(props: {
   chat: ChatRef;
   size: number;
   fallback: JSX.Element;
-  class?: string;
+  class?: JSX.ClassValue;
 }) {
   const src = () => chatAvatarUrl(props.chat);
   const [loadedSrc, setLoadedSrc] = createSignal<string | null>(null);
@@ -37,9 +37,11 @@ export default function ChatAvatar(props: {
           loading="lazy"
           decoding="async"
           referrerpolicy="no-referrer"
-          class={`absolute inset-0 w-full h-full rounded-full object-cover transition-opacity duration-150 ${
-            loaded() ? 'opacity-100' : 'opacity-0'
-          } ${props.class ?? ''}`}
+          class={[
+            'absolute inset-0 w-full h-full rounded-full object-cover transition-opacity duration-150',
+            loaded() ? 'opacity-100' : 'opacity-0',
+            props.class ?? ''
+          ]}
           onLoad={() => setLoadedSrc(src())}
           onError={() => setMissing((prev) => new Set(prev).add(src()))}
         />

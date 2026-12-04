@@ -15,8 +15,6 @@ import { SEARCH_DEBOUNCE_MS, Snippet } from './MessageSearchResults';
 export default function ChatFindBar(props: {
   id: string;
   session: ChatSession;
-  /** Classes of the pane header's icon buttons, so the bar's buttons match them. */
-  buttonClass: string;
   /** Who an incoming match is from when the daemon does not know the sender's name. */
   senderFallback: string;
   inputRef: (el: HTMLInputElement) => void;
@@ -220,7 +218,7 @@ export default function ChatFindBar(props: {
             aria-controls={listId}
             aria-expanded={dropdownShown() ? 'true' : 'false'}
             aria-keyshortcuts="Enter Shift+Enter ArrowDown Escape"
-            class="search-input w-full!"
+            class="search-input w-full"
             value={query()}
             onInput={(e) => {
               setQuery(e.currentTarget.value);
@@ -232,9 +230,10 @@ export default function ChatFindBar(props: {
         </div>
         <span
           aria-live="polite"
-          class={`shrink-0 min-w-14 px-1 text-center text-[11px] leading-4 tabular-nums ${
+          class={[
+            'shrink-0 min-w-14 px-1 text-center text-[11px] leading-4 tabular-nums',
             error() ? 'text-danger' : 'text-text-muted'
-          }`}
+          ]}
         >
           <Show when={active()}>
             <Show
@@ -254,7 +253,7 @@ export default function ChatFindBar(props: {
         </span>
         <TipButton
           placement="bottom"
-          class={props.buttonClass}
+          class="pane-btn"
           aria-label="Older match"
           aria-disabled={canOlder() ? undefined : 'true'}
           aria-keyshortcuts="Enter"
@@ -265,7 +264,7 @@ export default function ChatFindBar(props: {
         </TipButton>
         <TipButton
           placement="bottom"
-          class={props.buttonClass}
+          class="pane-btn"
           aria-label="Newer match"
           aria-disabled={canNewer() ? undefined : 'true'}
           aria-keyshortcuts="Shift+Enter"
@@ -276,7 +275,7 @@ export default function ChatFindBar(props: {
         </TipButton>
         <TipButton
           placement="bottom"
-          class={props.buttonClass}
+          class="pane-btn"
           aria-label="Close search"
           aria-keyshortcuts="Escape"
           tip="Close search (Esc)"
@@ -296,7 +295,7 @@ export default function ChatFindBar(props: {
           <ul
             ref={list}
             aria-label={`Messages matching “${trimmed()}”, newest first`}
-            class={`py-1 transition-opacity ${loading() === 'first' ? 'opacity-60' : ''}`}
+            class={['py-1 transition-opacity', { 'opacity-60': loading() === 'first' }]}
           >
             <For each={hits()} keyed={(h) => h.row_id}>
               {(hit, i) => (
@@ -305,11 +304,12 @@ export default function ChatFindBar(props: {
                     type="button"
                     data-hit
                     aria-current={current() === i() ? 'true' : undefined}
-                    class={`w-full h-auto! flex! flex-col! items-stretch! gap-0.5! px-3! py-1.5! rounded-none! border-none! text-left whitespace-normal! font-normal! cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent/70 ${
+                    class={[
+                      'w-full h-auto flex flex-col items-stretch gap-0.5 px-3 py-1.5 rounded-none border-none text-left whitespace-normal font-normal  outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent/70',
                       current() === i()
-                        ? 'bg-[#202c33]! hover:bg-[#2a3942]!'
-                        : 'bg-transparent! hover:bg-[#202c33]!'
-                    }`}
+                        ? 'bg-surface hover:bg-surface-hover'
+                        : 'bg-transparent hover:bg-surface'
+                    ]}
                     onClick={() => {
                       backToInput();
                       show(i());
@@ -327,7 +327,7 @@ export default function ChatFindBar(props: {
                         {dayLabel(hit().timestamp_ms)}, {formatTime(hit().timestamp_ms)}
                       </time>
                     </span>
-                    <span class="text-xs leading-4 text-[#d1d7db] line-clamp-2 break-words">
+                    <span class="text-xs leading-4 text-text-secondary line-clamp-2 break-words">
                       <Snippet text={hit().snippet} />
                     </span>
                   </button>
@@ -339,7 +339,7 @@ export default function ChatFindBar(props: {
             <div class="px-3 pb-2">
               <button
                 type="button"
-                class="btn-secondary h-8 px-3 text-xs font-medium rounded-lg cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
+                class="btn-secondary   leading-(--text-xs--line-height)    disabled:opacity-60 "
                 disabled={loading() !== null}
                 onClick={() => search(searched, loaded.length)}
               >

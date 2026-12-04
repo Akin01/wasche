@@ -77,30 +77,21 @@ export const SD_VIDEO_SHORT_SIDE = 480;
 export const isHdPhoto = (w: number, h: number) => Math.max(w, h) > SD_PHOTO_LONG_SIDE;
 export const isHdVideo = (w: number, h: number) => Math.min(w, h) > SD_VIDEO_SHORT_SIDE;
 
-// Buttons shared by the photo editor, video trimmer and attachment list. `!` beats the
-// unlayered global `button` styles in global.css. Segmented choices use `Segmented.tsx`.
-export const ICON_BTN =
-  'w-8 h-8 p-0! rounded-lg! flex items-center justify-center border! border-[#2a3942]! bg-[#202c33]! text-[#d1d7db]! hover:text-[#e9edef]! hover:bg-[#2a3942]! disabled:opacity-40 disabled:cursor-default disabled:hover:bg-[#202c33]! cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-accent/70';
-/** Secondary text button with an optional icon. */
-export const GHOST_BTN =
-  'h-7 px-2.5 rounded-md! text-xs! font-medium! flex items-center gap-1.5 cursor-pointer border! border-[#2a3942]! bg-[#202c33]! text-[#d1d7db]! hover:text-[#e9edef]! hover:bg-[#2a3942]! disabled:opacity-40 disabled:cursor-default outline-none focus-visible:ring-2 focus-visible:ring-accent/70';
-export const PRIMARY_BTN =
-  'h-7 px-3 rounded-md! text-xs! font-semibold! flex items-center gap-1.5 cursor-pointer border! border-[#00a884]! bg-[#00a884]! text-[#0b141a]! hover:bg-[#02906f]! disabled:opacity-40 disabled:cursor-default outline-none focus-visible:ring-2 focus-visible:ring-white/70';
 /** Message composer tool (attach, emoji, formatting); `on` while files are attached or its popover is open. */
 export const composerBtn = (on: boolean) =>
-  `relative w-7 h-7 p-0! rounded-lg! flex items-center justify-center border! cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-accent/70 ${
+  `relative w-7 h-7 p-0 rounded-lg justify-center border outline-none focus-visible:ring-2 focus-visible:ring-accent/70 ${
     on
-      ? 'border-[#00a884]/60! bg-[#202c33]! text-[#00a884]!'
-      : 'border-[#2a3942]! bg-[#111b21]! text-[#8696a0]! hover:text-[#e9edef]! hover:bg-[#202c33]!'
+      ? 'border-accent/60 bg-surface text-accent'
+      : 'border-border-light bg-panel text-text-muted hover:text-text-main hover:bg-surface'
   }`;
 /** Count badge on a composer tool. */
 export const COMPOSER_BADGE =
-  'absolute -top-1.5 -right-1.5 min-w-4 h-4 px-1 bg-[#00a884] text-[#111b21] text-[11px] leading-none font-bold tabular-nums rounded-full flex items-center justify-center ring-2 ring-[#111b21]';
+  'absolute -top-1.5 -right-1.5 min-w-4 h-4 px-1 bg-accent text-panel text-[11px] leading-none font-bold tabular-nums rounded-full flex items-center justify-center ring-2 ring-panel';
 /** Pressed-state toggle such as HD. */
 export const toggleState = (on: boolean) =>
   on
-    ? 'bg-[#00a884]/15! border-[#00a884]/50! text-[#00a884]!'
-    : 'bg-[#202c33]! border-[#2a3942]! text-[#8696a0]! hover:text-[#e9edef]!';
+    ? 'bg-accent/15 border-accent/50 text-accent'
+    : 'bg-surface border-border-light text-text-muted hover:text-text-main';
 
 export function formatBytes(bytes: number) {
   if (bytes === 0) return '0 B';

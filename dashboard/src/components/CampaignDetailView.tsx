@@ -51,7 +51,7 @@ export default function CampaignDetailView() {
   return (
     <Errored
       fallback={(err) => (
-        <div class="p-8 text-red-500 font-bold bg-[#182229] border border-red-500 rounded-xl m-4">
+        <div class="p-8 text-red-500 font-bold bg-card border border-red-500 rounded-xl m-4">
           RENDER ERROR: {String((err() as any)?.message || err())}
           <pre class="text-xs text-red-300 mt-2 whitespace-pre-wrap">
             {String((err() as any)?.stack)}
@@ -61,7 +61,7 @@ export default function CampaignDetailView() {
     >
       <Show
         when={campaign()}
-        fallback={<div class="p-8 text-center text-[#8696a0]">Loading campaign details...</div>}
+        fallback={<div class="p-8 text-center text-text-muted">Loading campaign details...</div>}
       >
         <div class="space-y-6">
           <CampaignMacroCards

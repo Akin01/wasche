@@ -8,7 +8,7 @@ import {
   Show,
   Switch
 } from 'solid-js';
-import type { JSX } from '@solidjs/web';
+import { dynamic, type JSX } from '@solidjs/web';
 import {
   ArrowUp,
   Ban,
@@ -124,8 +124,9 @@ function Marked(props: { text: string; terms: string[] | null }): JSX.Element {
 function Linkified(props: { text: string; terms: string[] | null }): JSX.Element {
   return (
     <For each={props.text.split(URL_PATTERN)}>
-      {(part, i) =>
-        i() % 2 === 1 ? (
+      {(part, i) => (
+        // Odd pieces are the addresses. Read in JSX: an edit can move a piece to another index.
+        <Show when={i() % 2 === 1} fallback={<Marked text={part} terms={props.terms} />}>
           <a
             href={part}
             target="_blank"
@@ -134,10 +135,8 @@ function Linkified(props: { text: string; terms: string[] | null }): JSX.Element
           >
             <Marked text={part} terms={props.terms} />
           </a>
-        ) : (
-          <Marked text={part} terms={props.terms} />
-        )
-      }
+        </Show>
+      )}
     </For>
   );
 }
@@ -150,7 +149,7 @@ function QuotedBlock(props: { m: ChatMessage; onJump: () => void }) {
     <button
       type="button"
       title="Go to the original message"
-      class="flex gap-2 pl-2! pr-2.5! py-[5px]! rounded-md! bg-[#202c33]! hover:bg-[#2a3942]! border-none! w-full min-w-0 text-left cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-accent/70 transition-colors"
+      class="  pl-2 pr-2.5 py-[5px] rounded-md bg-surface hover:bg-surface-hover border-none w-full min-w-0 text-left  outline-none focus-visible:ring-2 focus-visible:ring-accent/70 "
       onClick={props.onJump}
     >
       <span
@@ -159,7 +158,10 @@ function QuotedBlock(props: { m: ChatMessage; onJump: () => void }) {
       />
       <span class="min-w-0 flex flex-col gap-px">
         <span
-          class={`text-[11px] leading-[14px] font-bold truncate ${senderColor(props.m.quoted_sender || '')}`}
+          class={[
+            'text-[11px] leading-[14px] font-bold truncate',
+            senderColor(props.m.quoted_sender || '')
+          ]}
         >
           {who()}
         </span>
@@ -193,14 +195,15 @@ function VisualPreview(props: { m: ChatMessage; actions: RowActions }) {
   const box = () =>
     sticker()
       ? 'w-28 h-28'
-      : 'w-[260px] max-w-full aspect-[4/3] rounded-lg border border-border-light overflow-hidden bg-[#202c33]';
+      : 'w-[260px] max-w-full aspect-[4/3] rounded-lg border border-border-light overflow-hidden bg-surface';
   const visual = () => (
-    <span class={`relative block ${box()}`}>
+    <span class={['relative block', box()]}>
       <Show when={state() !== 'loaded'}>
         <span
-          class={`absolute inset-0 flex items-center justify-center text-text-muted ${
-            state() === 'loading' ? 'animate-pulse' : ''
-          }`}
+          class={[
+            'absolute inset-0 flex items-center justify-center text-text-muted',
+            { 'animate-pulse': state() === 'loading' }
+          ]}
         >
           <Show when={m().kind === 'video'} fallback={<ImageIcon size={22} />}>
             <Video size={22} />
@@ -213,9 +216,11 @@ function VisualPreview(props: { m: ChatMessage; actions: RowActions }) {
           alt={sticker() ? 'Sticker' : `${KIND_LABEL[m().kind] ?? 'Media'} preview`}
           loading="lazy"
           decoding="async"
-          class={`absolute inset-0 w-full h-full transition-opacity duration-150 ${
-            sticker() ? 'object-contain' : 'object-cover'
-          } ${state() === 'loaded' ? 'opacity-100' : 'opacity-0'}`}
+          class={[
+            'absolute inset-0 w-full h-full transition-opacity duration-150',
+            sticker() ? 'object-contain' : 'object-cover',
+            state() === 'loaded' ? 'opacity-100' : 'opacity-0'
+          ]}
           onLoad={() => setState('loaded')}
           onError={() => setState('failed')}
         />
@@ -238,7 +243,7 @@ function VisualPreview(props: { m: ChatMessage; actions: RowActions }) {
         type="button"
         aria-label={label()}
         title={label()}
-        class="relative self-start max-w-full p-0! border-none! bg-transparent! rounded-lg! cursor-zoom-in outline-none focus-visible:ring-2 focus-visible:ring-accent/70 hover:brightness-110 transition-[filter]"
+        class="relative self-start max-w-full p-0 border-none bg-transparent rounded-lg  outline-none focus-visible:ring-2 focus-visible:ring-accent/70 hover:brightness-110 "
         onClick={() => props.actions.openMedia(m())}
       >
         {visual()}
@@ -256,7 +261,7 @@ function VisualPreview(props: { m: ChatMessage; actions: RowActions }) {
 
 function MediaBlock(props: { m: ChatMessage; actions: RowActions }) {
   const label = () => KIND_LABEL[props.m.kind];
-  const Icon = KIND_ICON[props.m.kind as keyof typeof KIND_ICON] ?? FileText;
+  const Icon = dynamic(() => KIND_ICON[props.m.kind as keyof typeof KIND_ICON] ?? FileText);
   const mediaUrl = () => chatMediaUrl(props.actions.chat, props.m.message_id, 'media');
   const chip = (
     <>
@@ -280,7 +285,7 @@ function MediaBlock(props: { m: ChatMessage; actions: RowActions }) {
           target="_blank"
           rel="noopener"
           title="Open the document"
-          class={`${chipClass} hover:brightness-125 focus-ring`}
+          class={[chipClass, 'hover:brightness-125 focus-ring']}
         >
           {chip}
           <ExternalLink size={11} class="shrink-0" />
@@ -328,7 +333,7 @@ function LinkCard(props: { link: LinkPreview; m: ChatMessage; actions: RowAction
       href={props.link.url}
       target="_blank"
       rel="noopener noreferrer"
-      class="flex gap-2.5 w-full min-w-0 p-1.5 rounded-md bg-[#202c33] hover:bg-[#2a3942] transition-colors no-underline focus-ring"
+      class="flex gap-2.5 w-full min-w-0 p-1.5 rounded-md bg-surface hover:bg-surface-hover transition-colors no-underline focus-ring"
     >
       <Show when={thumb() && failedThumb() !== thumb() ? thumb() : null}>
         {(src) => (
@@ -336,7 +341,7 @@ function LinkCard(props: { link: LinkPreview; m: ChatMessage; actions: RowAction
             src={src()}
             alt=""
             loading="lazy"
-            class="w-16 h-16 shrink-0 rounded object-cover bg-[#111b21]"
+            class="w-16 h-16 shrink-0 rounded object-cover bg-panel"
             onError={() => setFailedThumb(src())}
           />
         )}
@@ -417,9 +422,10 @@ function ReactionChips(props: { chips: ReactionChip[] }) {
           <li
             title={chip.names.join(', ')}
             aria-label={`${chip.emoji} from ${chip.names.join(', ')}`}
-            class={`h-6 px-1.5 inline-flex items-center gap-1 rounded-full bg-[#202c33] border text-sm leading-none shadow-sm ${
+            class={[
+              'h-6 px-1.5 inline-flex items-center gap-1 rounded-full bg-surface border text-sm leading-none shadow-sm',
               chip.mine ? 'border-accent/60' : 'border-border-light'
-            }`}
+            ]}
           >
             <span aria-hidden="true">{chip.emoji}</span>
             <Show when={chip.names.length > 1}>
@@ -477,18 +483,23 @@ function MessageRow(props: {
     <Switch
       fallback={
         <div
-          class={`group/msg flex flex-col ${m().from_me ? 'items-end' : 'items-start'}`}
+          class={['group/msg flex flex-col', m().from_me ? 'items-end' : 'items-start']}
           onKeyDown={onKeyDown}
         >
-          <div class={`w-full flex items-start gap-1 ${m().from_me ? 'flex-row-reverse' : ''}`}>
+          <div class={['w-full flex items-start gap-1', { 'flex-row-reverse': m().from_me }]}>
             {/* Focusable outside the tab order: a clicked bubble takes Shift+F10. */}
             <article
               ref={article}
               tabindex="-1"
               onContextMenu={onContextMenu}
-              class={`max-w-[min(560px,85%)] max-sm:max-w-[92%] min-w-0 flex flex-col gap-1 px-3 pt-2 pb-[7px] rounded-xl outline-none transition-shadow duration-300 ${
-                m().from_me ? 'bg-wa-bubble' : 'bg-card border border-border'
-              } ${props.highlighted ? 'ring-2 ring-accent shadow-[0_0_0_4px_rgba(0,168,132,0.22)]' : ''}`}
+              class={[
+                'max-w-[min(560px,85%)] max-sm:max-w-[92%] min-w-0 flex flex-col gap-1 px-3 pt-2 pb-[7px] rounded-xl outline-none transition-shadow duration-300',
+                m().from_me ? 'bg-wa-bubble' : 'bg-card border border-border',
+                {
+                  'ring-2 ring-accent shadow-[0_0_0_4px_color-mix(in_oklab,var(--color-accent)_22%,transparent)]':
+                    props.highlighted
+                }
+              ]}
             >
               <Show when={!m().from_me && props.actions.group}>
                 <div class="flex items-center gap-1.5 min-w-0 text-xs leading-4">
@@ -496,13 +507,13 @@ function MessageRow(props: {
                     when={name()}
                     fallback={
                       <span
-                        class={`font-semibold tabular-nums text-[11px] ${senderColor(colorKey())}`}
+                        class={['font-semibold tabular-nums text-[11px]', senderColor(colorKey())]}
                       >
                         <MaskedPhone value={phoneLabel(m().sender_phone || '')} />
                       </span>
                     }
                   >
-                    <span class={`font-semibold truncate ${senderColor(colorKey())}`}>
+                    <span class={['font-semibold truncate', senderColor(colorKey())]}>
                       {name()}
                     </span>
                     <Show when={m().sender_phone}>
@@ -532,9 +543,10 @@ function MessageRow(props: {
                   when={!m().deleted}
                   fallback={
                     <p
-                      class={`flex-1 min-w-0 flex items-center gap-1.5 text-[13px] leading-[18px] italic ${
-                        m().from_me ? 'text-[#d1d7db]' : 'text-text-muted'
-                      }`}
+                      class={[
+                        'flex-1 min-w-0 flex items-center gap-1.5 text-[13px] leading-[18px] italic',
+                        m().from_me ? 'text-text-secondary' : 'text-text-muted'
+                      ]}
                     >
                       <Ban size={13} class="shrink-0" />
                       {deletedText(m())}
@@ -542,11 +554,12 @@ function MessageRow(props: {
                   }
                 >
                   <p
-                    class={`flex-1 min-w-0 text-[13px] leading-[18px] whitespace-pre-wrap break-words ${
+                    class={[
+                      'flex-1 min-w-0 text-[13px] leading-[18px] whitespace-pre-wrap break-words',
                       m().kind === 'other' && !m().body
                         ? 'italic text-text-muted'
                         : 'text-text-main'
-                    }`}
+                    ]}
                   >
                     <Show
                       when={m().kind === 'other'}
@@ -560,9 +573,10 @@ function MessageRow(props: {
                   </p>
                 </Show>
                 <span
-                  class={`shrink-0 flex items-center gap-1 tabular-nums text-[11px] leading-[14px] ${
-                    m().from_me ? 'text-[#d1d7db]' : 'text-text-muted'
-                  }`}
+                  class={[
+                    'shrink-0 flex items-center gap-1 tabular-nums text-[11px] leading-[14px]',
+                    m().from_me ? 'text-text-secondary' : 'text-text-muted'
+                  ]}
                 >
                   <Show when={m().from_me}>
                     <span class="sm:hidden">You ·</span>
@@ -622,7 +636,7 @@ function isoDay(ms: number): string {
 }
 
 const HISTORY_BTN =
-  'h-6 px-1.5! gap-1! border-none! bg-transparent! text-[11px]! font-bold! disabled:cursor-not-allowed cursor-pointer rounded-md! outline-none focus-visible:ring-2 focus-visible:ring-accent/70';
+  'h-6 px-1.5 gap-1 border-none bg-transparent text-[11px] font-bold   rounded-md outline-none focus-visible:ring-2 focus-visible:ring-accent/70';
 
 /**
  * Stored history of the open chat, newest at the bottom. The pane holds a bounded window of it:
@@ -791,8 +805,13 @@ export default function ChatMessages(props: { session: ChatSession }) {
   // The window changed (a page landed, rows dropped, new rows arrived) or a jump asked for a
   // place. Runs after the rows rendered.
   createEffect(
-    () => ({ list: props.session.messages(), target: props.session.scrollTarget() }),
-    ({ list, target }) => {
+    () => ({
+      list: props.session.messages(),
+      target: props.session.scrollTarget(),
+      // Set with the window in the same commit, so it adds no runs of its own.
+      after: props.session.hasMoreAfter()
+    }),
+    ({ list, target, after }) => {
       const newest = list[list.length - 1];
       // Ids only grow: a deleted newest row uncovers an older one, which is not a new send.
       const sentByMe = !!newest && newest.id > lastNewestId && newest.from_me && lastNewestId !== 0;
@@ -803,7 +822,7 @@ export default function ChatMessages(props: { session: ChatSession }) {
         return;
       }
       if (!ready) return;
-      if (following() || (sentByMe && !props.session.hasMoreAfter())) pinToBottom();
+      if (!after && (atBottom || sentByMe)) pinToBottom();
       else restoreAnchor();
     }
   );
@@ -1017,7 +1036,7 @@ export default function ChatMessages(props: { session: ChatSession }) {
               fallback={
                 <div class="flex-1 min-h-48 flex items-center justify-center py-10">
                   <div class="max-w-xs text-center space-y-2">
-                    <div class="w-10 h-10 mx-auto rounded-xl bg-[#202c33] border border-border-light flex items-center justify-center text-text-muted">
+                    <div class="w-10 h-10 mx-auto rounded-xl bg-surface border border-border-light flex items-center justify-center text-text-muted">
                       <MessagesSquare size={18} />
                     </div>
                     <h3 class="text-sm font-semibold text-text-main">No stored history yet</h3>
@@ -1034,7 +1053,10 @@ export default function ChatMessages(props: { session: ChatSession }) {
                 <div class="flex items-center gap-1 px-2.5 py-1 rounded-full bg-card border border-border">
                   <button
                     type="button"
-                    class={`${HISTORY_BTN} text-[#d1d7db]! hover:text-text-main! disabled:opacity-50`}
+                    class={[
+                      HISTORY_BTN,
+                      'text-text-secondary hover:text-text-main disabled:opacity-50'
+                    ]}
                     disabled={!props.session.hasMoreBefore() || props.session.olderLoading()}
                     title={
                       props.session.hasMoreBefore()
@@ -1053,7 +1075,7 @@ export default function ChatMessages(props: { session: ChatSession }) {
                   </span>
                   <button
                     type="button"
-                    class={`${HISTORY_BTN} text-info! hover:text-[#7fd0f2]! disabled:opacity-70`}
+                    class={[HISTORY_BTN, 'text-info hover:text-info-light disabled:opacity-70']}
                     disabled={syncBusy() || !accountOnline()}
                     title="Ask the linked phone for older messages of this chat"
                     onClick={() => props.session.requestHistorySync()}
@@ -1068,12 +1090,13 @@ export default function ChatMessages(props: { session: ChatSession }) {
                 </div>
                 <p
                   role="status"
-                  class={`max-w-md text-center text-[11px] leading-4 ${
+                  class={[
+                    'max-w-md text-center text-[11px] leading-4',
                     props.session.historySync().status === 'error' ||
                     props.session.historySync().status === 'offline'
                       ? 'text-danger'
                       : 'text-text-muted'
-                  }`}
+                  ]}
                 >
                   {syncNote()}
                 </p>
@@ -1105,7 +1128,7 @@ export default function ChatMessages(props: { session: ChatSession }) {
                               type="button"
                               title="Jump to a date"
                               aria-label={`${dayLabel(m().timestamp_ms)}. Jump to a date`}
-                              class="h-auto! px-3! py-1! rounded-full! bg-card! border! border-border! text-[11px]! leading-[14px] font-bold! text-text-muted! hover:text-text-main! hover:border-border-light! cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-accent/70"
+                              class="h-auto px-3 py-1 rounded-full bg-card border border-border text-[11px] leading-[14px] font-bold text-text-muted hover:text-text-main hover:border-border-light  outline-none focus-visible:ring-2 focus-visible:ring-accent/70"
                               onClick={(e) => openDatePicker(m().timestamp_ms, e.currentTarget)}
                             >
                               {dayLabel(m().timestamp_ms)}
@@ -1130,7 +1153,10 @@ export default function ChatMessages(props: { session: ChatSession }) {
                                     : `${chat().accountId} is offline. Connect it to mark as read`
                                 }
                                 aria-disabled={readBlocked() ? 'true' : undefined}
-                                class={`${HISTORY_BTN} text-text-main! hover:text-accent-hover! aria-disabled:opacity-50 aria-disabled:cursor-not-allowed aria-disabled:hover:text-text-main!`}
+                                class={[
+                                  HISTORY_BTN,
+                                  'text-text-main hover:text-accent-hover aria-disabled:opacity-50  aria-disabled:hover:text-text-main'
+                                ]}
                                 onClick={() => !readBlocked() && markChatRead(chat())}
                               >
                                 Mark as read
@@ -1157,7 +1183,10 @@ export default function ChatMessages(props: { session: ChatSession }) {
                   <div class="flex items-center px-2.5 py-1 rounded-full bg-card border border-border">
                     <button
                       type="button"
-                      class={`${HISTORY_BTN} text-[#d1d7db]! hover:text-text-main! disabled:opacity-50`}
+                      class={[
+                        HISTORY_BTN,
+                        'text-text-secondary hover:text-text-main disabled:opacity-50'
+                      ]}
                       disabled={props.session.newerLoading()}
                       title="Load newer stored messages"
                       onClick={() => props.session.loadNewer()}
@@ -1195,7 +1224,7 @@ export default function ChatMessages(props: { session: ChatSession }) {
           type="button"
           aria-label={latestLabel()}
           title={latestLabel()}
-          class="absolute right-4 bottom-3 z-10 h-9 min-w-9 px-2.5! gap-1.5! justify-center rounded-full! bg-card! border! border-border-light! text-text-main! text-xs! font-bold! shadow-lg hover:bg-[#2a3942]! cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-accent/70"
+          class="absolute right-4 bottom-3 z-10 h-9 min-w-9 px-2.5 gap-1.5 justify-center rounded-full bg-card border border-border-light text-text-main text-xs font-bold shadow-lg hover:bg-surface-hover  outline-none focus-visible:ring-2 focus-visible:ring-accent/70"
           onClick={jumpToLatest}
         >
           <Show when={newCount() > 0}>

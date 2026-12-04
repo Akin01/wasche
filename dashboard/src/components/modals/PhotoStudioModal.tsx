@@ -12,15 +12,7 @@ import {
   Trash2,
   X
 } from '../../icons';
-import {
-  GHOST_BTN,
-  HD_PHOTO_LONG_SIDE,
-  ICON_BTN,
-  isHdPhoto,
-  PRIMARY_BTN,
-  SD_PHOTO_LONG_SIDE,
-  toggleState
-} from './shared';
+import { HD_PHOTO_LONG_SIDE, isHdPhoto, SD_PHOTO_LONG_SIDE, toggleState } from './shared';
 import Segmented from '../Segmented';
 
 /** A text layer over the photo, kept editable until the photo is saved. */
@@ -571,7 +563,7 @@ export default function PhotoStudioModal(props: {
     { value: 'cool', label: 'Cool' }
   ] as const;
 
-  const LABEL = 'text-[11px] text-[#8696a0] font-medium';
+  const LABEL = 'text-[11px] text-text-muted font-medium';
 
   /** Color picker shared by Draw and Text: both paint with `brushColor`. */
   const colorSwatches = (label: string) => (
@@ -584,11 +576,12 @@ export default function PhotoStudioModal(props: {
             aria-label={c.name}
             aria-pressed={activeColor() === c.value ? 'true' : 'false'}
             title={c.name}
-            class={`w-6 h-6 p-0! rounded-full! border! border-black/30! cursor-pointer transition-transform outline-none focus-visible:ring-2 focus-visible:ring-accent/70 ${
+            class={[
+              'w-6 h-6 p-0 rounded-full border border-black/30   outline-none focus-visible:ring-2 focus-visible:ring-accent/70',
               activeColor() === c.value
-                ? 'ring-2 ring-white ring-offset-2 ring-offset-[#111b21]'
+                ? 'ring-2 ring-white ring-offset-2 ring-offset-panel'
                 : 'hover:scale-110'
-            }`}
+            ]}
             style={{ background: c.value }}
             onClick={() => pickColor(c.value)}
           />
@@ -614,7 +607,7 @@ export default function PhotoStudioModal(props: {
         <div class="flex items-center gap-1.5">
           <button
             type="button"
-            class={ICON_BTN}
+            class="icon-btn-filled w-8 h-8 disabled:hover:bg-surface"
             aria-label="Undo"
             title="Undo (Ctrl+Z)"
             disabled={!canUndo()}
@@ -624,7 +617,7 @@ export default function PhotoStudioModal(props: {
           </button>
           <button
             type="button"
-            class={ICON_BTN}
+            class="icon-btn-filled w-8 h-8 disabled:hover:bg-surface"
             aria-label="Reset to the original photo"
             title="Reset to the original photo"
             disabled={!canUndo()}
@@ -636,9 +629,10 @@ export default function PhotoStudioModal(props: {
             type="button"
             aria-pressed={photoPreserveHd() ? 'true' : 'false'}
             disabled={!canHd()}
-            class={`h-8 px-2.5 rounded-lg! text-[11px]! font-bold! flex items-center gap-1 cursor-pointer border! transition-colors outline-none focus-visible:ring-2 focus-visible:ring-accent/70 disabled:opacity-40 disabled:cursor-default ${toggleState(
-              photoPreserveHd()
-            )}`}
+            class={[
+              'h-8 px-2.5 rounded-lg text-[11px] font-bold     border  outline-none focus-visible:ring-2 focus-visible:ring-accent/70 disabled:opacity-40 ',
+              toggleState(photoPreserveHd())
+            ]}
             title={
               !canHd()
                 ? `This photo is ${SD_PHOTO_LONG_SIDE} px or smaller, so it is always sent in standard quality.`
@@ -661,7 +655,7 @@ export default function PhotoStudioModal(props: {
       </div>
 
       {/* Options for the selected tool */}
-      <div class="min-h-11 bg-[#111b21] border border-[#2a3942] rounded-xl px-3 py-2 text-xs flex items-center">
+      <div class="min-h-11 bg-panel border border-border-light rounded-xl px-3 py-2 text-xs flex items-center">
         <Show when={photoTool() === 'brush'}>
           <div class="w-full flex items-center justify-between flex-wrap gap-x-4 gap-y-2">
             {colorSwatches('Brush color')}
@@ -705,11 +699,11 @@ export default function PhotoStudioModal(props: {
               />
             </div>
             <div class="flex items-center gap-1.5">
-              <button type="button" class={GHOST_BTN} onClick={rotatePhoto90}>
+              <button type="button" class="btn-ghost" onClick={rotatePhoto90}>
                 <RotateCw size={13} />
                 <span>Rotate 90&deg;</span>
               </button>
-              <button type="button" class={PRIMARY_BTN} onClick={applyCropNow}>
+              <button type="button" class="btn-primary" onClick={applyCropNow}>
                 <Check size={13} stroke-width={2.5} />
                 <span>Apply crop</span>
               </button>
@@ -725,7 +719,7 @@ export default function PhotoStudioModal(props: {
                 type="text"
                 aria-label={selectedSticker() ? 'Edit the selected text' : 'New text'}
                 placeholder={selectedSticker() ? 'Text' : 'Type text, then Add'}
-                class="flex-1 min-w-0 h-7 bg-[#182229] border border-[#2a3942] focus:border-[#00a884] rounded-md px-2.5 text-xs text-[#e9edef] outline-none"
+                class="flex-1 min-w-0 h-7 bg-card border border-border-light focus:border-accent rounded-md px-2.5 text-xs text-text-main outline-none"
                 value={inputText()}
                 onInput={(e) => onTextInput(e.currentTarget.value)}
                 onKeyDown={(e) => {
@@ -739,7 +733,7 @@ export default function PhotoStudioModal(props: {
                 fallback={
                   <button
                     type="button"
-                    class={PRIMARY_BTN}
+                    class="btn-primary"
                     disabled={!draft().trim()}
                     onClick={addSticker}
                   >
@@ -751,13 +745,13 @@ export default function PhotoStudioModal(props: {
                   <>
                     <button
                       type="button"
-                      class={`${GHOST_BTN} hover:text-[#f15c6d]! hover:border-[#f15c6d]/40!`}
+                      class="btn-ghost hover:border-danger/40"
                       onClick={() => deleteSticker(s().id)}
                     >
                       <Trash2 size={13} />
                       <span>Delete</span>
                     </button>
-                    <button type="button" class={PRIMARY_BTN} onClick={deselectSticker}>
+                    <button type="button" class="btn-primary" onClick={deselectSticker}>
                       Done
                     </button>
                   </>
@@ -777,16 +771,17 @@ export default function PhotoStudioModal(props: {
               value={photoFilter()}
               onChange={applyPhotoFilter}
             />
-            <span class="text-[11px] text-[#8696a0]">Presets start from the original photo.</span>
+            <span class="text-[11px] text-text-muted">Presets start from the original photo.</span>
           </div>
         </Show>
       </div>
 
       {/* Interactive Canvas Surface */}
       <div
-        class="relative border border-[#2a3942] rounded-xl overflow-hidden flex items-center justify-center p-2 min-h-[320px] max-h-[440px] select-none"
+        class="relative border border-border-light rounded-xl overflow-hidden flex items-center justify-center p-2 min-h-[320px] max-h-[440px] select-none"
         style={{
-          background: 'repeating-conic-gradient(#111b21 0% 25%, #182229 0% 50%) 50% / 20px 20px'
+          background:
+            'repeating-conic-gradient(var(--color-panel) 0% 25%, var(--color-card) 0% 50%) 50% / 20px 20px'
         }}
       >
         <div class="relative inline-block max-h-[420px] max-w-full">
@@ -807,9 +802,10 @@ export default function PhotoStudioModal(props: {
                 }
               }
             }}
-            class={`max-h-[420px] max-w-full object-contain rounded shadow-2xl transition-all ${
+            class={[
+              'max-h-[420px] max-w-full object-contain rounded shadow-2xl transition-all',
               photoTool() === 'brush' ? 'cursor-crosshair' : 'cursor-default'
-            }`}
+            ]}
             onPointerDown={(e) => {
               if (photoTool() === 'text') {
                 // Clicking the photo outside a layer leaves the selected one.
@@ -892,11 +888,13 @@ export default function PhotoStudioModal(props: {
                         tabindex={editable() ? 0 : -1}
                         aria-label={`Text "${s().text}". Drag or use the arrow keys to move; Enter edits, Delete removes.`}
                         aria-pressed={selected() ? 'true' : 'false'}
-                        class={`absolute whitespace-nowrap font-bold leading-none touch-none select-none outline-none ${
+                        class={[
+                          'absolute whitespace-nowrap font-bold leading-none touch-none select-none outline-none',
                           editable()
                             ? 'cursor-move focus-visible:ring-2 focus-visible:ring-accent'
-                            : 'pointer-events-none'
-                        } ${selected() ? 'ring-2 ring-dashed ring-white/80' : ''}`}
+                            : 'pointer-events-none',
+                          { 'ring-2 ring-dashed ring-white/80': selected() }
+                        ]}
                         style={{
                           left: `${s().x * 100}%`,
                           top: `${s().y * 100}%`,
@@ -922,7 +920,7 @@ export default function PhotoStudioModal(props: {
                             type="button"
                             aria-label="Delete this text"
                             title="Delete"
-                            class="absolute -top-2.5 -right-2.5 w-5 h-5 p-0! rounded-full! flex items-center justify-center border-none! bg-[#f15c6d]! text-white! cursor-pointer shadow"
+                            class="absolute -top-2.5 -right-2.5 w-5 h-5 p-0 rounded-full   justify-center border-none bg-danger text-white  shadow"
                             onPointerDown={(e) => e.stopPropagation()}
                             onClick={(e) => {
                               e.stopPropagation();
@@ -1050,13 +1048,13 @@ export default function PhotoStudioModal(props: {
       </div>
 
       {/* Footer Controls */}
-      <div class="flex items-center justify-between gap-2.5 pt-3 border-t border-[#222d34]">
-        <span class="text-[11px] text-[#8696a0] tabular-nums">
+      <div class="flex items-center justify-between gap-2.5 pt-3 border-t border-border">
+        <span class="text-[11px] text-text-muted tabular-nums">
           <Show when={dims()}>
             {(d) => (
               <>
                 {`${d().w} × ${d().h} px · `}
-                <span class={isHdPhoto(d().w, d().h) ? 'text-[#00a884] font-semibold' : ''}>
+                <span class={isHdPhoto(d().w, d().h) ? 'text-accent font-semibold' : ''}>
                   {isHdPhoto(d().w, d().h) ? 'HD' : 'Standard quality'}
                 </span>
               </>
@@ -1066,14 +1064,14 @@ export default function PhotoStudioModal(props: {
         <div class="flex items-center gap-2.5">
           <button
             type="button"
-            class="btn-cancel h-8 px-3.5 text-xs font-medium rounded-lg cursor-pointer"
+            class="btn-cancel   leading-(--text-xs--line-height)   "
             onClick={props.onClose}
           >
             Cancel
           </button>
           <button
             type="button"
-            class="btn-accent h-8 px-4 text-xs font-medium rounded-lg flex items-center gap-1.5 cursor-pointer shadow-sm disabled:opacity-50"
+            class="btn-accent   leading-(--text-xs--line-height)       shadow-sm "
             disabled={isSavingPhoto()}
             onClick={async () => {
               const canvas = photoCanvasRef();

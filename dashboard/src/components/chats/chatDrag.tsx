@@ -36,13 +36,15 @@ export function ChatDropOverlay(props: { zone: ChatDropZone; splittable: boolean
   return (
     <div aria-hidden="true" class="pointer-events-none absolute inset-0 z-40">
       <div
-        class={`absolute inset-y-2 ${
+        class={[
+          'absolute inset-y-2',
           props.zone === 'left'
             ? 'left-2 w-[calc(25%-0.5rem)]'
             : props.zone === 'right'
               ? 'right-2 w-[calc(25%-0.5rem)]'
-              : 'inset-x-2'
-        } rounded-xl border-2 border-dashed border-accent bg-bg/85 flex flex-col items-center justify-center gap-2 text-center px-3`}
+              : 'inset-x-2',
+          'rounded-xl border-2 border-dashed border-accent bg-bg/85 flex flex-col items-center justify-center gap-2 text-center px-3'
+        ]}
       >
         <Show when={props.zone === 'replace'} fallback={<Columns2 size={24} class="text-accent" />}>
           <MessagesSquare size={24} class="text-accent" />

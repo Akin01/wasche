@@ -12,14 +12,7 @@ import {
   ROLE_LABEL,
   whenLabel
 } from './format';
-import {
-  CopyValue,
-  INFO_CARD,
-  INFO_CARD_TITLE,
-  InfoProfile,
-  InfoRows,
-  ProfileFallback
-} from './InfoRows';
+import { CopyValue, INFO_CARD_TITLE, InfoProfile, InfoRows, ProfileFallback } from './InfoRows';
 
 /**
  * The open group: photo, name, your role and its community, then the description, details and
@@ -79,7 +72,7 @@ export default function GroupChatInfo(props: {
                 {(p) => (
                   <button
                     type="button"
-                    class="h-6 max-w-full px-2! gap-1.5! rounded-md! border-none! bg-info-dim! text-info! text-[11px]! font-bold! inline-flex items-center hover:underline disabled:no-underline disabled:cursor-default cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-accent/70"
+                    class="h-6 max-w-full px-2 gap-1.5 rounded-md border-none bg-info-dim text-info text-[11px] font-bold   hover:underline disabled:no-underline   outline-none focus-visible:ring-2 focus-visible:ring-accent/70"
                     disabled={!p().listed}
                     title={p().listed ? 'Open the community in this pane' : undefined}
                     onClick={props.onOpenParent}
@@ -91,7 +84,7 @@ export default function GroupChatInfo(props: {
               </Show>
             </InfoProfile>
 
-            <section class={INFO_CARD} aria-labelledby={`${id}-description`}>
+            <section class="info-card" aria-labelledby={`${id}-description`}>
               <h3 id={`${id}-description`} class={INFO_CARD_TITLE}>
                 Description
               </h3>
@@ -115,7 +108,7 @@ export default function GroupChatInfo(props: {
               </Show>
             </section>
 
-            <section class={INFO_CARD} aria-labelledby={`${id}-details`}>
+            <section class="info-card" aria-labelledby={`${id}-details`}>
               <h3 id={`${id}-details`} class={INFO_CARD_TITLE}>
                 Details
               </h3>
@@ -131,7 +124,7 @@ export default function GroupChatInfo(props: {
               />
             </section>
 
-            <section class={INFO_CARD} aria-labelledby={`${id}-settings`}>
+            <section class="info-card" aria-labelledby={`${id}-settings`}>
               <h3 id={`${id}-settings`} class={INFO_CARD_TITLE}>
                 Settings
               </h3>

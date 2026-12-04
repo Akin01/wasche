@@ -40,15 +40,12 @@ export function deletedText(m: ChatMessage): string {
   return m.from_me ? 'You deleted this message' : 'This message was deleted';
 }
 
-const MENU_ITEM =
-  'flex items-center gap-2.5 min-h-8 px-2.5 py-1.5 rounded-md text-xs text-text-main cursor-pointer outline-none data-highlighted:bg-[#2a3942] data-disabled:cursor-not-allowed';
-
 /**
  * Beside the bubble, toward the middle of the pane, so it never covers text. It shows on hover
  * and focus, and always where there is no hover (touch screens, phone widths).
  */
 const MENU_BTN =
-  'w-7 h-7 pointer-coarse:w-8 pointer-coarse:h-8 mt-0.5 p-0! shrink-0 rounded-full! flex items-center justify-center border-none! bg-transparent! text-text-muted! hover:text-text-main! hover:bg-[#202c33]! aria-expanded:text-text-main! aria-expanded:bg-[#202c33]! opacity-0 group-hover/msg:opacity-100 focus-visible:opacity-100 aria-expanded:opacity-100 pointer-coarse:opacity-100 max-sm:opacity-100 transition-opacity duration-100 cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-accent/70';
+  'icon-btn w-7 h-7 pointer-coarse:w-8 pointer-coarse:h-8 mt-0.5 shrink-0 rounded-full hover:bg-surface aria-expanded:text-text-main aria-expanded:bg-surface opacity-0 group-hover/msg:opacity-100 focus-visible:opacity-100 aria-expanded:opacity-100 pointer-coarse:opacity-100 max-sm:opacity-100';
 
 /**
  * Items, worked out as the menu opens. Items that can never apply to the message (Edit on
@@ -63,20 +60,20 @@ function MenuItems(props: {
   /** Opens "Delete message?" at the chevron. */
   askDelete: () => void;
 }) {
-  const m = props.m;
+  // Read through functions: a delete or edit can arrive while the menu is open.
+  const m = () => props.m;
   const a = props.actions;
-  const age = Date.now() - m.timestamp_ms;
-  const offline = `${a.accountId} is offline`;
-  const text = !m.deleted && m.body ? m.body : null;
-  const editable =
-    m.from_me &&
-    !m.deleted &&
-    !!EDITABLE[m.kind] &&
-    age < EDIT_WINDOW_MS &&
+  const offline = () => `${a.accountId} is offline`;
+  const text = () => (!m().deleted && m().body ? m().body : null);
+  const editable = () =>
+    m().from_me &&
+    !m().deleted &&
+    !!EDITABLE[m().kind] &&
+    Date.now() - m().timestamp_ms < EDIT_WINDOW_MS &&
     (a.blocked === null || a.blocked === 'offline');
 
   const copy = () => {
-    navigator.clipboard.writeText(text ?? '').then(
+    navigator.clipboard.writeText(text() ?? '').then(
       () => showToast('Message text copied', 'success'),
       () => showToast('Could not copy the message text', 'error')
     );
@@ -84,45 +81,45 @@ function MenuItems(props: {
 
   return (
     <>
-      <Show when={text}>
-        <DropdownMenu.Item class={MENU_ITEM} onSelect={copy}>
+      <Show when={text()}>
+        <DropdownMenu.Item class="menu-item min-h-8 py-1.5" onSelect={copy}>
           <Copy size={14} class="shrink-0" />
           Copy text
         </DropdownMenu.Item>
       </Show>
-      <Show when={editable}>
+      <Show when={editable()}>
         <DropdownMenu.Item
-          class={MENU_ITEM}
+          class="menu-item min-h-8 py-1.5"
           disabled={!a.connected}
-          onSelect={() => props.afterClose(() => a.startEdit(m), false)}
+          onSelect={() => props.afterClose(() => a.startEdit(m()), false)}
         >
-          <Pencil size={14} class={`shrink-0 ${a.connected ? '' : 'opacity-40'}`} />
+          <Pencil size={14} class={['shrink-0', { 'opacity-40': !a.connected }]} />
           <span class="flex flex-col">
-            <DropdownMenu.ItemLabel class={a.connected ? '' : 'opacity-40'}>
+            <DropdownMenu.ItemLabel class={{ 'opacity-40': !a.connected }}>
               Edit
             </DropdownMenu.ItemLabel>
             <Show when={!a.connected}>
               <DropdownMenu.ItemDescription class="text-[11px] text-text-muted">
-                {offline}
+                {offline()}
               </DropdownMenu.ItemDescription>
             </Show>
           </span>
         </DropdownMenu.Item>
       </Show>
       <DropdownMenu.Item
-        class={MENU_ITEM}
+        class="menu-item min-h-8 py-1.5"
         disabled={!a.connected}
         // The popover takes focus as it opens, so the menu does not hand it to the chevron.
         onSelect={() => props.afterClose(props.askDelete, false)}
       >
-        <Trash2 size={14} class={`shrink-0 text-danger ${a.connected ? '' : 'opacity-40'}`} />
+        <Trash2 size={14} class={['shrink-0 text-danger', { 'opacity-40': !a.connected }]} />
         <span class="flex flex-col">
-          <DropdownMenu.ItemLabel class={a.connected ? '' : 'opacity-40'}>
+          <DropdownMenu.ItemLabel class={{ 'opacity-40': !a.connected }}>
             Delete
           </DropdownMenu.ItemLabel>
           <Show when={!a.connected}>
             <DropdownMenu.ItemDescription class="text-[11px] text-text-muted">
-              {offline}
+              {offline()}
             </DropdownMenu.ItemDescription>
           </Show>
         </span>
@@ -131,7 +128,7 @@ function MenuItems(props: {
   );
 }
 
-const CHOICE_BTN = 'w-full h-8 px-3.5 text-xs font-medium rounded-lg cursor-pointer';
+const CHOICE_BTN = 'w-full leading-(--text-xs--line-height)';
 
 /**
  * "Delete message?" as on WhatsApp: Delete for everyone when it applies (or why it does not,
@@ -144,36 +141,36 @@ function DeleteChoices(props: {
   choose: (scope: MessageDeleteScope) => void;
   cancelRef: (el: HTMLButtonElement) => void;
 }) {
-  const m = props.m;
+  const m = () => props.m;
   const a = props.actions;
-  const own = m.from_me && !m.deleted;
+  const own = () => m().from_me && !m().deleted;
   // WhatsApp gives admins the same window as senders.
-  const recent = Date.now() - m.timestamp_ms < DELETE_FOR_EVERYONE_MS;
-  const canEveryone = own || (a.group && a.admin && !m.from_me);
-  const everyone = !m.deleted && canEveryone && recent;
+  const recent = () => Date.now() - m().timestamp_ms < DELETE_FOR_EVERYONE_MS;
+  const canEveryone = () => own() || (a.group && a.admin && !m().from_me);
+  const everyone = () => !m().deleted && canEveryone() && recent();
   return (
     <>
       <Popover.Title class="text-[13px] font-semibold text-text-main">
         Delete message?
       </Popover.Title>
       <Popover.Description as="div" class="space-y-1 text-xs leading-relaxed text-text-muted">
-        <Show when={everyone}>
+        <Show when={everyone()}>
           <p>
-            {m.from_me
+            {m().from_me
               ? 'Delete for everyone replaces it with "This message was deleted" on every phone in the chat.'
               : 'Delete for everyone removes it for all members and shows that an admin deleted it.'}
           </p>
         </Show>
-        <Show when={!m.deleted && canEveryone && !recent}>
+        <Show when={!m().deleted && canEveryone() && !recent()}>
           <p>It was sent more than 60 hours ago, so it can only be deleted for you.</p>
         </Show>
         <p>Delete for me removes it from your devices only.</p>
       </Popover.Description>
       <div class="flex flex-col gap-1.5 pt-1">
-        <Show when={everyone}>
+        <Show when={everyone()}>
           <button
             type="button"
-            class={`btn-danger ${CHOICE_BTN}`}
+            class={['btn-danger', CHOICE_BTN]}
             onClick={() => props.choose('everyone')}
           >
             Delete for everyone
@@ -181,7 +178,7 @@ function DeleteChoices(props: {
         </Show>
         <button
           type="button"
-          class={`${everyone ? 'btn-cancel text-danger!' : 'btn-danger'} ${CHOICE_BTN}`}
+          class={[everyone() ? 'btn-cancel text-danger' : 'btn-danger', CHOICE_BTN]}
           onClick={() => props.choose('me')}
         >
           Delete for me
@@ -190,7 +187,7 @@ function DeleteChoices(props: {
         <Popover.CloseButton
           ref={props.cancelRef}
           aria-label="Cancel"
-          class={`btn-cancel ${CHOICE_BTN}`}
+          class={['btn-cancel', CHOICE_BTN]}
         >
           Cancel
         </Popover.CloseButton>
@@ -263,7 +260,7 @@ export default function MessageMenu(props: {
         </DropdownMenu.Trigger>
         <DropdownMenu.Portal>
           <DropdownMenu.Content
-            class="z-50 min-w-44 p-1 rounded-lg bg-[#182229] border border-[#2a3942] shadow-xl outline-none"
+            class="z-50 min-w-44 p-1 rounded-lg bg-card border border-border-light shadow-xl outline-none"
             onCloseAutoFocus={(e: Event) => {
               const next = pending;
               pending = null;
@@ -293,7 +290,7 @@ export default function MessageMenu(props: {
       >
         <Popover.Portal>
           <Popover.Content
-            class="z-50 w-72 max-w-[calc(100vw-24px)] p-3.5 space-y-2 rounded-xl border border-[#2a3942] bg-[#182229] shadow-dropdown outline-none animate-popover"
+            class="z-50 w-72 max-w-[calc(100vw-24px)] p-3.5 space-y-2 rounded-xl border border-border-light bg-card shadow-dropdown outline-none animate-popover"
             onOpenAutoFocus={(e: Event) => {
               e.preventDefault();
               requestAnimationFrame(() => cancel?.focus());

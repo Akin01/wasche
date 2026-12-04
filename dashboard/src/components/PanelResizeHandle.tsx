@@ -24,25 +24,30 @@ export default function PanelResizeHandle(props: {
       aria-valuemax={props.panel.max()}
       aria-valuenow={props.panel.width()}
       title="Drag to resize, double-click to reset"
-      class={`group/handle relative w-4 shrink-0 self-stretch justify-center cursor-col-resize outline-none touch-none ${props.class}`}
+      class={[
+        'group/handle relative w-4 shrink-0 self-stretch justify-center cursor-col-resize outline-none touch-none',
+        props.class
+      ]}
       onPointerDown={props.panel.startResize}
       onKeyDown={props.panel.onResizeKey}
     >
       <span
         aria-hidden="true"
-        class={`absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-1 h-8 rounded-full bg-[#5e6d77] transition-opacity ${
+        class={[
+          'absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-1 h-8 rounded-full bg-grip transition-opacity',
           props.panel.resizing()
             ? 'opacity-0'
             : 'group-hover/handle:opacity-0 group-focus-visible/handle:opacity-0'
-        }`}
+        ]}
       />
       <span
         aria-hidden="true"
-        class={`w-0.5 h-full rounded-full transition-colors ${
+        class={[
+          'w-0.5 h-full rounded-full transition-colors',
           props.panel.resizing()
             ? 'bg-accent'
             : 'bg-transparent group-hover/handle:bg-text-muted group-focus-visible/handle:bg-accent'
-        }`}
+        ]}
       />
     </div>
   );

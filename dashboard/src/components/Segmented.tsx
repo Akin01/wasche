@@ -1,10 +1,10 @@
 import { createEffect, createSignal, For, onSettled, Show, type Component } from 'solid-js';
-import type { JSX } from '@solidjs/web';
+import { dynamic, type JSX } from '@solidjs/web';
 
 export interface SegmentedOption<T> {
   value: T;
   label: JSX.Element;
-  icon?: Component<{ size?: number; class?: string }>;
+  icon?: Component<{ size?: number; class?: JSX.ClassValue }>;
   title?: string;
   disabled?: boolean;
 }
@@ -14,9 +14,9 @@ export interface SegmentedOption<T> {
  * plus its 1px border, so the corners of the sliding pill and the track line up.
  */
 const SIZES = {
-  xs: { pad: 1, radius: 4, button: 'h-5! px-1.5! text-[11px]! gap-1' },
-  sm: { pad: 2, radius: 6, button: 'h-7! px-2.5! text-xs! gap-1.5' },
-  md: { pad: 4, radius: 8, button: 'h-8! px-3! text-xs! gap-1.5' }
+  xs: { pad: 1, radius: 4, button: 'h-5 px-1.5 text-[11px]' },
+  sm: { pad: 2, radius: 6, button: 'h-7 px-2.5 text-xs' },
+  md: { pad: 4, radius: 8, button: 'h-8 px-3 text-xs' }
 } as const;
 
 /**
@@ -33,7 +33,7 @@ export default function Segmented<T extends string | number>(props: {
   mode?: 'toggle' | 'tabs';
   /** Options share the full width equally. */
   fill?: boolean;
-  class?: string;
+  class?: JSX.ClassValue;
 }) {
   const size = () => SIZES[props.size ?? 'sm'];
   const buttons = new Map<T, HTMLButtonElement>();
@@ -42,14 +42,14 @@ export default function Segmented<T extends string | number>(props: {
   // The first placement jumps; later ones slide.
   const [animate, setAnimate] = createSignal(false);
 
-  const measure = () => {
-    const el = props.value === null ? undefined : buttons.get(props.value);
+  const measure = (value: T | null = props.value) => {
+    const el = value === null ? undefined : buttons.get(value);
     setPill(el ? { x: el.offsetLeft, w: el.offsetWidth } : null);
   };
 
   createEffect(
     () => [props.value, props.options.length] as const,
-    () => measure()
+    ([value]) => measure(value)
   );
 
   onSettled(() => {
@@ -57,7 +57,7 @@ export default function Segmented<T extends string | number>(props: {
     requestAnimationFrame(() => setAnimate(true));
     if (!track) return;
     // Labels change width (counts, fonts loading, wrapping): keep the pill on its option.
-    const observer = new ResizeObserver(measure);
+    const observer = new ResizeObserver(() => measure());
     observer.observe(track);
     for (const el of buttons.values()) observer.observe(el);
     return () => observer.disconnect();
@@ -70,7 +70,10 @@ export default function Segmented<T extends string | number>(props: {
       ref={track}
       role={tabs() ? 'tablist' : 'group'}
       aria-label={props.label}
-      class={`relative inline-flex items-center gap-0.5 bg-[#0b141a] border border-[#2a3942] ${props.class ?? ''}`}
+      class={[
+        'relative inline-flex items-center gap-0.5 bg-bg border border-border-light',
+        props.class ?? ''
+      ]}
       style={{
         padding: `${size().pad}px`,
         'border-radius': `${size().radius + size().pad + 1}px`
@@ -80,11 +83,13 @@ export default function Segmented<T extends string | number>(props: {
         {(p) => (
           <span
             aria-hidden="true"
-            class={`absolute left-0 bg-[#00a884]/15 border border-[#00a884]/45 pointer-events-none ${
-              animate()
-                ? 'transition-[transform,width] duration-200 ease-out motion-reduce:transition-none'
-                : ''
-            }`}
+            class={[
+              'absolute left-0 bg-accent/15 border border-accent/45 pointer-events-none',
+              {
+                'transition-[transform,width] duration-200 ease-out motion-reduce:transition-none':
+                  animate()
+              }
+            ]}
             style={{
               top: `${size().pad}px`,
               bottom: `${size().pad}px`,
@@ -108,11 +113,12 @@ export default function Segmented<T extends string | number>(props: {
               tabindex={tabs() && !active() ? -1 : undefined}
               title={opt.title}
               disabled={opt.disabled}
-              class={`relative z-10 flex items-center justify-center cursor-pointer border-none! bg-transparent! py-0! font-medium! whitespace-nowrap transition-colors outline-none focus-visible:ring-2 focus-visible:ring-accent/70 disabled:opacity-40 disabled:cursor-default ${
-                size().button
-              } ${props.fill ? 'flex-1 min-w-0' : ''} ${
-                active() ? 'text-[#00a884]!' : 'text-[#8696a0]! hover:text-[#e9edef]!'
-              }`}
+              class={[
+                'relative z-10   justify-center  border-none bg-transparent py-0 font-medium   outline-none focus-visible:ring-2 focus-visible:ring-accent/70 disabled:opacity-40 ',
+                size().button,
+                { 'flex-1 min-w-0': props.fill },
+                active() ? 'text-accent' : 'text-text-muted hover:text-text-main'
+              ]}
               style={{ 'border-radius': `${size().radius}px` }}
               onClick={() => props.onChange(opt.value)}
               onKeyDown={(e) => {
@@ -131,7 +137,7 @@ export default function Segmented<T extends string | number>(props: {
             >
               <Show when={opt.icon}>
                 {(icon) => {
-                  const Icon = icon();
+                  const Icon = dynamic(icon);
                   return <Icon size={13} />;
                 }}
               </Show>

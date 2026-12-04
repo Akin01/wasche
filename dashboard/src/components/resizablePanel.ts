@@ -1,4 +1,4 @@
-import { createSignal, onCleanup, onSettled } from 'solid-js';
+import { createSignal, onSettled } from 'solid-js';
 
 export interface ResizablePanelOptions {
   /** localStorage keys for the width (px) and the collapsed flag ('1' / '0'). */
@@ -67,9 +67,13 @@ export function createResizablePanel(opts: ResizablePanelOptions): ResizablePane
 
   const wideMedia = window.matchMedia(opts.wideQuery);
   const [wide, setWide] = createSignal(wideMedia.matches);
-  const onMedia = (e: MediaQueryListEvent) => setWide(e.matches);
-  wideMedia.addEventListener('change', onMedia);
-  onCleanup(() => wideMedia.removeEventListener('change', onMedia));
+  onSettled(() => {
+    const onMedia = (e: MediaQueryListEvent) => setWide(e.matches);
+    wideMedia.addEventListener('change', onMedia);
+    // The query may have flipped between creation and now.
+    setWide(wideMedia.matches);
+    return () => wideMedia.removeEventListener('change', onMedia);
+  });
 
   // Container width, tracked so the panel never squeezes the content when the window narrows.
   const [containerWidth, setContainerWidth] = createSignal(0);
@@ -99,7 +103,7 @@ export function createResizablePanel(opts: ResizablePanelOptions): ResizablePane
   const [resizing, setResizing] = createSignal(false);
   const [animating, setAnimating] = createSignal(false);
   let animTimer: number | undefined;
-  onCleanup(() => clearTimeout(animTimer));
+  onSettled(() => () => clearTimeout(animTimer));
 
   const setCollapsed = (next: boolean) => {
     if (next === collapsed()) return;
@@ -120,7 +124,7 @@ export function createResizablePanel(opts: ResizablePanelOptions): ResizablePane
   };
 
   let stopResize: (() => void) | undefined;
-  onCleanup(() => stopResize?.());
+  onSettled(() => () => stopResize?.());
   /** Last press on the handle; a second press within 400 ms resets the width. */
   let lastPress = { at: 0, x: 0 };
   const startResize = (e: PointerEvent) => {

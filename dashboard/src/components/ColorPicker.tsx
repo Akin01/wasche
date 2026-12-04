@@ -53,8 +53,6 @@ function hslToRgb(h: number, s: number, l: number): Rgb {
   return { r: f(0), g: f(8), b: f(4) };
 }
 
-const FIELD =
-  'w-full min-w-0 h-7 bg-[#0b141a] border border-[#2a3942] focus:border-accent rounded-md px-1.5 text-[11px] text-center text-text-main font-mono tabular-nums outline-none';
 const FORMATS = [
   { value: 'hex' as const, label: 'HEX' },
   { value: 'rgb' as const, label: 'RGB' },
@@ -251,7 +249,7 @@ export default function ColorPicker(props: {
           <label class="block">
             <span class="sr-only">Hex color</span>
             <input
-              class={FIELD}
+              class="input-field min-w-0 h-7 bg-bg rounded-md px-1.5 text-[11px] text-center font-mono tabular-nums"
               value={editing().hex ?? hex()}
               maxlength={7}
               spellcheck={false}
@@ -276,7 +274,7 @@ export default function ColorPicker(props: {
                   {ch.label}
                 </span>
                 <input
-                  class={FIELD}
+                  class="input-field min-w-0 h-7 bg-bg rounded-md px-1.5 text-[11px] text-center font-mono tabular-nums"
                   inputmode="numeric"
                   aria-label={ch.label}
                   value={editing()[ch.key] ?? String(ch.value)}
@@ -307,7 +305,7 @@ export default function ColorPicker(props: {
       <div class="flex items-center justify-end gap-1.5 pt-0.5">
         <button
           type="button"
-          class="h-7 px-2.5 rounded-md! text-xs! font-medium! border! border-[#2a3942]! bg-[#202c33]! text-[#d1d7db]! hover:text-[#e9edef]! cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-accent/70"
+          class="h-7 px-2.5 rounded-md text-xs font-medium border border-border-light bg-surface text-text-secondary hover:text-text-main  outline-none focus-visible:ring-2 focus-visible:ring-accent/70"
           onClick={props.onCancel}
         >
           Cancel
@@ -315,7 +313,7 @@ export default function ColorPicker(props: {
         <button
           type="button"
           disabled={props.disabled}
-          class="h-7 px-3 rounded-md! text-xs! font-semibold! border! border-[#00a884]! bg-[#00a884]! text-[#0b141a]! hover:bg-[#02906f]! cursor-pointer disabled:opacity-40 outline-none focus-visible:ring-2 focus-visible:ring-white/70"
+          class="h-7 px-3 rounded-md text-xs font-semibold border border-accent bg-accent text-bg hover:bg-accent-dark  disabled:opacity-40 outline-none focus-visible:ring-2 focus-visible:ring-white/70"
           onClick={() => props.onApply(hex())}
         >
           Apply {hex().toUpperCase()}

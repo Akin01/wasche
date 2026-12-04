@@ -5,7 +5,7 @@ export interface IconProps {
   size?: number | string;
   strokeWidth?: number | string;
   fill?: string;
-  class?: string;
+  class?: JSX.ClassValue;
   style?: string | JSX.CSSProperties;
   onClick?: (e: MouseEvent) => void;
   title?: string;

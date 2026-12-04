@@ -98,9 +98,9 @@ export default function QrScanModal(props: {
 
   return (
     <div class="space-y-4">
-      <div class="bg-[#111b21] border border-[#2a3942] rounded-xl p-3 px-4 text-xs text-[#8696a0]">
-        <div class="flex items-center gap-2 text-[#e9edef] font-semibold mb-1.5">
-          <Smartphone size={14} class="text-[#00a884]" />
+      <div class="bg-panel border border-border-light rounded-xl p-3 px-4 text-xs text-text-muted">
+        <div class="flex items-center gap-2 text-text-main font-semibold mb-1.5">
+          <Smartphone size={14} class="text-accent" />
           <span>To link WhatsApp on this account:</span>
         </div>
         <ol class="list-decimal list-inside space-y-1 text-[11.5px] leading-relaxed">
@@ -114,13 +114,13 @@ export default function QrScanModal(props: {
         </ol>
       </div>
 
-      <div class="bg-[#111b21] p-6 rounded-2xl border border-[#2a3942] flex flex-col items-center justify-center min-h-[340px]">
+      <div class="bg-panel p-6 rounded-2xl border border-border-light flex flex-col items-center justify-center min-h-[340px]">
         <Show
           when={qrData()?.svg_qr}
           fallback={
-            <div class="flex items-center gap-2 px-3 py-1 rounded-full bg-[#182229] border border-[#2a3942] text-xs mb-4 select-none">
-              <span class="w-2 h-2 rounded-full bg-[#ffbc38] animate-pulse" />
-              <span class="text-[#8696a0]">
+            <div class="flex items-center gap-2 px-3 py-1 rounded-full bg-card border border-border-light text-xs mb-4 select-none">
+              <span class="w-2 h-2 rounded-full bg-warning animate-pulse" />
+              <span class="text-text-muted">
                 {qrData()?.status === 'Connecting'
                   ? 'Connecting to WhatsApp…'
                   : 'Starting pairing session…'}
@@ -128,17 +128,19 @@ export default function QrScanModal(props: {
             </div>
           }
         >
-          <div class="flex items-center gap-2 px-3 py-1 rounded-full bg-[#182229] border border-[#2a3942] text-xs mb-4 select-none">
+          <div class="flex items-center gap-2 px-3 py-1 rounded-full bg-card border border-border-light text-xs mb-4 select-none">
             <span
-              class={`w-2 h-2 rounded-full transition-colors ${
-                qrCountdown() <= 5 ? 'bg-[#ffbc38] animate-ping' : 'bg-[#00a884]'
-              }`}
+              class={[
+                'w-2 h-2 rounded-full transition-colors',
+                qrCountdown() <= 5 ? 'bg-warning animate-ping' : 'bg-accent'
+              ]}
             />
-            <span class="text-[#8696a0]">New code in</span>
+            <span class="text-text-muted">New code in</span>
             <span
-              class={`font-bold tabular-nums ${
-                qrCountdown() <= 5 ? 'text-[#ffbc38]' : 'text-[#e9edef]'
-              }`}
+              class={[
+                'font-bold tabular-nums',
+                qrCountdown() <= 5 ? 'text-warning' : 'text-text-main'
+              ]}
             >
               {qrCountdown()}s
             </span>
@@ -148,23 +150,23 @@ export default function QrScanModal(props: {
         <Show
           when={qrData()?.svg_qr}
           fallback={
-            <div class="py-12 flex flex-col items-center justify-center gap-3 text-xs text-[#8696a0]">
-              <div class="w-12 h-12 rounded-full bg-[#202c33] border border-[#2a3942] flex items-center justify-center text-[#00a884]">
+            <div class="py-12 flex flex-col items-center justify-center gap-3 text-xs text-text-muted">
+              <div class="w-12 h-12 rounded-full bg-surface border border-border-light flex items-center justify-center text-accent">
                 <QrCode size={24} />
               </div>
-              <span class="font-medium text-[#e9edef]">
+              <span class="font-medium text-text-main">
                 {qrData()?.status === 'Connecting'
                   ? 'Connecting to WhatsApp'
                   : 'Waiting for a pairing session'}
               </span>
-              <span class="text-[11px] text-[#8696a0]">
+              <span class="text-[11px] text-text-muted">
                 {qrData()?.status === 'Connecting' ? 'Requesting QR code' : 'Generating QR code'}
               </span>
             </div>
           }
         >
           <div
-            class="relative bg-white p-5 rounded-3xl w-[268px] h-[268px] mx-auto flex items-center justify-center overflow-hidden"
+            class="relative bg-white p-5  w-[268px] h-[268px] mx-auto flex items-center justify-center overflow-hidden"
             style={{
               'border-radius': '24px',
               'box-shadow': '0 12px 36px rgba(0, 0, 0, 0.45)',
@@ -172,9 +174,10 @@ export default function QrScanModal(props: {
             }}
           >
             <div
-              class={`qr-display-box w-full h-full flex items-center justify-center transition-opacity duration-200 ${
+              class={[
+                'qr-display-box w-full h-full flex items-center justify-center transition-opacity duration-200',
                 isQrRotating() ? 'opacity-20' : 'opacity-100'
-              }`}
+              ]}
               innerHTML={cleanSvg(qrData()?.svg_qr)}
             />
 
@@ -183,21 +186,20 @@ export default function QrScanModal(props: {
                 class="absolute inset-0 flex flex-col items-center justify-center bg-white/92 gap-2.5 z-10"
                 style={{ 'border-radius': '24px' }}
               >
-                <div class="w-10 h-10 rounded-full bg-[#111b21] flex items-center justify-center shadow-md">
-                  <RefreshCw size={20} class="text-[#00a884] animate-spin" />
+                <div class="w-10 h-10 rounded-full bg-panel flex items-center justify-center shadow-md">
+                  <RefreshCw size={20} class="text-accent animate-spin" />
                 </div>
-                <span class="text-xs font-bold text-[#111b21] tracking-tight">
-                  Refreshing QR code…
-                </span>
+                <span class="text-xs font-bold text-panel tracking-tight">Refreshing QR code…</span>
               </div>
             </Show>
           </div>
 
-          <div class="w-[268px] h-1.5 bg-[#202c33] rounded-full overflow-hidden mt-4 border border-[#2a3942]/50">
+          <div class="w-[268px] h-1.5 bg-surface rounded-full overflow-hidden mt-4 border border-border-light/50">
             <div
-              class={`h-full transition-all duration-1000 ease-linear rounded-full ${
-                qrCountdown() <= 5 ? 'bg-[#ffbc38]' : 'bg-[#00a884]'
-              }`}
+              class={[
+                'h-full transition-all duration-1000 ease-linear rounded-full',
+                qrCountdown() <= 5 ? 'bg-warning' : 'bg-accent'
+              ]}
               style={{ width: `${(qrCountdown() / QR_TIMEOUT_SECS) * 100}%` }}
             />
           </div>
@@ -207,7 +209,7 @@ export default function QrScanModal(props: {
       <div class="flex items-center justify-between text-xs pt-1">
         <button
           type="button"
-          class="btn-secondary h-8 px-3 text-xs font-medium rounded-lg flex items-center gap-1.5 cursor-pointer hover:border-[#00a884] transition-colors"
+          class="btn-secondary   leading-(--text-xs--line-height)        "
           onClick={() => triggerQrRotation(props.accountId, true)}
           disabled={isQrRotating()}
         >
@@ -218,7 +220,7 @@ export default function QrScanModal(props: {
         <button
           type="button"
           style={{ border: 'none', background: 'transparent' }}
-          class="text-xs text-[#00a884] hover:underline cursor-pointer p-0 font-medium flex items-center gap-1"
+          class="leading-(--text-xs--line-height)  hover:underline  p-0    "
           onClick={props.onSwitchToPhone}
         >
           <span>Pair with phone number instead</span>

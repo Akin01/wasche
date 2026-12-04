@@ -41,12 +41,12 @@ export default function Header() {
   };
 
   return (
-    <header class="h-16 bg-[#111b21] border-b border-[#222d34] flex items-center justify-between px-6 max-sm:px-4 shrink-0 gap-4 max-sm:gap-3 select-none">
+    <header class="h-16 bg-panel border-b border-border flex items-center justify-between px-6 max-sm:px-4 shrink-0 gap-4 max-sm:gap-3 select-none">
       {/* Left: Hamburger Toggle & Page Title / Breadcrumbs */}
       <div class="flex items-center gap-3.5 min-w-0">
         <button
-          style={{ border: '1px solid #2a3942', background: '#182229' }}
-          class="w-8 h-8 rounded-lg hover:border-[#00a884] text-[#8696a0] hover:text-[#e9edef] flex items-center justify-center p-0 transition-colors cursor-pointer shrink-0"
+          style={{ border: '1px solid var(--color-border-light)', background: 'var(--color-card)' }}
+          class="w-8 h-8       justify-center p-0   shrink-0"
           onClick={handleToggleSidebar}
           title="Toggle sidebar"
         >
@@ -57,7 +57,7 @@ export default function Header() {
           <Show
             when={view() === 'campaign-detail' && selectedCampaignDetails()}
             fallback={
-              <h1 class="text-base font-bold text-[#e9edef] m-0 tracking-tight truncate">
+              <h1 class="text-base font-bold text-text-main m-0 tracking-tight truncate">
                 {view() === 'campaigns'
                   ? 'Campaigns'
                   : view() === 'devices'
@@ -79,15 +79,14 @@ export default function Header() {
                   'font-size': '14px',
                   'font-weight': '400'
                 }}
-                class="max-sm:hidden! text-sm font-normal text-[#8696a0] hover:text-[#00a884] transition-colors cursor-pointer"
+                class="max-sm:hidden leading-(--text-sm--line-height)     "
                 onClick={() => switchView('campaigns')}
               >
                 Campaigns
               </button>
-              <span class="max-sm:hidden text-[#8696a0] text-sm font-normal">&rsaquo;</span>
+              <span class="max-sm:hidden text-text-muted text-sm font-normal">&rsaquo;</span>
               <span
-                style={{ 'font-size': '14px', 'font-weight': '400' }}
-                class="text-sm font-normal text-[#e9edef] truncate max-w-[320px] max-sm:font-semibold!"
+                class="text-[14px] leading-(--text-sm--line-height) font-normal max-sm:font-semibold text-text-main truncate max-w-[320px]"
                 title={selectedCampaignDetails()?.campaign.name}
               >
                 {selectedCampaignDetails()?.campaign.name}
@@ -105,7 +104,7 @@ export default function Header() {
             role="button"
             tabindex="0"
             aria-label={`Active account ${activeAccount()?.account_id}, view WhatsApp accounts`}
-            class="h-8 flex items-center gap-2 px-3 max-sm:px-2.5 rounded-lg bg-[#182229] border border-[#2a3942] text-xs cursor-pointer hover:border-[#00a884] transition-colors outline-none focus-visible:ring-2 focus-visible:ring-accent/70"
+            class="h-8 flex items-center gap-2 px-3 max-sm:px-2.5 rounded-lg bg-card border border-border-light text-xs cursor-pointer hover:border-accent transition-colors outline-none focus-visible:ring-2 focus-visible:ring-accent/70"
             onClick={() => switchView('devices')}
             onKeyDown={(e) => {
               if (e.key === 'Enter' || e.key === ' ') {
@@ -115,8 +114,8 @@ export default function Header() {
             }}
             title={`${activeAccount()?.account_id}: view WhatsApp accounts`}
           >
-            <Smartphone size={13} class="text-[#00a884] shrink-0" />
-            <span class="max-sm:hidden font-medium text-[#e9edef] truncate max-w-[160px]">
+            <Smartphone size={13} class="text-accent shrink-0" />
+            <span class="max-sm:hidden font-medium text-text-main truncate max-w-[160px]">
               {activeAccount()?.account_id}
               <Show when={activeAccount()?.phone_number}>
                 {(phone) => (
@@ -128,13 +127,14 @@ export default function Header() {
               </Show>
             </span>
             <span
-              class={`w-2 h-2 shrink-0 rounded-full ${
+              class={[
+                'w-2 h-2 shrink-0 rounded-full',
                 getAccountStatusState(activeAccount()?.status) === 'Connected'
-                  ? 'bg-[#00a884]'
+                  ? 'bg-accent'
                   : activeAccount()?.phone_number
-                    ? 'bg-[#ffbc38]'
-                    : 'bg-[#f15c6d]'
-              }`}
+                    ? 'bg-warning'
+                    : 'bg-danger'
+              ]}
             />
           </div>
         </Show>

@@ -51,7 +51,7 @@ import { MaskedPhone } from '../MaskedPhone';
 import Segmented from '../Segmented';
 import DelayRangeFields, { delayRangeError, messagesPerHour } from '../DelayRangeFields';
 
-const LABEL_CLASS = 'block text-xs font-semibold text-[#8696a0]';
+const LABEL_CLASS = 'block text-xs font-semibold text-text-muted';
 
 export default function CreateCampaignModal(props: {
   preserveState?: boolean;
@@ -121,13 +121,13 @@ export default function CreateCampaignModal(props: {
     <div class="space-y-4">
       {/* 1. Campaign Name */}
       <div>
-        <label for="camp-name" class={`${LABEL_CLASS} mb-1.5`}>
+        <label for="camp-name" class={[LABEL_CLASS, 'mb-1.5']}>
           Campaign name
         </label>
         <input
           id="camp-name"
           type="text"
-          class="w-full bg-[#111b21] border border-[#2a3942] rounded-xl px-3.5 py-2.5 text-sm text-[#e9edef] focus:outline-none focus:border-[#00a884] transition-colors"
+          class="w-full bg-panel border border-border-light rounded-xl px-3.5 py-2.5 text-sm text-text-main focus:outline-none focus:border-accent transition-colors"
           placeholder="e.g. October product launch"
           value={campName()}
           onInput={(e) => setCampName(e.currentTarget.value)}
@@ -138,7 +138,7 @@ export default function CreateCampaignModal(props: {
       <div class="relative" ref={campAccountDropdownRef}>
         <div class="flex items-center justify-between mb-1.5">
           <span class={LABEL_CLASS}>Senders</span>
-          <span class="text-[11px] text-[#8696a0]">
+          <span class="text-[11px] text-text-muted">
             {campAccounts().length === accounts().length
               ? 'All accounts'
               : `${campAccounts().length} of ${accounts().length} accounts`}
@@ -148,26 +148,31 @@ export default function CreateCampaignModal(props: {
         {/* Dropdown Trigger Button */}
         <button
           type="button"
-          style={{ border: '1px solid #2a3942', background: '#111b21' }}
-          class={`w-full min-h-[42px] px-3.5 py-2 rounded-xl text-xs text-[#e9edef] flex items-center justify-between cursor-pointer transition-all hover:border-[#00a884] focus:outline-none focus:border-[#00a884] ${
-            campAccountDropdownOpen()
-              ? 'border-[#00a884] shadow-[0_0_0_2px_rgba(0,168,132,0.15)]'
-              : ''
-          }`}
+          style={{
+            border: '1px solid var(--color-border-light)',
+            background: 'var(--color-panel)'
+          }}
+          class={[
+            'w-full min-h-[42px] px-3.5 py-2  leading-(--text-xs--line-height)    justify-between    focus:outline-none ',
+            {
+              ' shadow-[0_0_0_2px_color-mix(in_oklab,var(--color-accent)_15%,transparent)]':
+                campAccountDropdownOpen()
+            }
+          ]}
           onClick={() => setCampAccountDropdownOpen(!campAccountDropdownOpen())}
         >
           <div class="flex items-center gap-1.5 flex-wrap min-w-0 flex-1 py-0.5">
             <Show
               when={campAccounts().length > 0}
-              fallback={<span class="text-[#8696a0]">Select sender accounts…</span>}
+              fallback={<span class="text-text-muted">Select sender accounts…</span>}
             >
               <Show
                 when={campAccounts().length === accounts().length && accounts().length > 1}
                 fallback={
                   <For each={campAccounts()}>
                     {(accId) => (
-                      <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[#202c33] border border-[#2a3942] text-[11px] text-[#e9edef] font-medium shrink-0">
-                        <span class="w-4 h-4 rounded-full bg-[#00a884]/20 text-[#00a884] font-bold text-[11px] leading-none flex items-center justify-center">
+                      <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-surface border border-border-light text-[11px] text-text-main font-medium shrink-0">
+                        <span class="w-4 h-4 rounded-full bg-accent/20 text-accent font-bold text-[11px] leading-none flex items-center justify-center">
                           {accId.charAt(0).toUpperCase()}
                         </span>
                         <span>{accId}</span>
@@ -176,8 +181,8 @@ export default function CreateCampaignModal(props: {
                   </For>
                 }
               >
-                <span class="inline-flex items-center gap-1.5 text-xs text-[#e9edef] font-semibold">
-                  <span class="w-5 h-5 rounded-full bg-[#00a884]/20 text-[#00a884] flex items-center justify-center">
+                <span class="inline-flex items-center gap-1.5 text-xs text-text-main font-semibold">
+                  <span class="w-5 h-5 rounded-full bg-accent/20 text-accent flex items-center justify-center">
                     <Users size={12} />
                   </span>
                   <span>All connected accounts ({accounts().length})</span>
@@ -189,25 +194,26 @@ export default function CreateCampaignModal(props: {
           <div class="flex items-center gap-2 shrink-0 ml-2">
             <ChevronDown
               size={14}
-              class={`text-[#8696a0] transition-transform duration-200 ${
-                campAccountDropdownOpen() ? 'rotate-180 text-[#00a884]' : ''
-              }`}
+              class={[
+                'text-text-muted transition-transform duration-200',
+                { 'rotate-180 text-accent': campAccountDropdownOpen() }
+              ]}
             />
           </div>
         </button>
 
         {/* Popover Menu */}
         <Show when={campAccountDropdownOpen()}>
-          <div class="absolute left-0 right-0 top-full mt-1.5 bg-[#182229] border border-[#2a3942] rounded-xl shadow-dropdown p-2 z-[100] animate-popover space-y-2">
+          <div class="absolute left-0 right-0 top-full mt-1.5 bg-card border border-border-light rounded-xl shadow-dropdown p-2 z-[100] animate-popover space-y-2">
             {/* Header Actions: Select All, Active Only */}
-            <div class="flex items-center justify-between pb-2 border-b border-[#222d34] px-1">
-              <span class="text-[11px] font-bold text-[#8696a0] tabular-nums">
+            <div class="flex items-center justify-between pb-2 border-b border-border px-1">
+              <span class="text-[11px] font-bold text-text-muted tabular-nums">
                 Select senders ({campAccounts().length}/{accounts().length})
               </span>
               <div class="flex items-center gap-1.5">
                 <button
                   type="button"
-                  class="px-2 py-0.5 rounded text-[11px] font-semibold bg-[#202c33] hover:bg-[#2a3942] text-[#00a884] border border-[#00a884]/30 hover:border-[#00a884] transition-colors cursor-pointer flex items-center gap-1"
+                  class="px-2 py-0.5              "
                   onClick={() => setCampAccounts(accounts().map((a) => a.account_id))}
                 >
                   <Check size={10} stroke-width={2.5} />
@@ -215,7 +221,7 @@ export default function CreateCampaignModal(props: {
                 </button>
                 <button
                   type="button"
-                  class="px-2 py-0.5 rounded text-[11px] font-medium bg-[#111b21] hover:bg-[#202c33] text-[#8696a0] hover:text-[#e9edef] border border-[#2a3942] transition-colors cursor-pointer"
+                  class="px-2 py-0.5           "
                   onClick={() => {
                     const active =
                       accounts().find((a) => a.is_active)?.account_id || accounts()[0]?.account_id;
@@ -236,11 +242,12 @@ export default function CreateCampaignModal(props: {
                   const isOnline = () => status() === 'Connected';
                   return (
                     <div
-                      class={`p-2 px-2.5 rounded-lg flex items-center justify-between cursor-pointer text-xs transition-all border ${
+                      class={[
+                        'p-2 px-2.5 rounded-lg flex items-center justify-between cursor-pointer text-xs transition-all border',
                         isSelected()
-                          ? 'bg-[#00a884]/10 border-[#00a884]/60 text-[#e9edef]'
-                          : 'bg-transparent border-transparent text-[#8696a0] hover:bg-[#202c33] hover:text-[#e9edef]'
-                      }`}
+                          ? 'bg-accent/10 border-accent/60 text-text-main'
+                          : 'bg-transparent border-transparent text-text-muted hover:bg-surface hover:text-text-main'
+                      ]}
                       onClick={() => {
                         const current = campAccounts();
                         if (current.includes(acc.account_id)) {
@@ -256,23 +263,25 @@ export default function CreateCampaignModal(props: {
                     >
                       <div class="flex items-center gap-2.5 min-w-0">
                         <div
-                          class={`w-6 h-6 rounded-full border flex items-center justify-center text-[11px] font-bold shrink-0 transition-colors ${
+                          class={[
+                            'w-6 h-6 rounded-full border flex items-center justify-center text-[11px] font-bold shrink-0 transition-colors',
                             isSelected()
-                              ? 'bg-[#00a884] border-[#00a884] text-white'
-                              : 'bg-[#202c33] border-[#2a3942] text-[#8696a0]'
-                          }`}
+                              ? 'bg-accent border-accent text-white'
+                              : 'bg-surface border-border-light text-text-muted'
+                          ]}
                         >
                           {acc.account_id.charAt(0).toUpperCase()}
                         </div>
                         <div class="min-w-0">
                           <span
-                            class={`font-semibold text-xs block truncate leading-tight ${
-                              isSelected() ? 'text-[#e9edef]' : 'text-[#8696a0]'
-                            }`}
+                            class={[
+                              'font-semibold text-xs block truncate leading-tight',
+                              isSelected() ? 'text-text-main' : 'text-text-muted'
+                            ]}
                           >
                             {acc.account_id}
                           </span>
-                          <span class="text-[11px] tabular-nums block mt-0.5 text-[#8696a0] truncate">
+                          <span class="text-[11px] tabular-nums block mt-0.5 text-text-muted truncate">
                             {acc.phone_number ? (
                               <MaskedPhone value={`+${acc.phone_number}`} />
                             ) : (
@@ -284,17 +293,16 @@ export default function CreateCampaignModal(props: {
 
                       <div class="flex items-center gap-2 shrink-0">
                         <span
-                          class={`w-2 h-2 rounded-full ${
-                            isOnline() ? 'bg-[#00a884]' : 'bg-[#f15c6d]'
-                          }`}
+                          class={['w-2 h-2 rounded-full', isOnline() ? 'bg-accent' : 'bg-danger']}
                           title={isOnline() ? 'Connected' : 'Disconnected'}
                         />
                         <div
-                          class={`w-4 h-4 rounded-md border flex items-center justify-center transition-all ${
+                          class={[
+                            'w-4 h-4 rounded-md border flex items-center justify-center transition-all',
                             isSelected()
-                              ? 'bg-[#00a884] border-[#00a884] text-white shadow-xs'
-                              : 'border-[#2a3942] bg-[#111b21]'
-                          }`}
+                              ? 'bg-accent border-accent text-white shadow-xs'
+                              : 'border-border-light bg-panel'
+                          ]}
                         >
                           <Show when={isSelected()}>
                             <Check size={11} stroke-width={3} />
@@ -310,8 +318,8 @@ export default function CreateCampaignModal(props: {
         </Show>
 
         {/* One line on what the pool means for speed, instead of a callout card. */}
-        <p class="mt-1.5 text-[11px] text-[#8696a0] flex items-center gap-1.5 m-0">
-          <Users size={11} class="text-[#00a884] shrink-0" />
+        <p class="mt-1.5 text-[11px] text-text-muted flex items-center gap-1.5 m-0">
+          <Users size={11} class="text-accent shrink-0" />
           <span>
             {campAccounts().length > 1
               ? `${campAccounts().length} senders work in parallel`
@@ -384,37 +392,37 @@ export default function CreateCampaignModal(props: {
         <Show when={campTab() === 'editor'}>
           {/* Attached Files List if any */}
           <Show when={campAttachmentsList().length > 0}>
-            <div class="mb-3 p-3 bg-[#141f26] border border-[#2a3942] rounded-xl space-y-2.5 animate-fade">
-              <div class="flex items-center justify-between text-xs pb-2 border-b border-[#222d34] flex-wrap gap-2">
-                <span class="font-bold text-[#e9edef] flex items-center gap-2 text-xs">
-                  <Paperclip size={14} class="text-[#00a884]" />
+            <div class="mb-3 p-3 bg-surface-sunken border border-border-light rounded-xl space-y-2.5 animate-fade">
+              <div class="flex items-center justify-between text-xs pb-2 border-b border-border flex-wrap gap-2">
+                <span class="font-bold text-text-main flex items-center gap-2 text-xs">
+                  <Paperclip size={14} class="text-accent" />
                   <span>Attached files</span>
-                  <span class="px-2 py-0.5 rounded-full text-[11px] font-bold tabular-nums bg-[#00a884]/20 text-[#00a884] border border-[#00a884]/35">
+                  <span class="px-2 py-0.5 rounded-full text-[11px] font-bold tabular-nums bg-accent/20 text-accent border border-accent/35">
                     {campAttachmentsList().length}
                   </span>
                 </span>
                 <div class="flex items-center gap-1.5">
                   <button
                     type="button"
-                    class="px-2.5 py-1 rounded-lg text-xs font-medium bg-[#00a884]/15 hover:bg-[#00a884]/25 text-[#00a884] border border-[#00a884]/35 flex items-center gap-1.5 transition-all shadow-xs cursor-pointer active:scale-95"
+                    class="px-2.5 py-1  leading-(--text-xs--line-height)           shadow-xs  active:scale-95"
                     onClick={() => campFileInputMediaRef?.click()}
                     title="Attach photos and videos to send as inline media"
                   >
-                    <Camera size={12} class="text-[#00a884]" />
+                    <Camera size={12} class="text-accent" />
                     <span>+ Media</span>
                   </button>
                   <button
                     type="button"
-                    class="px-2.5 py-1 rounded-lg text-xs font-medium bg-[#53bdeb]/15 hover:bg-[#53bdeb]/25 text-[#53bdeb] border border-[#53bdeb]/35 flex items-center gap-1.5 transition-all shadow-xs cursor-pointer active:scale-95"
+                    class="px-2.5 py-1  leading-(--text-xs--line-height)           shadow-xs  active:scale-95"
                     onClick={() => campFileInputDocRef?.click()}
                     title="Attach any document file (PDF, docx, etc.)"
                   >
-                    <Paperclip size={12} class="text-[#53bdeb]" />
+                    <Paperclip size={12} class="text-info" />
                     <span>+ Attachment</span>
                   </button>
                   <button
                     type="button"
-                    class="px-2.5 py-1 rounded-lg text-xs font-medium bg-[#202c33] hover:bg-[#ef4444]/15 border border-[#2a3942] hover:border-[#ef4444]/40 text-[#8696a0] hover:text-[#ef4444] flex items-center gap-1 transition-all cursor-pointer active:scale-95"
+                    class="px-2.5 py-1  leading-(--text-xs--line-height)              active:scale-95"
                     onClick={() => setCampAttachmentsList([])}
                     title="Remove all attached files"
                   >
@@ -431,10 +439,10 @@ export default function CreateCampaignModal(props: {
                     const isVid = () => att.mimeType.startsWith('video/');
                     const isDocMode = () => att.sendAs === 'document';
                     return (
-                      <div class="p-2.5 px-3 bg-[#111b21] hover:bg-[#18262f] border border-[#2a3942] hover:border-[#00a884]/40 rounded-xl flex items-center justify-between gap-3 text-xs transition-all shadow-xs group">
+                      <div class="p-2.5 px-3 bg-panel hover:bg-panel-hover border border-border-light hover:border-accent/40 rounded-xl flex items-center justify-between gap-3 text-xs transition-all shadow-xs group">
                         <div class="flex items-center gap-3 min-w-0 flex-1">
                           {/* Media Thumbnail */}
-                          <div class="w-11 h-11 rounded-lg bg-[#202c33] border border-[#2a3942] overflow-hidden flex items-center justify-center shrink-0 shadow-xs">
+                          <div class="w-11 h-11 rounded-lg bg-surface border border-border-light overflow-hidden flex items-center justify-center shrink-0 shadow-xs">
                             <Show
                               when={att.thumbnailB64}
                               fallback={
@@ -443,13 +451,13 @@ export default function CreateCampaignModal(props: {
                                   fallback={
                                     <Show
                                       when={isImg()}
-                                      fallback={<FileText size={18} class="text-[#53bdeb]" />}
+                                      fallback={<FileText size={18} class="text-info" />}
                                     >
-                                      <ImageIcon size={18} class="text-[#00a884]" />
+                                      <ImageIcon size={18} class="text-accent" />
                                     </Show>
                                   }
                                 >
-                                  <Video size={18} class="text-[#53bdeb]" />
+                                  <Video size={18} class="text-info" />
                                 </Show>
                               }
                             >
@@ -471,24 +479,20 @@ export default function CreateCampaignModal(props: {
                           {/* File Name & Delivery Details */}
                           <div class="min-w-0 flex-1">
                             <strong
-                              class="text-xs font-semibold text-[#e9edef] block truncate max-w-[200px] sm:max-w-[300px] tracking-tight leading-snug"
+                              class="text-xs font-semibold text-text-main block truncate max-w-[200px] sm:max-w-[300px] tracking-tight leading-snug"
                               title={att.fileName}
                             >
                               {att.fileName}
                             </strong>
                             <div class="flex items-center gap-2 mt-1 flex-wrap">
-                              <span class="text-[11px] text-[#8696a0] tabular-nums">
+                              <span class="text-[11px] text-text-muted tabular-nums">
                                 {(att.fileSize / 1024).toFixed(1)} KB
                               </span>
-                              <span class="text-[#2a3942]">&bull;</span>
+                              <span class="text-border-light">&bull;</span>
                               {/* Delivery Mode Toggle Pill */}
                               <button
                                 type="button"
-                                class={`px-2 py-0.5 rounded-full text-[11px] font-semibold flex items-center gap-1 transition-colors cursor-pointer border ${
-                                  isDocMode()
-                                    ? 'bg-[#53bdeb]/15 text-[#53bdeb] border-[#53bdeb]/40 hover:bg-[#53bdeb]/30'
-                                    : 'bg-[#00a884]/15 text-[#00a884] border-[#00a884]/40 hover:bg-[#00a884]/30'
-                                }`}
+                                class={['px-2 py-0.5         ', isDocMode() ? '   ' : '   ']}
                                 title={
                                   isDocMode()
                                     ? 'Sent as a document in original quality, up to 100 MB. Switch to media.'
@@ -521,7 +525,7 @@ export default function CreateCampaignModal(props: {
                           <Show when={isImg()}>
                             <button
                               type="button"
-                              class="h-7 px-2.5 rounded-lg bg-[#202c33] hover:bg-[#00a884]/20 border border-[#2a3942] hover:border-[#00a884] text-[#00a884] flex items-center gap-1.5 text-xs font-medium transition-all shadow-xs cursor-pointer active:scale-95"
+                              class="h-7 px-2.5           leading-(--text-xs--line-height)   shadow-xs  active:scale-95"
                               title="Edit photo"
                               onClick={() => {
                                 setActiveModal({
@@ -555,7 +559,7 @@ export default function CreateCampaignModal(props: {
                           <Show when={isVid()}>
                             <button
                               type="button"
-                              class="h-7 px-2.5 rounded-lg bg-[#202c33] hover:bg-[#00a884]/20 border border-[#2a3942] hover:border-[#00a884] text-[#00a884] flex items-center gap-1.5 text-xs font-medium transition-all shadow-xs cursor-pointer active:scale-95"
+                              class="h-7 px-2.5           leading-(--text-xs--line-height)   shadow-xs  active:scale-95"
                               title="Trim video"
                               onClick={() => {
                                 setActiveModal({
@@ -595,7 +599,7 @@ export default function CreateCampaignModal(props: {
                           </Show>
                           <button
                             type="button"
-                            class="w-7 h-7 rounded-lg bg-[#202c33] hover:bg-[#ef4444]/20 border border-[#2a3942] hover:border-[#ef4444]/40 text-[#8696a0] hover:text-[#ef4444] flex items-center justify-center p-0 transition-colors cursor-pointer"
+                            class="w-7 h-7           justify-center p-0  "
                             title={`Remove ${att.fileName}`}
                             onClick={() => {
                               setCampAttachmentsList((prev) => prev.filter((_, i) => i !== idx()));
@@ -615,7 +619,7 @@ export default function CreateCampaignModal(props: {
           <div class="relative w-full">
             <textarea
               id="createCampTemplateTextarea"
-              class="w-full bg-[#111b21] border border-[#2a3942] focus:border-[#00a884] rounded-xl p-3.5 pb-11 text-sm text-[#e9edef] h-[220px] min-h-[220px] resize-y font-sans leading-relaxed transition-colors"
+              class="w-full bg-panel border border-border-light focus:border-accent rounded-xl p-3.5 pb-11 text-sm text-text-main h-[220px] min-h-[220px] resize-y font-sans leading-relaxed transition-colors"
               value={campTemplate()}
               onInput={(e) => setCampTemplate(e.currentTarget.value)}
               placeholder="Hello {name}, this is an automated announcement."
@@ -625,8 +629,11 @@ export default function CreateCampaignModal(props: {
             <div class="absolute left-2.5 bottom-2.5 flex items-center gap-1.5 z-20">
               <button
                 type="button"
-                style={{ border: '1px solid #2a3942', background: '#182229' }}
-                class="h-7 px-2.5 rounded-lg text-xs font-mono font-semibold text-[#00a884] hover:bg-[#202c33] hover:border-[#00a884] flex items-center gap-1 transition-colors cursor-pointer active:scale-95 shadow-xs"
+                style={{
+                  border: '1px solid var(--color-border-light)',
+                  background: 'var(--color-card)'
+                }}
+                class="h-7 px-2.5  leading-(--text-xs--line-height) font-mono          active:scale-95 shadow-xs"
                 onClick={() =>
                   insertToken(
                     'createCampTemplateTextarea',
@@ -641,8 +648,11 @@ export default function CreateCampaignModal(props: {
               </button>
               <button
                 type="button"
-                style={{ border: '1px solid #2a3942', background: '#182229' }}
-                class="h-7 px-2.5 rounded-lg text-xs font-mono font-semibold text-[#00a884] hover:bg-[#202c33] hover:border-[#00a884] flex items-center gap-1 transition-colors cursor-pointer active:scale-95 shadow-xs"
+                style={{
+                  border: '1px solid var(--color-border-light)',
+                  background: 'var(--color-card)'
+                }}
+                class="h-7 px-2.5  leading-(--text-xs--line-height) font-mono          active:scale-95 shadow-xs"
                 onClick={() =>
                   insertToken(
                     'createCampTemplateTextarea',
@@ -685,7 +695,7 @@ export default function CreateCampaignModal(props: {
                 </Show>
               </button>
 
-              <div class="w-[1px] h-3.5 bg-[#2a3942] mx-0.5" />
+              <div class="w-[1px] h-3.5 bg-surface-hover mx-0.5" />
 
               {/* 3. Emoji Popover */}
               <div class="relative" ref={campEmojiWrapRef}>
@@ -703,8 +713,8 @@ export default function CreateCampaignModal(props: {
                 </button>
 
                 <Show when={campEmojiOpen()}>
-                  <div class="absolute right-0 bottom-full mb-2 bg-[#182229] border border-[#2a3942] rounded-xl shadow-popover p-2.5 z-40 w-64 animate-popover">
-                    <div class="text-[11px] font-bold text-[#8696a0] mb-2 pb-1 border-b border-[#222d34]">
+                  <div class="absolute right-0 bottom-full mb-2 bg-card border border-border-light rounded-xl shadow-popover p-2.5 z-40 w-64 animate-popover">
+                    <div class="text-[11px] font-bold text-text-muted mb-2 pb-1 border-b border-border">
                       Emoji
                     </div>
                     <div class="grid grid-cols-6 gap-1 max-h-40 overflow-y-auto p-0.5">
@@ -713,7 +723,7 @@ export default function CreateCampaignModal(props: {
                           <button
                             type="button"
                             style={{ border: 'none', background: 'transparent' }}
-                            class="w-7 h-7 flex items-center justify-center text-base rounded-lg hover:bg-[#202c33] cursor-pointer p-0"
+                            class="w-7 h-7   justify-center leading-(--text-base--line-height)    p-0"
                             onClick={() => {
                               insertToken(
                                 'createCampTemplateTextarea',
@@ -749,42 +759,42 @@ export default function CreateCampaignModal(props: {
                 </button>
 
                 <Show when={campFormatOpen()}>
-                  <div class="absolute right-0 bottom-full mb-2 bg-[#182229] border border-[#2a3942] rounded-xl shadow-popover p-2 z-40 w-64 animate-popover space-y-1">
-                    <div class="text-[11px] font-bold text-[#8696a0] mb-1.5 px-1 pb-1 border-b border-[#222d34]">
+                  <div class="absolute right-0 bottom-full mb-2 bg-card border border-border-light rounded-xl shadow-popover p-2 z-40 w-64 animate-popover space-y-1">
+                    <div class="text-[11px] font-bold text-text-muted mb-1.5 px-1 pb-1 border-b border-border">
                       Formatting
                     </div>
                     <div
-                      class="flex items-center justify-between p-1.5 px-2 rounded-lg hover:bg-[#202c33] cursor-pointer text-xs transition-colors"
+                      class="flex items-center justify-between p-1.5 px-2 rounded-lg hover:bg-surface cursor-pointer text-xs transition-colors"
                       onClick={() => {
                         wrapText('createCampTemplateTextarea', campTemplate, setCampTemplate, '*');
                         setCampFormatOpen(false);
                       }}
                     >
-                      <code class="text-[#00a884] font-mono font-semibold">*text*</code>
-                      <strong class="text-[#e9edef]">Bold</strong>
+                      <code class="text-accent font-mono font-semibold">*text*</code>
+                      <strong class="text-text-main">Bold</strong>
                     </div>
                     <div
-                      class="flex items-center justify-between p-1.5 px-2 rounded-lg hover:bg-[#202c33] cursor-pointer text-xs transition-colors"
+                      class="flex items-center justify-between p-1.5 px-2 rounded-lg hover:bg-surface cursor-pointer text-xs transition-colors"
                       onClick={() => {
                         wrapText('createCampTemplateTextarea', campTemplate, setCampTemplate, '_');
                         setCampFormatOpen(false);
                       }}
                     >
-                      <code class="text-[#00a884] font-mono font-semibold">_text_</code>
-                      <em class="text-[#e9edef]">Italic</em>
+                      <code class="text-accent font-mono font-semibold">_text_</code>
+                      <em class="text-text-main">Italic</em>
                     </div>
                     <div
-                      class="flex items-center justify-between p-1.5 px-2 rounded-lg hover:bg-[#202c33] cursor-pointer text-xs transition-colors"
+                      class="flex items-center justify-between p-1.5 px-2 rounded-lg hover:bg-surface cursor-pointer text-xs transition-colors"
                       onClick={() => {
                         wrapText('createCampTemplateTextarea', campTemplate, setCampTemplate, '~');
                         setCampFormatOpen(false);
                       }}
                     >
-                      <code class="text-[#00a884] font-mono font-semibold">~text~</code>
-                      <span class="line-through text-[#e9edef]">Strikethrough</span>
+                      <code class="text-accent font-mono font-semibold">~text~</code>
+                      <span class="line-through text-text-main">Strikethrough</span>
                     </div>
                     <div
-                      class="flex items-center justify-between p-1.5 px-2 rounded-lg hover:bg-[#202c33] cursor-pointer text-xs transition-colors"
+                      class="flex items-center justify-between p-1.5 px-2 rounded-lg hover:bg-surface cursor-pointer text-xs transition-colors"
                       onClick={() => {
                         wrapText(
                           'createCampTemplateTextarea',
@@ -795,8 +805,8 @@ export default function CreateCampaignModal(props: {
                         setCampFormatOpen(false);
                       }}
                     >
-                      <code class="text-[#00a884] font-mono font-semibold">```text```</code>
-                      <span class="font-mono text-[#e9edef] text-[11px]">Monospace</span>
+                      <code class="text-accent font-mono font-semibold">```text```</code>
+                      <span class="font-mono text-text-main text-[11px]">Monospace</span>
                     </div>
                   </div>
                 </Show>
@@ -805,7 +815,7 @@ export default function CreateCampaignModal(props: {
           </div>
 
           {/* Metadata Word & Character Count Bar */}
-          <div class="flex items-center text-[11px] text-[#8696a0] mt-1.5 px-1 tabular-nums">
+          <div class="flex items-center text-[11px] text-text-muted mt-1.5 px-1 tabular-nums">
             <span>
               {campTemplate().length} characters •{' '}
               {campTemplate().trim() ? campTemplate().trim().split(/\s+/).length : 0} words
@@ -815,10 +825,10 @@ export default function CreateCampaignModal(props: {
 
         {/* 2. AUTHENTIC WHATSAPP CHAT PREVIEW TAB */}
         <Show when={campTab() === 'preview'}>
-          <div class="rounded-xl border border-[#2a3942] bg-[#0b141a] overflow-hidden flex flex-col min-h-[240px] max-h-[380px] relative p-3">
+          <div class="rounded-xl border border-border-light bg-bg overflow-hidden flex flex-col min-h-[240px] max-h-[380px] relative p-3">
             <div class="flex-1 flex flex-col justify-between overflow-y-auto pr-1">
               {/* Centered Date Badge */}
-              <div class="self-center my-1 px-3 py-0.5 rounded-md bg-[#182229]/90 border border-[#2a3942] text-[11px] text-[#8696a0] font-medium shadow-xs">
+              <div class="self-center my-1 px-3 py-0.5 rounded-md bg-card/90 border border-border-light text-[11px] text-text-muted font-medium shadow-xs">
                 Today
               </div>
 
@@ -827,12 +837,12 @@ export default function CreateCampaignModal(props: {
                 <Show
                   when={campAttachmentsList().length > 0 || campTemplate().trim().length > 0}
                   fallback={
-                    <div class="bg-[#182229] border border-[#2a3942] text-[#8696a0] p-4 rounded-xl text-xs text-center italic w-full">
+                    <div class="bg-card border border-border-light text-text-muted p-4 rounded-xl text-xs text-center italic w-full">
                       Nothing to preview yet. Write a message or attach a file in Editor.
                     </div>
                   }
                 >
-                  <div class="bg-[#005c4b] text-[#e9edef] p-2.5 px-3 rounded-2xl rounded-tr-xs shadow-md text-xs leading-relaxed break-words space-y-1.5 max-w-full">
+                  <div class="bg-wa-bubble text-text-main p-2.5 px-3 rounded-2xl rounded-tr-xs shadow-md text-xs leading-relaxed break-words space-y-1.5 max-w-full">
                     {/* Photos Grid in Chat Bubble */}
                     <Show
                       when={campAttachmentsList().some(
@@ -840,13 +850,14 @@ export default function CreateCampaignModal(props: {
                       )}
                     >
                       <div
-                        class={`rounded-xl overflow-hidden mb-1 gap-1 bg-black/20 border border-black/10 ${
+                        class={[
+                          'rounded-xl overflow-hidden mb-1 gap-1 bg-black/20 border border-black/10',
                           campAttachmentsList().filter(
                             (a) => a.sendAs !== 'document' && a.mimeType.startsWith('image/')
                           ).length === 1
                             ? 'flex items-center justify-center max-h-52'
                             : 'grid grid-cols-2 max-h-56'
-                        }`}
+                        ]}
                       >
                         <For
                           each={campAttachmentsList().filter(
@@ -899,15 +910,15 @@ export default function CreateCampaignModal(props: {
                       )}
                     >
                       {(att) => (
-                        <div class="p-2 px-2.5 rounded-xl bg-[#182229]/90 border border-[#2a3942] flex items-center gap-2 mb-1">
-                          <div class="w-8 h-8 rounded-lg bg-[#202c33] border border-[#2a3942] flex items-center justify-center text-[#53bdeb] shrink-0">
+                        <div class="p-2 px-2.5 rounded-xl bg-card/90 border border-border-light flex items-center gap-2 mb-1">
+                          <div class="w-8 h-8 rounded-lg bg-surface border border-border-light flex items-center justify-center text-info shrink-0">
                             <FileText size={16} />
                           </div>
                           <div class="min-w-0 flex-1">
-                            <strong class="text-xs text-[#e9edef] block truncate leading-tight">
+                            <strong class="text-xs text-text-main block truncate leading-tight">
                               {att.fileName}
                             </strong>
-                            <span class="text-[11px] text-[#8696a0] block mt-0.5 tabular-nums">
+                            <span class="text-[11px] text-text-muted block mt-0.5 tabular-nums">
                               {(att.fileSize / 1024).toFixed(1)} KB &bull;{' '}
                               {att.fileName.split('.').pop()?.toUpperCase()}
                             </span>
@@ -925,14 +936,14 @@ export default function CreateCampaignModal(props: {
                     </Show>
 
                     {/* Outgoing Message Timestamp & Double Blue Ticks */}
-                    <div class="flex items-center justify-end gap-1.5 mt-1 text-[11px] text-[#d1d7db] tabular-nums">
+                    <div class="flex items-center justify-end gap-1.5 mt-1 text-[11px] text-text-secondary tabular-nums">
                       <span>
                         {new Date().toLocaleTimeString([], {
                           hour: '2-digit',
                           minute: '2-digit'
                         })}
                       </span>
-                      <CheckCheck size={14} class="text-[#53bdeb]" />
+                      <CheckCheck size={14} class="text-info" />
                     </div>
                   </div>
                 </Show>
@@ -947,12 +958,12 @@ export default function CreateCampaignModal(props: {
         <div class="flex items-center justify-between mb-1.5">
           <span class={LABEL_CLASS}>Delay between messages</span>
           <Show when={!delayRangeError(minDelay(), maxDelay())}>
-            <span class="text-[11px] text-[#8696a0] tabular-nums whitespace-nowrap">
+            <span class="text-[11px] text-text-muted tabular-nums whitespace-nowrap">
               about {(minDelay() + maxDelay()) / 2}s each
             </span>
           </Show>
         </div>
-        <p class="text-[11px] text-[#8696a0] m-0 mb-2.5 leading-snug">
+        <p class="text-[11px] text-text-muted m-0 mb-2.5 leading-snug">
           Each message waits a random time in this range.
         </p>
         <DelayRangeFields
@@ -967,19 +978,19 @@ export default function CreateCampaignModal(props: {
       <div class="modal-footer">
         <span
           aria-live="polite"
-          class={`text-xs ${blocker() ? 'text-[#8696a0]' : 'text-[#e9edef]'}`}
+          class={['text-xs', blocker() ? 'text-text-muted' : 'text-text-main']}
         >
           {blocker() || 'Ready to create as a draft'}
         </span>
         <div class="ml-auto flex items-center gap-2">
           <button
-            class="btn-cancel h-8 px-3.5 text-xs font-medium rounded-lg cursor-pointer focus-ring"
+            class="btn-cancel   leading-(--text-xs--line-height)    focus-ring"
             onClick={props.onClose}
           >
             Cancel
           </button>
           <button
-            class="btn-accent h-8 px-3.5 text-xs font-medium rounded-lg flex items-center gap-1.5 cursor-pointer focus-ring"
+            class="btn-accent   leading-(--text-xs--line-height)       focus-ring"
             disabled={!!blocker()}
             onClick={async () => {
               const name = campName().trim();

@@ -148,13 +148,14 @@ export default function CampaignContactsTab(props: {
   };
 
   return (
-    <div class="card rounded-2xl p-0 overflow-hidden">
+    <div class="card  p-0 overflow-hidden">
       {/* Toolbar: filters and actions, or the selection and its action while rows are selected.
           Side padding matches the table cells so both line up. */}
       <div
-        class={`py-3 px-4 max-sm:px-2 border-b border-border flex items-center gap-3 flex-wrap min-h-14 transition-colors ${
-          selectedRecipientIds().length > 0 ? 'bg-[#00a884]/[0.06]' : ''
-        }`}
+        class={[
+          'py-3 px-4 max-sm:px-2 border-b border-border flex items-center gap-3 flex-wrap min-h-14 transition-colors',
+          { 'bg-accent/[0.06]': selectedRecipientIds().length > 0 }
+        ]}
       >
         <Show
           when={selectedRecipientIds().length > 0}
@@ -166,7 +167,7 @@ export default function CampaignContactsTab(props: {
                   type="search"
                   aria-label="Search target contacts"
                   placeholder="Search name, number or variable"
-                  class="search-input w-full! sm:w-64!"
+                  class="search-input w-full sm:w-64"
                   value={searchQuery()}
                   onInput={(e) => setSearchQuery(e.currentTarget.value)}
                 />
@@ -183,7 +184,7 @@ export default function CampaignContactsTab(props: {
               <div class="flex items-center gap-2 ml-auto max-sm:order-first max-sm:w-full">
                 <button
                   type="button"
-                  class="btn-secondary h-8! px-3! text-xs! font-medium rounded-lg flex items-center justify-center gap-1.5 cursor-pointer max-sm:flex-1 max-sm:h-10!"
+                  class="btn-secondary h-8 px-3 text-xs        max-sm:flex-1 max-sm:h-10"
                   onClick={() =>
                     setActiveModal({ type: 'import_recipients', campaignId: props.campaignId })
                   }
@@ -194,7 +195,7 @@ export default function CampaignContactsTab(props: {
                 </button>
                 <button
                   type="button"
-                  class="btn-accent h-8! px-3! text-xs! font-medium rounded-lg flex items-center justify-center gap-1.5 cursor-pointer max-sm:flex-1 max-sm:h-10!"
+                  class="btn-accent h-8 px-3 text-xs        max-sm:flex-1 max-sm:h-10"
                   onClick={() =>
                     setActiveModal({ type: 'add_contacts', campaignId: props.campaignId })
                   }
@@ -211,7 +212,7 @@ export default function CampaignContactsTab(props: {
               type="button"
               aria-label="Clear selection"
               title="Clear selection"
-              class="w-8 h-8 p-0! -ml-2! rounded-lg! flex items-center justify-center text-text-muted hover:text-text-main bg-transparent! hover:bg-[#2a3942]! border-none! cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-accent/70"
+              class="w-8 h-8 p-0 -ml-2 rounded-lg   justify-center   bg-transparent hover:bg-surface-hover border-none  outline-none focus-visible:ring-2 focus-visible:ring-accent/70"
               onClick={() => setSelectedRecipientIds([])}
             >
               <X size={15} />
@@ -222,7 +223,7 @@ export default function CampaignContactsTab(props: {
           </div>
           <button
             type="button"
-            class="btn-danger h-8! px-3! text-xs! font-medium rounded-lg flex items-center gap-1.5 cursor-pointer ml-auto"
+            class="btn-danger h-8 px-3 text-xs       ml-auto"
             onClick={handleDeleteSelectedRecipients}
           >
             <Trash2 size={13} />
@@ -283,7 +284,7 @@ export default function CampaignContactsTab(props: {
                 <tr>
                   <td
                     colspan={6 + customColumns().length}
-                    class="text-center py-12 text-text-muted text-xs"
+                    class="text-center  text-text-muted text-xs"
                   >
                     <Show
                       when={searchQuery() || recipientStatusFilter() !== 'all'}
@@ -293,7 +294,7 @@ export default function CampaignContactsTab(props: {
                         <span>No contacts match your search or filter.</span>
                         <button
                           type="button"
-                          class="btn-accent h-7! px-3! text-[11px]! font-semibold rounded-md flex items-center gap-1.5 cursor-pointer"
+                          class="btn-accent h-7 px-3 text-[11px]      "
                           onClick={() => {
                             setSearchQuery('');
                             setRecipientStatusFilter('all');
@@ -312,7 +313,7 @@ export default function CampaignContactsTab(props: {
                 {(r, idx) => {
                   const isChecked = () => selectedRecipientIds().includes(r.id);
                   return (
-                    <tr class={isChecked() ? 'bg-[#00a884]/[0.05]' : ''}>
+                    <tr class={isChecked() ? 'bg-accent/[0.05]' : ''}>
                       <td style={{ 'text-align': 'center' }}>
                         <Checkbox
                           checked={isChecked()}
@@ -322,15 +323,15 @@ export default function CampaignContactsTab(props: {
                             class="sr-only"
                             aria-label={`Select ${r.display_name || 'this contact'}`}
                           />
-                          <Checkbox.Control class="w-4 h-4 rounded border border-[#2a3942] bg-[#182229] flex items-center justify-center cursor-pointer">
+                          <Checkbox.Control class="w-4 h-4 rounded border border-border-light bg-card flex items-center justify-center cursor-pointer">
                             <Checkbox.Indicator>
-                              <Check size={11} class="text-[#00a884]" />
+                              <Check size={11} class="text-accent" />
                             </Checkbox.Indicator>
                           </Checkbox.Control>
                         </Checkbox>
                       </td>
                       <td class="max-sm:hidden">
-                        <span class="text-xs text-[#8696a0] tabular-nums">{idx() + 1}</span>
+                        <span class="text-xs text-text-muted tabular-nums">{idx() + 1}</span>
                       </td>
                       <td>
                         <div class="flex items-center gap-2.5">
@@ -341,7 +342,7 @@ export default function CampaignContactsTab(props: {
                               loading="lazy"
                               decoding="async"
                               referrerpolicy="no-referrer"
-                              class="w-8 h-8 rounded-full object-cover border border-[#2a3942] shrink-0"
+                              class="w-8 h-8 rounded-full object-cover border border-border-light shrink-0"
                               onError={(e) => {
                                 e.currentTarget.style.display = 'none';
                                 const next = e.currentTarget
@@ -351,13 +352,13 @@ export default function CampaignContactsTab(props: {
                             />
                             <div
                               style={{ display: 'none' }}
-                              class="w-8 h-8 rounded-full bg-[#202c33] border border-[#2a3942] items-center justify-center text-xs font-bold text-[#00a884] shrink-0"
+                              class="w-8 h-8 rounded-full bg-surface border border-border-light items-center justify-center text-xs font-bold text-accent shrink-0"
                             >
                               {(r.display_name || r.phone_number || 'U').charAt(0).toUpperCase()}
                             </div>
                           </div>
                           <div class="min-w-0">
-                            <strong class="text-xs text-[#e9edef] whitespace-nowrap block">
+                            <strong class="text-xs text-text-main whitespace-nowrap block">
                               {r.display_name || <MaskedPhone value={r.phone_number} />}
                             </strong>
                             {/* The phone column is hidden on small screens; the number moves here. */}
@@ -368,12 +369,12 @@ export default function CampaignContactsTab(props: {
                         </div>
                       </td>
                       <td class="hidden md:table-cell">
-                        <span class="text-xs font-mono text-[#00a884]">
+                        <span class="text-xs font-mono text-accent">
                           <MaskedPhone value={r.phone_number} />
                         </span>
                       </td>
                       <td class="hidden 2xl:table-cell">
-                        <span class="text-xs font-mono text-[#8696a0]">
+                        <span class="text-xs font-mono text-text-muted">
                           <MaskedPhone value={rowJid(r)} />
                         </span>
                       </td>
@@ -392,9 +393,10 @@ export default function CampaignContactsTab(props: {
                               >
                                 {(v) => (
                                   <span
-                                    class={`text-xs text-[#d1d7db] whitespace-nowrap ${
-                                      numeric() ? 'tabular-nums' : ''
-                                    }`}
+                                    class={[
+                                      'text-xs text-text-secondary whitespace-nowrap',
+                                      { 'tabular-nums': numeric() }
+                                    ]}
                                   >
                                     {v()}
                                   </span>

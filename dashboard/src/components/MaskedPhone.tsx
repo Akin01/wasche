@@ -1,4 +1,4 @@
-import { createMemo, createSignal, For, onCleanup, Show } from 'solid-js';
+import { createMemo, createSignal, For, onSettled, Show } from 'solid-js';
 
 /** Numbers the operator chose to reveal this session, keyed by their digits. */
 const [revealed, setRevealed] = createSignal<ReadonlySet<string>>(new Set());
@@ -116,7 +116,7 @@ export function MaskedPhone(props: { value: string }) {
     stopWatching?.();
     stopWatching = watchVisibility(el, onVisibility);
   };
-  onCleanup(() => {
+  onSettled(() => () => {
     stopWatching?.();
     cancelAnimationFrame(decodeRaf);
   });
@@ -161,7 +161,7 @@ export function MaskedPhone(props: { value: string }) {
         aria-label={shown() ? undefined : 'Hidden phone number, show it'}
         aria-pressed={shown() ? 'true' : 'false'}
         title={shown() ? 'Hide number' : 'Show number'}
-        class="outline-none focus-visible:ring-2 focus-visible:ring-[#00a884]/60"
+        class="outline-none focus-visible:ring-2 focus-visible:ring-accent/60"
         // Inline style: the global `button` rule would otherwise give it a background, border and size.
         style={{
           display: 'inline',
@@ -178,20 +178,19 @@ export function MaskedPhone(props: { value: string }) {
         }}
         onClick={toggle}
       >
-        <For each={chars()}>
-          {(c) =>
-            c.digit < 0 ? (
-              c.ch
-            ) : (
-              // Fixed 1ch cells: dots and digits take the same width, so revealing never shifts text.
+        {/* By position: another number reuses the cells, as a pane moving to another chat does. */}
+        <For each={chars()} keyed={false}>
+          {(c) => (
+            <Show when={c().digit >= 0} fallback={c().ch}>
+              {/* Fixed 1ch cells: dots and digits take the same width, so revealing never shifts text. */}
               <span
                 class="inline-block w-[1ch] text-center"
                 aria-hidden={shown() ? undefined : 'true'}
               >
-                {showDigit(c.digit) ? c.ch : glyph(seed(), c.digit, visible() ? frame() : 0)}
+                {showDigit(c().digit) ? c().ch : glyph(seed(), c().digit, visible() ? frame() : 0)}
               </span>
-            )
-          }
+            </Show>
+          )}
         </For>
       </button>
     </Show>

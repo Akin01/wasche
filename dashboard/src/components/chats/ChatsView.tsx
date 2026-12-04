@@ -27,9 +27,8 @@ import ChatDetail from './ChatDetail';
 import ChatAvatar, { avatarMissing } from './ChatAvatar';
 import { ChatDropOverlay, createChatDrop, startChatDrag } from './chatDrag';
 import { Tooltip } from '@kobalte/core/tooltip';
-import { TIP_CLASS } from '../TipButton';
 
-const EMPTY_BTN = 'btn-secondary h-8 px-3 text-xs font-medium rounded-lg cursor-pointer';
+const EMPTY_BTN = 'btn-secondary   leading-(--text-xs--line-height)   ';
 /** Narrowest a pane gets beside others, and the gap between panes (`gap-3`). */
 const PANE_MIN = 340;
 const PANE_GAP = 12;
@@ -92,28 +91,31 @@ export default function ChatsView() {
     <div ref={panel.containerRef} class="flex-1 min-h-0 flex gap-4 min-[901px]:gap-0">
       {/* Panel slot: its width slides between the rail and the panel; the layers share one grid cell. */}
       <div
-        class={`shrink-0 min-h-0 flex max-[900px]:w-full ${
-          phoneShowsChat() ? 'max-[900px]:hidden' : ''
-        } min-[901px]:grid min-[901px]:grid-cols-1 min-[901px]:grid-rows-[minmax(0,1fr)] min-[901px]:overflow-x-clip min-[901px]:w-(--slot-w) ${
-          panel.resizing()
-            ? ''
-            : 'min-[901px]:transition-[width] min-[901px]:duration-280 min-[901px]:ease-[cubic-bezier(0.2,0,0,1)] motion-reduce:transition-none'
-        }`}
+        class={[
+          'shrink-0 min-h-0 flex max-[900px]:w-full',
+          { 'max-[900px]:hidden': phoneShowsChat() },
+          'min-[901px]:grid min-[901px]:grid-cols-1 min-[901px]:grid-rows-[minmax(0,1fr)] min-[901px]:overflow-x-clip min-[901px]:w-(--slot-w)',
+          {
+            'min-[901px]:transition-[width] min-[901px]:duration-280 min-[901px]:ease-[cubic-bezier(0.2,0,0,1)] motion-reduce:transition-none':
+              !panel.resizing()
+          }
+        ]}
         style={{ '--slot-w': `${panel.slotWidth()}px` }}
       >
         <Show when={collapsed() || panel.animating()}>
           {/* Collapsed: a slim rail beside the open chat. */}
           <div
             inert={!collapsed()}
-            class={`card p-1.5 hidden min-[901px]:flex flex-col items-center gap-2 w-11 [grid-area:1/1] self-start transition-opacity duration-200 starting:opacity-0 ${
+            class={[
+              'card p-1.5 hidden min-[901px]:flex flex-col items-center gap-2 w-11 [grid-area:1/1] self-start transition-opacity duration-200 starting:opacity-0',
               collapsed() ? 'opacity-100 delay-80' : 'opacity-0'
-            }`}
+            ]}
           >
             <Tooltip openDelay={200} placement="right" gutter={8}>
               <Tooltip.Trigger
                 ref={panel.railToggleRef}
                 type="button"
-                class="w-8 h-8 p-0! shrink-0 rounded-md! flex items-center justify-center text-text-muted hover:text-text-main bg-transparent! hover:bg-[#2a3942]! border-none! cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-accent/70"
+                class="w-8 h-8 p-0 shrink-0 rounded-md   justify-center   bg-transparent hover:bg-surface-hover border-none  outline-none focus-visible:ring-2 focus-visible:ring-accent/70"
                 aria-label="Expand chat list"
                 aria-expanded="false"
                 aria-controls="chat-panel"
@@ -122,7 +124,7 @@ export default function ChatsView() {
                 <PanelLeftOpen size={15} />
               </Tooltip.Trigger>
               <Tooltip.Portal>
-                <Tooltip.Content class={TIP_CLASS}>Expand chat list</Tooltip.Content>
+                <Tooltip.Content class="tip">Expand chat list</Tooltip.Content>
               </Tooltip.Portal>
             </Tooltip>
             {/* Pinned chats: one click makes a chat the focused pane's, Ctrl/Cmd+click splits. */}
@@ -149,11 +151,12 @@ export default function ChatsView() {
                             aria-label={name()}
                             aria-current={selected() ? 'true' : undefined}
                             aria-keyshortcuts="Control+Enter Meta+Enter"
-                            class={`w-8! h-8! p-0! rounded-full! flex! items-center justify-center border-none! cursor-pointer outline-none transition-shadow focus-visible:ring-2 focus-visible:ring-accent/70 ${
+                            class={[
+                              'w-8 h-8 p-0 rounded-full flex  justify-center border-none  outline-none  focus-visible:ring-2 focus-visible:ring-accent/70',
                               selected()
-                                ? 'bg-[#2a3942]! ring-2 ring-accent ring-offset-1 ring-offset-card'
-                                : 'bg-[#202c33]! hover:ring-2 hover:ring-border-light'
-                            }`}
+                                ? 'bg-surface-hover ring-2 ring-accent ring-offset-1 ring-offset-card'
+                                : 'bg-surface hover:ring-2 hover:ring-border-light'
+                            ]}
                             onClick={(e: MouseEvent) => open(wantsSplit(e))}
                             onKeyDown={(e: KeyboardEvent) => {
                               if (e.key !== 'Enter' || !wantsSplit(e)) return;
@@ -169,7 +172,7 @@ export default function ChatsView() {
                             />
                           </Tooltip.Trigger>
                           <Tooltip.Portal>
-                            <Tooltip.Content class={TIP_CLASS}>
+                            <Tooltip.Content class="tip">
                               <span class="block font-medium">{name()}</span>
                               <span class="block text-[11px] text-text-muted">
                                 {selected()
@@ -209,9 +212,10 @@ export default function ChatsView() {
           <div
             ref={panel.panelRef}
             inert={collapsed()}
-            class={`flex flex-1 min-h-0 min-w-0 min-[901px]:[grid-area:1/1] transition-opacity duration-200 starting:opacity-0 ${
+            class={[
+              'flex flex-1 min-h-0 min-w-0 min-[901px]:[grid-area:1/1] transition-opacity duration-200 starting:opacity-0',
               collapsed() ? 'opacity-0' : 'opacity-100 delay-60'
-            }`}
+            ]}
             style={{ '--panel-w': `${panel.width()}px` }}
           >
             <ChatTree
@@ -233,9 +237,10 @@ export default function ChatsView() {
       {/* Panes share the width; below their minimum the row scrolls rather than squeezing. */}
       <div
         ref={paneArea}
-        class={`flex-1 min-w-0 min-h-0 flex gap-3 min-[901px]:overflow-x-auto ${
-          phoneShowsChat() ? '' : 'max-[900px]:hidden'
-        }`}
+        class={[
+          'flex-1 min-w-0 min-h-0 flex gap-3 min-[901px]:overflow-x-auto',
+          { 'max-[900px]:hidden': !phoneShowsChat() }
+        ]}
       >
         <Show
           when={chatPanes().length > 0}
@@ -246,7 +251,7 @@ export default function ChatsView() {
               {...emptyDrop.handlers}
             >
               <div class="max-w-xs text-center space-y-3">
-                <div class="w-11 h-11 mx-auto rounded-xl bg-[#202c33] border border-border-light flex items-center justify-center text-accent">
+                <div class="w-11 h-11 mx-auto rounded-xl bg-surface border border-border-light flex items-center justify-center text-accent">
                   <MessagesSquare size={20} />
                 </div>
                 <Switch>
@@ -274,7 +279,7 @@ export default function ChatsView() {
                     </p>
                     <button
                       type="button"
-                      class={`${EMPTY_BTN} inline-flex items-center gap-1.5 disabled:opacity-50 disabled:cursor-not-allowed`}
+                      class={[EMPTY_BTN, '   disabled:opacity-50 ']}
                       disabled={!anyConnected() || chatsRefreshing()}
                       onClick={() => fetchChats(true)}
                     >
@@ -331,9 +336,10 @@ export default function ChatsView() {
                 pane={pane()}
                 focused={pane().id === focusedPaneId()}
                 multiple={chatPanes().length > 1}
-                class={`flex-1 min-w-0 min-[901px]:min-w-[340px] max-sm:-m-4 max-sm:rounded-none! max-sm:border-x-0! max-sm:border-b-0! ${
-                  pane().id === focusedPaneId() ? '' : 'max-[900px]:hidden'
-                }`}
+                class={[
+                  'flex-1 min-w-0 min-[901px]:min-w-[340px] max-sm:-m-4 max-sm:rounded-none max-sm:border-x-0 max-sm:border-b-0',
+                  { 'max-[900px]:hidden': !(pane().id === focusedPaneId()) }
+                ]}
               />
             )}
           </For>

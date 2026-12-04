@@ -131,19 +131,20 @@ export default function Dashboard(props: DashboardProps) {
   });
 
   return (
-    <div class="flex w-screen h-screen overflow-hidden bg-[#0b141a]">
+    <div class="flex w-screen h-screen overflow-hidden bg-bg">
       {/* Primary Sidebar */}
       <Sidebar />
 
       {/* Main Content Viewport */}
-      <div class="flex-1 flex flex-col min-w-0 h-full overflow-hidden bg-[#0b141a] relative">
+      <div class="flex-1 flex flex-col min-w-0 h-full overflow-hidden bg-bg relative">
         <Header />
 
         {/* Chats fills the viewport and scrolls inside its panes. */}
         <main
-          class={`flex-1 max-[900px]:p-4 max-w-[1600px] w-full mx-auto ${
+          class={[
+            'flex-1 max-[900px]:p-4 max-w-[1600px] w-full mx-auto',
             view() === 'chats' ? 'p-6 flex flex-col min-h-0 overflow-hidden' : 'p-8 overflow-y-auto'
-          }`}
+          ]}
           id="contentContainer"
         >
           <Switch>

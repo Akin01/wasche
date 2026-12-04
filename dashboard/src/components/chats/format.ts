@@ -39,9 +39,9 @@ const SENDER_COLORS = [
   'text-info',
   'text-warning',
   'text-accent-hover',
-  'text-[#ff8fa3]',
-  'text-[#b39dfa]',
-  'text-[#f7a35c]'
+  'text-sender-rose',
+  'text-sender-violet',
+  'text-sender-orange'
 ];
 
 /** Same sender, same color, in every group and session. */
@@ -61,11 +61,11 @@ const BADGE = 'inline-flex items-center px-2 py-0.5 rounded text-[11px] font-bol
 export const ROLE_BADGE: Record<GroupChatRole | 'you' | 'offline' | 'left', string> = {
   superadmin: `${BADGE} bg-warning-dim text-warning`,
   admin: `${BADGE} bg-accent-dim text-accent-hover`,
-  member: `${BADGE} bg-[#202c33] text-[#d1d7db]`,
+  member: `${BADGE} bg-surface text-text-secondary`,
   you: `${BADGE} bg-info-dim text-info`,
   // Lighter than --color-danger, which is 4.14:1 on its own dim background; this is 5.35:1.
-  offline: `${BADGE} bg-danger-dim text-[#ff7a87]`,
-  left: `${BADGE} bg-[#202c33] text-text-muted`
+  offline: `${BADGE} bg-danger-dim text-danger-light`,
+  left: `${BADGE} bg-surface text-text-muted`
 };
 
 export const KIND_LABEL: Partial<Record<ChatMessage['kind'], string>> = {

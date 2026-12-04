@@ -13,7 +13,6 @@ import {
   CountryCodeSelect,
   countLocalNumbers,
   FIELD_LABEL_CLASS,
-  HINT_CLASS,
   FilePickerField,
   HeaderRowToggle,
   ImportSection,
@@ -21,7 +20,6 @@ import {
   InvalidRowsPanel,
   OptionSelect,
   PreviewTable,
-  TEXT_INPUT_CLASS,
   createSpreadsheetSource
 } from '../import/ImportFields';
 import { groupColor } from '../groups';
@@ -168,12 +166,12 @@ export default function ImportContactsModal(props: { onClose: () => void }) {
                   <textarea
                     id={ids.paste}
                     aria-describedby={ids.pasteHint}
-                    class="w-full h-36 bg-[#111b21] border border-[#2a3942] rounded-xl p-3 text-xs font-mono text-[#e9edef] placeholder-[#8696a0] focus:outline-none focus:border-[#00a884] focus-visible:ring-2 focus-visible:ring-[#00a884]/40 resize-y"
+                    class="w-full h-36 bg-panel border border-border-light rounded-xl p-3 text-xs font-mono text-text-main placeholder-text-muted focus:outline-none focus:border-accent focus-visible:ring-2 focus-visible:ring-accent/40 resize-y"
                     placeholder={'+1 415 555 2671\n628123456789, Budi\n0812-3456-7890'}
                     value={pasteText()}
                     onInput={(e) => setPasteText(e.currentTarget.value)}
                   />
-                  <p id={ids.pasteHint} class={HINT_CLASS}>
+                  <p id={ids.pasteHint} class="field-hint">
                     One number per line. Add a name after a comma, semicolon or tab.
                   </p>
                 </div>
@@ -262,7 +260,7 @@ export default function ImportContactsModal(props: { onClose: () => void }) {
                   <input
                     id={ids.newGroup}
                     type="text"
-                    class={TEXT_INPUT_CLASS}
+                    class="input-field focus-visible:ring-2 focus-visible:ring-accent/40"
                     placeholder="Webinar attendees 2026"
                     value={newGroupName()}
                     onInput={(e) => setNewGroupName(e.currentTarget.value)}
@@ -275,21 +273,21 @@ export default function ImportContactsModal(props: { onClose: () => void }) {
           <div class="modal-footer">
             <span
               aria-live="polite"
-              class={`text-xs ${blocker() ? 'text-[#8696a0]' : 'text-[#e9edef]'}`}
+              class={['text-xs', blocker() ? 'text-text-muted' : 'text-text-main']}
             >
               {blocker() || `${pending().length} contact${pending().length === 1 ? '' : 's'} ready`}
             </span>
             <div class="ml-auto flex items-center gap-2.5">
               <button
                 type="button"
-                class="btn-cancel h-8 px-3.5 text-xs font-medium rounded-lg cursor-pointer"
+                class="btn-cancel   leading-(--text-xs--line-height)   "
                 onClick={props.onClose}
               >
                 Cancel
               </button>
               <button
                 type="button"
-                class="btn-accent h-8 px-3.5 text-xs font-medium rounded-lg cursor-pointer flex items-center gap-1.5"
+                class="btn-accent   leading-(--text-xs--line-height)      "
                 disabled={!canSubmit()}
                 onClick={handleSubmit}
               >
@@ -311,7 +309,7 @@ export default function ImportContactsModal(props: { onClose: () => void }) {
           >
             <Show when={res().group}>
               {(group) => (
-                <span class="flex items-center gap-1 text-[#8696a0]">
+                <span class="flex items-center gap-1 text-text-muted">
                   <Users size={11} />
                   Added to group "{group().name}" ({group().member_count} member
                   {group().member_count === 1 ? '' : 's'})
@@ -323,17 +321,17 @@ export default function ImportContactsModal(props: { onClose: () => void }) {
             invalid={res().invalid}
             describeRow={(row) => submittedLabels()[row] ?? `Row ${row + 1}`}
           />
-          <div class="modal-footer justify-end!">
+          <div class="modal-footer justify-end">
             <button
               type="button"
-              class="btn-cancel h-8 px-3.5 text-xs font-medium rounded-lg cursor-pointer"
+              class="btn-cancel   leading-(--text-xs--line-height)   "
               onClick={startOver}
             >
               Import more
             </button>
             <button
               type="button"
-              class="btn-accent h-8 px-3.5 text-xs font-medium rounded-lg cursor-pointer"
+              class="btn-accent   leading-(--text-xs--line-height)   "
               onClick={props.onClose}
             >
               Done

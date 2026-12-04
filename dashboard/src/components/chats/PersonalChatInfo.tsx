@@ -5,14 +5,7 @@ import type { PersonalChatDetail } from '../types';
 import { MaskedPhone } from '../MaskedPhone';
 import { groupChipStyle } from '../groups';
 import { formatDateTime, initials } from './format';
-import {
-  CopyValue,
-  INFO_CARD,
-  INFO_CARD_TITLE,
-  InfoProfile,
-  InfoRows,
-  ProfileFallback
-} from './InfoRows';
+import { CopyValue, INFO_CARD_TITLE, InfoProfile, InfoRows, ProfileFallback } from './InfoRows';
 
 /** Who the open personal chat is with: photo and name, details, contact groups and history. */
 export default function PersonalChatInfo(props: {
@@ -62,7 +55,7 @@ export default function PersonalChatInfo(props: {
             >
               <button
                 type="button"
-                class="btn-secondary h-8 px-3 text-xs font-medium rounded-lg cursor-pointer inline-flex items-center gap-1.5 disabled:opacity-50 disabled:cursor-not-allowed"
+                class="btn-secondary   leading-(--text-xs--line-height)       disabled:opacity-50 "
                 disabled={!contactQuery()}
                 title={
                   contactQuery()
@@ -76,7 +69,7 @@ export default function PersonalChatInfo(props: {
               </button>
             </InfoProfile>
 
-            <section class={INFO_CARD} aria-labelledby={`${id}-details`}>
+            <section class="info-card" aria-labelledby={`${id}-details`}>
               <h3 id={`${id}-details`} class={INFO_CARD_TITLE}>
                 Details
               </h3>
@@ -96,7 +89,7 @@ export default function PersonalChatInfo(props: {
               />
             </section>
 
-            <section class={INFO_CARD} aria-labelledby={`${id}-groups`}>
+            <section class="info-card" aria-labelledby={`${id}-groups`}>
               <h3 id={`${id}-groups`} class={INFO_CARD_TITLE}>
                 Contact groups
               </h3>
@@ -110,7 +103,7 @@ export default function PersonalChatInfo(props: {
                       <li>
                         <button
                           type="button"
-                          class="h-6 px-2! gap-0! rounded-md! text-[11px]! font-medium flex items-center min-w-0 max-w-full cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-accent/70"
+                          class="h-6 px-2 gap-0 rounded-md text-[11px]    min-w-0 max-w-full  outline-none focus-visible:ring-2 focus-visible:ring-accent/70"
                           style={groupChipStyle(g)}
                           title={`Show ${g.name} on the Contacts page`}
                           onClick={() => openContacts('', g.id)}
@@ -124,7 +117,7 @@ export default function PersonalChatInfo(props: {
               </Show>
             </section>
 
-            <section class={INFO_CARD} aria-labelledby={`${id}-history`}>
+            <section class="info-card" aria-labelledby={`${id}-history`}>
               <h3 id={`${id}-history`} class={INFO_CARD_TITLE}>
                 Stored history
               </h3>

@@ -48,7 +48,7 @@ export default function AddAccountModal(props: { onClose: () => void }) {
         <label class="block text-xs font-semibold text-text-muted mb-1.5">Account identifier</label>
         <input
           type="text"
-          class="w-full bg-[#111b21] border border-border-light rounded-xl px-3.5 py-2.5 text-sm text-text-main focus:outline-none focus:border-accent"
+          class="w-full bg-panel border border-border-light rounded-xl px-3.5 py-2.5 text-sm text-text-main focus:outline-none focus:border-accent"
           placeholder="e.g. sales-team"
           value={newAccountId()}
           onInput={(e) => setNewAccountId(e.currentTarget.value)}
@@ -60,23 +60,17 @@ export default function AddAccountModal(props: { onClose: () => void }) {
         </label>
         <input
           type="text"
-          class="w-full bg-[#111b21] border border-border-light rounded-xl px-3.5 py-2.5 text-sm text-text-main focus:outline-none focus:border-accent"
+          class="w-full bg-panel border border-border-light rounded-xl px-3.5 py-2.5 text-sm text-text-main focus:outline-none focus:border-accent"
           placeholder="+62 812-3456-7890 (or leave empty for QR)"
           value={newAccountPhone()}
           onInput={(e) => setNewAccountPhone(e.currentTarget.value)}
         />
       </div>
       <div class="flex items-center justify-end gap-2.5 pt-4 border-t border-border">
-        <button
-          class="btn-cancel h-8 px-3.5 text-xs font-medium rounded-lg cursor-pointer"
-          onClick={props.onClose}
-        >
+        <button class="btn-cancel   leading-(--text-xs--line-height)   " onClick={props.onClose}>
           Cancel
         </button>
-        <button
-          class="btn-accent h-8 px-3.5 text-xs font-medium rounded-lg cursor-pointer"
-          onClick={handleSubmit}
-        >
+        <button class="btn-accent   leading-(--text-xs--line-height)   " onClick={handleSubmit}>
           Continue to pair
         </button>
       </div>

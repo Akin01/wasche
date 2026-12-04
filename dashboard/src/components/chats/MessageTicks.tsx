@@ -1,6 +1,6 @@
 import { createSignal, For, Match, Show, Switch, type Component } from 'solid-js';
 import { Popover } from '@kobalte/core/popover';
-import { dynamic } from '@solidjs/web';
+import { dynamic, type JSX } from '@solidjs/web';
 import { AlertCircle, Check, CheckCheck, Clock, RefreshCw, X } from '../../icons';
 import { fetchMessageReceipts, type ChatRef } from '../store';
 import type {
@@ -28,14 +28,14 @@ const STATUS_LABEL: Record<MessageStatus, string> = {
  */
 const STATUS_ICON: Record<
   MessageStatus,
-  { icon: Component<{ size?: number; class?: string }>; tone: string }
+  { icon: Component<{ size?: number; class?: JSX.ClassValue }>; tone: string }
 > = {
-  pending: { icon: Clock, tone: 'text-[#aebac1]' },
-  sent: { icon: Check, tone: 'text-[#aebac1]' },
-  delivered: { icon: CheckCheck, tone: 'text-[#aebac1]' },
+  pending: { icon: Clock, tone: 'text-icon' },
+  sent: { icon: Check, tone: 'text-icon' },
+  delivered: { icon: CheckCheck, tone: 'text-icon' },
   read: { icon: CheckCheck, tone: 'text-info' },
   played: { icon: CheckCheck, tone: 'text-info' },
-  error: { icon: AlertCircle, tone: 'text-[#ff7a87]' }
+  error: { icon: AlertCircle, tone: 'text-danger-light' }
 };
 
 /** "Read by 12 of 486", else how many got it, for the tooltip and the popover heading. */
@@ -53,7 +53,7 @@ function StatusIcon(props: { status: MessageStatus }) {
   return (
     <Icon
       size={props.status === 'pending' || props.status === 'error' ? 12 : 14}
-      class={`shrink-0 ${STATUS_ICON[props.status].tone}`}
+      class={['shrink-0', STATUS_ICON[props.status].tone]}
     />
   );
 }
@@ -170,21 +170,21 @@ function MessageInfo(props: {
       modal
     >
       <Popover.Trigger
-        class="inline-flex items-center -m-1 p-1! border-none! bg-transparent! rounded-md! cursor-pointer hover:bg-white/10! outline-none focus-visible:ring-2 focus-visible:ring-accent/70"
+        class="  -m-1 p-1 border-none bg-transparent rounded-md  hover:bg-white/10 outline-none focus-visible:ring-2 focus-visible:ring-accent/70"
         aria-label={`${props.tip}. Message info`}
         title={props.tip}
       >
         <StatusIcon status={props.status} />
       </Popover.Trigger>
       <Popover.Portal>
-        <Popover.Content class="z-50 w-72 max-w-[calc(100vw-24px)] rounded-xl border border-[#2a3942] bg-[#182229] shadow-dropdown outline-none animate-popover">
+        <Popover.Content class="z-50 w-72 max-w-[calc(100vw-24px)] rounded-xl border border-border-light bg-card shadow-dropdown outline-none animate-popover">
           <div class="flex items-center gap-2 pl-3.5 pr-1.5 h-10 border-b border-border">
             <Popover.Title class="flex-1 min-w-0 truncate text-[13px] font-semibold text-text-main">
               Message info
             </Popover.Title>
             <Popover.CloseButton
               aria-label="Close message info"
-              class="w-7 h-7 p-0! rounded-md! flex items-center justify-center border-none! bg-transparent! text-text-muted! hover:text-text-main! hover:bg-[#2a3942]! cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-accent/70"
+              class="w-7 h-7 p-0 rounded-md   justify-center border-none bg-transparent text-text-muted hover:text-text-main hover:bg-surface-hover  outline-none focus-visible:ring-2 focus-visible:ring-accent/70"
             >
               <X size={14} />
             </Popover.CloseButton>
@@ -199,12 +199,12 @@ function MessageInfo(props: {
               <Match when={errorMessage()}>
                 {(message) => (
                   <div role="alert" class="space-y-2 py-1">
-                    <p class="text-[#ff7a87] leading-relaxed">
+                    <p class="text-danger-light leading-relaxed">
                       Could not load message info: {message()}
                     </p>
                     <button
                       type="button"
-                      class="btn-secondary h-7! px-2.5! text-xs! font-medium rounded-md cursor-pointer inline-flex items-center gap-1.5"
+                      class="btn-secondary h-7 px-2.5 text-xs      "
                       onClick={load}
                     >
                       <RefreshCw size={12} />

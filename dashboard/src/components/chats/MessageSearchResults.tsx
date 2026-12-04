@@ -135,7 +135,7 @@ export default function MessageSearchResults(props: {
       <Show when={hits().length > 0}>
         <ul
           ref={list}
-          class={`space-y-0.5 transition-opacity ${loading() === 'first' ? 'opacity-60' : ''}`}
+          class={['space-y-0.5 transition-opacity', { 'opacity-60': loading() === 'first' }]}
           aria-label={`Messages matching “${props.query}”`}
         >
           <For each={hits()} keyed={(h) => `${h.account_id}\n${h.chat_jid}\n${h.row_id}`}>
@@ -149,7 +149,7 @@ export default function MessageSearchResults(props: {
                     data-hit
                     aria-keyshortcuts="Control+Enter Meta+Enter"
                     title="Open the chat at this message (Ctrl or Cmd+click: in a new pane)"
-                    class="w-full h-auto! flex! items-start! gap-2! px-2! py-1.5! rounded-lg! border-none! bg-transparent! hover:bg-[#202c33]! text-left whitespace-normal! font-normal! cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-accent/70"
+                    class="w-full h-auto flex items-start gap-2 px-2 py-1.5 rounded-lg border-none bg-transparent hover:bg-surface text-left whitespace-normal font-normal  outline-none focus-visible:ring-2 focus-visible:ring-accent/70"
                     onClick={(e) => open(hit(), wantsSplit(e))}
                     onKeyDown={(e) => onKeyDown(e, hit())}
                   >
@@ -177,7 +177,7 @@ export default function MessageSearchResults(props: {
                           {listTime(hit().timestamp_ms)}
                         </time>
                       </span>
-                      <span class="text-xs leading-4 text-[#d1d7db] line-clamp-2 break-words">
+                      <span class="text-xs leading-4 text-text-secondary line-clamp-2 break-words">
                         <Show when={sender()}>
                           {(name) => <span class="text-text-muted">{name()}: </span>}
                         </Show>
@@ -211,7 +211,7 @@ export default function MessageSearchResults(props: {
       <Show when={hasMore() && loading() !== 'first'}>
         <button
           type="button"
-          class="btn-secondary mt-1 mx-2 h-8 px-3 text-xs font-medium rounded-lg cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
+          class="btn-secondary mt-1 mx-2   leading-(--text-xs--line-height)    disabled:opacity-60 "
           disabled={loading() === 'more'}
           onClick={() => search(props.query, props.kind, hits().length)}
         >
