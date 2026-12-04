@@ -23,7 +23,7 @@ pub use group_chats::{
     MessageOrigin, ShownContent, StoredMedia, chat_kind, shown_content, shown_message,
 };
 pub use message_search::{
-    MessageSearchHit, MessageSearchPage, SNIPPET_MATCH_END, SNIPPET_MATCH_START,
+    MessageSearchHit, MessageSearchPage, MessageSearchSort, SNIPPET_MATCH_END, SNIPPET_MATCH_START,
 };
 pub use personal_chats::{
     ChatContactGroup, ChatDetail, ChatListItem, PersonalChat, PersonalChatDetail,

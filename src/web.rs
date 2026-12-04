@@ -10,7 +10,7 @@ use tokio_util::sync::CancellationToken;
 use tracing::{error, info};
 
 use crate::account::AccountManager;
-use crate::archive::{ChatKind, MessageAround, chat_kind};
+use crate::archive::{ChatKind, MessageAround, MessageSearchSort, chat_kind};
 use crate::sidecar::SidecarHandle;
 
 /// ffmpeg filter for standard-quality (non-HD) video trims: the short side is capped at
@@ -3234,12 +3234,25 @@ impl WebDashboard {
         }
     }
 
-    /// `GET /api/chats/search?q=…[&account_id=…&kind=…&jid=…&limit=…&offset=…]`: full-text
-    /// search over stored messages, best match first.
+    /// `GET /api/chats/search?q=…[&account_id=…&kind=…&jid=…&sort=…&limit=…&offset=…]`:
+    /// full-text search over stored messages, best match first, or newest first with
+    /// `sort=recent`.
     async fn search_chat_messages(&self, uri: &str) -> ApiResponse {
         let kind = match chat_kind_param(uri) {
             Ok(kind) => kind,
             Err(response) => return response,
+        };
+        let sort = match query_param(uri, &["sort"]).filter(|s| !s.trim().is_empty()) {
+            None => MessageSearchSort::default(),
+            Some(raw) => match MessageSearchSort::parse(&raw) {
+                Some(sort) => sort,
+                None => {
+                    return error_response(
+                        "400 Bad Request",
+                        "sort must be 'relevance' or 'recent'",
+                    );
+                }
+            },
         };
         let number = |name: &str, default: usize| match query_param(uri, &[name]) {
             Some(raw) if !raw.trim().is_empty() => raw.trim().parse::<usize>().ok(),
@@ -3270,6 +3283,7 @@ impl WebDashboard {
             account_id.as_deref(),
             kind,
             jid.as_deref(),
+            sort,
             limit.clamp(1, 100),
             offset,
         ) {
@@ -4130,6 +4144,12 @@ mod tests {
         );
         let (_, scoped) = call(&web, "GET", &in_chat, None).await;
         assert_eq!(scoped["hits"].as_array().unwrap().len(), 2);
+        let (status, recent) = call(&web, "GET", &format!("{in_chat}&sort=recent"), None).await;
+        assert_eq!(status, "200 OK", "{recent}");
+        assert_eq!(recent["hits"][0]["message_id"], "m2");
+        assert_eq!(recent["hits"][1]["message_id"], "m1");
+        let (status, _) = call(&web, "GET", &format!("{in_chat}&sort=relevance"), None).await;
+        assert_eq!(status, "200 OK");
         let (_, personal) =
             call(&web, "GET", "/api/chats/search?q=hello&kind=personal", None).await;
         assert_eq!(personal["hits"], json!([]));
@@ -4138,6 +4158,7 @@ mod tests {
             "/api/chats/search?q=h",
             "/api/chats/search?q=hello&kind=channel",
             "/api/chats/search?q=hello&limit=x",
+            "/api/chats/search?q=hello&sort=oldest",
         ] {
             let (status, _) = call(&web, "GET", uri, None).await;
             assert_eq!(status, "400 Bad Request", "{uri}");

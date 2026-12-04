@@ -2377,7 +2377,15 @@ mod tests {
             .sync_group_chat_overviews("work", &[overview(GROUP, "Family")], 1)
             .unwrap();
         let hits = archive
-            .search_chat_messages("plain", None, None, None, 10, 0)
+            .search_chat_messages(
+                "plain",
+                None,
+                None,
+                None,
+                crate::archive::MessageSearchSort::Relevance,
+                10,
+                0,
+            )
             .unwrap()
             .hits;
         assert_eq!(hits.len(), 1);

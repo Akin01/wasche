@@ -7,8 +7,8 @@ use std::sync::Arc;
 
 use crate::account::AccountManager;
 use crate::archive::{
-    ChatKind, ContactGroup, ContactImportEntry, InvalidPhoneEntry, MessageAround, NewRecipient,
-    SNIPPET_MATCH_END, SNIPPET_MATCH_START,
+    ChatKind, ContactGroup, ContactImportEntry, InvalidPhoneEntry, MessageAround,
+    MessageSearchSort, NewRecipient, SNIPPET_MATCH_END, SNIPPET_MATCH_START,
 };
 use crate::import::{ColumnOverrides, ParsedSheet};
 use crate::pacing::normalize_phone_number;
@@ -872,6 +872,11 @@ pub struct SearchMessagesParams {
     )]
     #[serde(default)]
     pub chat: Option<String>,
+    #[schemars(
+        description = "Optional hit order: 'relevance' (default) for best match first, 'recent' for newest message first"
+    )]
+    #[serde(default)]
+    pub sort: Option<String>,
     #[schemars(description = "Optional page size, 1-100 (default 30)")]
     #[serde(default)]
     pub limit: Option<usize>,
@@ -3021,13 +3026,23 @@ impl WascheMcpServer {
     }
 
     #[tool(
-        description = "Search the stored messages of the WhatsApp chats (group and personal) by text, best match first. Every word must match the start of a word in the message text or file name, accents ignored. Returns `hits`, each with `account_id`, `chat_jid`, `chat_kind`, `chat_title` (group subject or contact name), `message_id`, `row_id`, `timestamp_ms`, `from_me`, `sender_name` and `snippet`: the text around the match, matched words in **bold**, `…` where text was cut. `has_more` is true when more hits follow (page with `offset`). To read a hit in context, call whatsapp_get_chat_messages with `chat` = chat_jid and `around_message_id` = message_id."
+        description = "Search the stored messages of the WhatsApp chats (group and personal) by text, best match first, or newest first with sort = 'recent'. Every word must match the start of a word in the message text or file name, accents ignored. Returns `hits`, each with `account_id`, `chat_jid`, `chat_kind`, `chat_title` (group subject or contact name), `message_id`, `row_id`, `timestamp_ms`, `from_me`, `sender_name` and `snippet`: the text around the match, matched words in **bold**, `…` where text was cut. `has_more` is true when more hits follow (page with `offset`). To read a hit in context, call whatsapp_get_chat_messages with `chat` = chat_jid and `around_message_id` = message_id."
     )]
     pub async fn whatsapp_search_messages(
         &self,
         Parameters(params): Parameters<SearchMessagesParams>,
     ) -> Result<String, String> {
         let kind = parse_chat_kind(params.kind.as_deref())?;
+        let sort = match params
+            .sort
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            None => MessageSearchSort::default(),
+            Some(raw) => MessageSearchSort::parse(raw)
+                .ok_or_else(|| "sort must be 'relevance' or 'recent'".to_string())?,
+        };
         let limit = params.limit.unwrap_or(30).clamp(1, 100);
         let offset = params.offset.unwrap_or(0);
         let (account_id, chat) = match params.chat.as_deref().map(str::trim) {
@@ -3063,6 +3078,9 @@ impl WascheMcpServer {
             if let Some(chat) = &chat {
                 path.push_str(&format!("&jid={}", crate::web::percent_encode_str(chat)));
             }
+            if sort == MessageSearchSort::Recent {
+                path.push_str("&sort=recent");
+            }
             serde_json::from_str(&self.bridge_get(&path)?).map_err(|e| e.to_string())?
         } else {
             let page = self
@@ -3075,6 +3093,7 @@ impl WascheMcpServer {
                     account_id.as_deref(),
                     kind,
                     chat.as_deref(),
+                    sort,
                     limit,
                     offset,
                 )

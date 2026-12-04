@@ -59,12 +59,32 @@ pub struct MessageSearchHit {
     pub snippet: String,
 }
 
-/// One page of search hits, best match first.
+/// One page of search hits, in the order the search asked for.
 #[derive(Clone, Debug, Serialize, PartialEq, Eq)]
 pub struct MessageSearchPage {
     pub hits: Vec<MessageSearchHit>,
     /// More hits follow this page.
     pub has_more: bool,
+}
+
+/// The order of search hits.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum MessageSearchSort {
+    /// Best match (bm25) first, newest first among equal matches.
+    #[default]
+    Relevance,
+    /// Newest message first.
+    Recent,
+}
+
+impl MessageSearchSort {
+    pub fn parse(raw: &str) -> Option<Self> {
+        match raw.trim() {
+            "relevance" => Some(Self::Relevance),
+            "recent" => Some(Self::Recent),
+            _ => None,
+        }
+    }
 }
 
 /// The FTS5 query for what the user typed: each word a quoted prefix term, all of them
@@ -80,16 +100,17 @@ fn fts_query(input: &str) -> Option<String> {
 }
 
 impl Archive {
-    /// Messages matching `query` in the chats the chat lists show, best match (bm25) first,
-    /// newest first among equal matches. `account_id`, `kind` and `chat_jid` narrow the search.
-    /// A query shorter than 2 characters, or without a letter or digit, is
-    /// [`ArchiveError::Invalid`].
+    /// Messages matching `query` in the chats the chat lists show, in `sort` order.
+    /// `account_id`, `kind` and `chat_jid` narrow the search. A query shorter than 2
+    /// characters, or without a letter or digit, is [`ArchiveError::Invalid`].
+    #[allow(clippy::too_many_arguments)]
     pub fn search_chat_messages(
         &self,
         query: &str,
         account_id: Option<&str>,
         kind: Option<ChatKind>,
         chat_jid: Option<&str>,
+        sort: MessageSearchSort,
         limit: usize,
         offset: usize,
     ) -> Result<MessageSearchPage> {
@@ -107,6 +128,19 @@ impl Archive {
         };
         let conn = self.conn.lock().unwrap();
         // The inner query ranks and cuts the page; names are looked up for that page only.
+        // Newest-first skips bm25: the rank is only needed to order by relevance.
+        let (score, inner_order, outer_order) = match sort {
+            MessageSearchSort::Relevance => (
+                "bm25(chat_messages_fts)",
+                "score, m.timestamp_ms DESC, m.id DESC",
+                "h.score, h.timestamp_ms DESC, h.id DESC",
+            ),
+            MessageSearchSort::Recent => (
+                "0",
+                "m.timestamp_ms DESC, m.id DESC",
+                "h.timestamp_ms DESC, h.id DESC",
+            ),
+        };
         let sql = format!(
             "SELECT h.account_id, h.chat_jid, h.is_group, h.subject,
                 COALESCE({full_name}, {first_name}, {chat_name}, {push_name}),
@@ -114,7 +148,7 @@ impl Archive {
              FROM (
                 SELECT m.id, m.account_id, m.chat_jid, m.message_id, m.timestamp_ms, m.from_me,
                     m.sender_jid, m.push_name, g.jid IS NOT NULL AS is_group, g.subject,
-                    p.display_name, bm25(chat_messages_fts) AS score
+                    p.display_name, {score} AS score
                 FROM chat_messages_fts
                 JOIN chat_messages m ON m.id = chat_messages_fts.rowid
                 LEFT JOIN wa_group_chats g ON g.account_id = m.account_id AND g.jid = m.chat_jid
@@ -125,12 +159,12 @@ impl Archive {
                   AND (?2 IS NULL OR m.account_id = ?2)
                   AND (?3 IS NULL OR (g.jid IS NOT NULL) = ?3)
                   AND (?4 IS NULL OR m.chat_jid = ?4)
-                ORDER BY score, m.timestamp_ms DESC, m.id DESC
+                ORDER BY {inner_order}
                 LIMIT ?5 OFFSET ?6
              ) h
              LEFT JOIN contacts pc ON NOT h.is_group AND pc.id = h.chat_jid
              LEFT JOIN contacts c ON c.id = h.sender_jid
-             ORDER BY h.score, h.timestamp_ms DESC, h.id DESC",
+             ORDER BY {outer_order}",
             full_name = shown_name_sql("pc.full_name"),
             first_name = shown_name_sql("pc.first_name"),
             chat_name = shown_name_sql("h.display_name"),
@@ -258,7 +292,7 @@ mod tests {
 
     fn found(archive: &Archive, query: &str) -> Vec<String> {
         archive
-            .search_chat_messages(query, None, None, None, 50, 0)
+            .search_chat_messages(query, None, None, None, MessageSearchSort::Relevance, 50, 0)
             .unwrap()
             .hits
             .into_iter()
@@ -293,7 +327,15 @@ mod tests {
         assert!(found(&archive, "meet nothing").is_empty());
 
         let page = archive
-            .search_chat_messages("meet tom", None, None, None, 10, 0)
+            .search_chat_messages(
+                "meet tom",
+                None,
+                None,
+                None,
+                MessageSearchSort::Relevance,
+                10,
+                0,
+            )
             .unwrap();
         assert!(!page.has_more);
         let hit = &page.hits[0];
@@ -315,7 +357,7 @@ mod tests {
         assert_eq!(row.map(|m| m.id), Some(hit.row_id));
 
         let personal = archive
-            .search_chat_messages("see", None, None, None, 10, 0)
+            .search_chat_messages("see", None, None, None, MessageSearchSort::Relevance, 10, 0)
             .unwrap();
         assert_eq!(personal.hits[0].chat_kind, ChatKind::Personal);
         assert_eq!(personal.hits[0].chat_title.as_deref(), Some("Budi"));
@@ -358,7 +400,15 @@ mod tests {
         ] {
             assert!(
                 archive
-                    .search_chat_messages(query, None, None, None, 10, 0)
+                    .search_chat_messages(
+                        query,
+                        None,
+                        None,
+                        None,
+                        MessageSearchSort::Relevance,
+                        10,
+                        0
+                    )
                     .is_ok(),
                 "{query}"
             );
@@ -369,7 +419,7 @@ mod tests {
 
         for query in ["", "a", "  b  ", "-- **", "\"\""] {
             let err = archive
-                .search_chat_messages(query, None, None, None, 10, 0)
+                .search_chat_messages(query, None, None, None, MessageSearchSort::Relevance, 10, 0)
                 .unwrap_err();
             assert!(
                 matches!(
@@ -415,7 +465,15 @@ mod tests {
 
         let search = |account, kind, chat, limit, offset| -> (Vec<String>, bool) {
             let page = archive
-                .search_chat_messages("invoice", account, kind, chat, limit, offset)
+                .search_chat_messages(
+                    "invoice",
+                    account,
+                    kind,
+                    chat,
+                    MessageSearchSort::Relevance,
+                    limit,
+                    offset,
+                )
                 .unwrap();
             (
                 page.hits.into_iter().map(|h| h.message_id).collect(),
@@ -461,6 +519,80 @@ mod tests {
     }
 
     #[test]
+    fn test_search_sorts_by_relevance_or_recency() {
+        let archive = archive_with_chats();
+        archive
+            .insert_chat_messages(
+                "work",
+                &[
+                    message(GROUP, "best", 1_000, "invoice invoice"),
+                    message(
+                        GROUP,
+                        "mid",
+                        2_000,
+                        "the invoice for the march order is here",
+                    ),
+                    message(
+                        GROUP,
+                        "new",
+                        3_000,
+                        "invoice sent today with a note on delivery",
+                    ),
+                    // Same time as `new`, stored after it.
+                    message(BUDI, "tie", 3_000, "a copy of the invoice for the shop"),
+                ],
+            )
+            .unwrap();
+        let search = |sort, limit, offset| -> (Vec<String>, bool) {
+            let page = archive
+                .search_chat_messages("invoice", None, None, None, sort, limit, offset)
+                .unwrap();
+            (
+                page.hits.into_iter().map(|h| h.message_id).collect(),
+                page.has_more,
+            )
+        };
+
+        assert_eq!(search(MessageSearchSort::Relevance, 10, 0).0[0], "best");
+        assert_eq!(
+            search(MessageSearchSort::Recent, 10, 0).0,
+            ["tie", "new", "mid", "best"]
+        );
+        assert_eq!(
+            search(MessageSearchSort::Recent, 2, 0),
+            (vec!["tie".into(), "new".into()], true)
+        );
+        assert_eq!(
+            search(MessageSearchSort::Recent, 2, 2),
+            (vec!["mid".into(), "best".into()], false)
+        );
+        let in_chat = archive
+            .search_chat_messages(
+                "invoice",
+                Some("work"),
+                None,
+                Some(GROUP),
+                MessageSearchSort::Recent,
+                10,
+                0,
+            )
+            .unwrap();
+        let ids: Vec<_> = in_chat.hits.iter().map(|h| h.message_id.as_str()).collect();
+        assert_eq!(ids, ["new", "mid", "best"]);
+        assert!(in_chat.hits[0].snippet.contains("\u{2}invoice\u{3}"));
+
+        assert_eq!(
+            MessageSearchSort::parse(" recent "),
+            Some(MessageSearchSort::Recent)
+        );
+        assert_eq!(
+            MessageSearchSort::parse("relevance"),
+            Some(MessageSearchSort::Relevance)
+        );
+        assert_eq!(MessageSearchSort::parse("oldest"), None);
+    }
+
+    #[test]
     fn test_snippets_mark_matches_and_cuts() {
         let archive = archive_with_chats();
         let words: Vec<String> = (1..=40).map(|i| format!("word{i}")).collect();
@@ -470,7 +602,15 @@ mod tests {
             .insert_chat_messages("work", &[message(GROUP, "long", 1_000, &long.join(" "))])
             .unwrap();
         let hit = archive
-            .search_chat_messages("needle", None, None, None, 10, 0)
+            .search_chat_messages(
+                "needle",
+                None,
+                None,
+                None,
+                MessageSearchSort::Relevance,
+                10,
+                0,
+            )
             .unwrap()
             .hits
             .remove(0);
@@ -491,7 +631,15 @@ mod tests {
         assert!(archive.merge_personal_chat("work", BUDI_LID, BUDI).unwrap());
 
         let hits = archive
-            .search_chat_messages("hello lid", None, None, None, 10, 0)
+            .search_chat_messages(
+                "hello lid",
+                None,
+                None,
+                None,
+                MessageSearchSort::Relevance,
+                10,
+                0,
+            )
             .unwrap()
             .hits;
         assert_eq!(hits.len(), 1);
