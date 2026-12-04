@@ -10,6 +10,7 @@ use super::Archive;
 use super::group_chats::{
     ChatMessageRow, GroupChat, GroupChatDetail, insert_messages, phone_from_jid, shown_name_sql,
 };
+use super::media_children;
 use super::read_state::{self, HistoryReadState};
 
 /// A personal chat as listed in the tree.
@@ -220,9 +221,10 @@ impl Archive {
 
     /// Moves the LID chat `lid_jid` into the phone-number chat `pn_jid` of the same person, in
     /// one transaction: its messages (a message stored under both keeps the phone-number copy)
-    /// and their receipts, the LID as sender or quoted sender of those messages, and its list
-    /// row (name, newest message, read state and history request state fill what the
-    /// phone-number row lacks). `false` when no LID chat is stored.
+    /// with their receipts and second messages (HD files, motion videos), the LID as sender or
+    /// quoted sender of those messages, and its list row (name, newest message, read state and
+    /// history request state fill what the phone-number row lacks). `false` when no LID chat
+    /// is stored.
     pub fn merge_personal_chat(
         &self,
         account_id: &str,
@@ -247,9 +249,29 @@ impl Archive {
             "UPDATE OR IGNORE chat_messages SET chat_jid = ?3 WHERE account_id = ?1 AND chat_jid = ?2",
             params![account_id, lid_jid, pn_jid],
         )?;
-        // What is left are copies of messages already stored under the phone number.
+        // What is left are copies of messages already stored under the phone number; their
+        // second messages go to those.
+        tx.execute(
+            "INSERT OR IGNORE INTO chat_message_children (message_id, association, child_id, raw)
+             SELECT p.id, ch.association, ch.child_id, ch.raw
+             FROM chat_messages l
+             JOIN chat_message_children ch ON ch.message_id = l.id
+             JOIN chat_messages p ON p.account_id = l.account_id AND p.chat_jid = ?3
+                AND p.message_id = l.message_id
+             WHERE l.account_id = ?1 AND l.chat_jid = ?2",
+            params![account_id, lid_jid, pn_jid],
+        )?;
         tx.execute(
             "DELETE FROM chat_messages WHERE account_id = ?1 AND chat_jid = ?2",
+            params![account_id, lid_jid],
+        )?;
+        tx.execute(
+            "UPDATE OR IGNORE chat_message_pending_children SET chat_jid = ?3
+             WHERE account_id = ?1 AND chat_jid = ?2",
+            params![account_id, lid_jid, pn_jid],
+        )?;
+        tx.execute(
+            "DELETE FROM chat_message_pending_children WHERE account_id = ?1 AND chat_jid = ?2",
             params![account_id, lid_jid],
         )?;
         tx.execute(
@@ -282,6 +304,8 @@ impl Archive {
              WHERE account_id = ?1 AND chat_jid = ?3 AND member_jid = ?2",
             params![account_id, lid_jid, pn_jid],
         )?;
+        // A second message waiting in one chat for a parent stored in the other.
+        media_children::adopt_stored_parents(&tx, account_id, pn_jid)?;
         let keep_pn = |column: &str| {
             format!(
                 "{column} = CASE WHEN wa_personal_chats.history_requested_at IS NULL
@@ -365,6 +389,7 @@ mod tests {
             },
             status: None,
             receipts: Vec::new(),
+            child_of: None,
         }
     }
 

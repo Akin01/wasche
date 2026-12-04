@@ -12,6 +12,7 @@ use tracing::{error, info};
 use crate::account::AccountManager;
 use crate::archive::{ChatKind, MessageAround, MessageSearchSort, chat_kind};
 use crate::sidecar::SidecarHandle;
+use crate::whatsapp::MediaQuality;
 
 /// ffmpeg filter for standard-quality (non-HD) video trims: the short side is capped at
 /// WhatsApp's 480p, keeping the aspect ratio and even dimensions; smaller videos are untouched.
@@ -2840,7 +2841,7 @@ type ApiResponse = (&'static str, &'static str, Vec<u8>);
 impl WebDashboard {
     /// `/api/chats[/search | /:account_id/:jid[/messages[/:message_id/(media|preview|receipts)]
     /// | /history/sync | /read | /unread | /avatar | /avatar-image]]` for group (`…@g.us`) and
-    /// personal chats.
+    /// personal chats. `media?quality=sd` serves the standard file of a photo or video sent in HD.
     async fn route_chats(
         &self,
         method: &str,
@@ -2910,9 +2911,20 @@ impl WebDashboard {
                     .unwrap_or_else(|| error_response("500 Internal Server Error", &e.to_string())),
             },
             ("GET", ["messages", message_id, kind @ ("media" | "preview")]) => {
+                // `quality=sd`: the standard file of a photo or video sent in HD.
+                let quality = match query_param(uri, &["quality"]).as_deref().map(str::trim) {
+                    None | Some("" | "hd") => MediaQuality::Hd,
+                    Some("sd") => MediaQuality::Sd,
+                    Some(_) => {
+                        return error_response(
+                            "400 Bad Request",
+                            "Invalid quality (expected hd or sd)",
+                        );
+                    }
+                };
                 match self
                     .account_manager
-                    .chat_media(account_id, jid, message_id, *kind == "preview")
+                    .chat_media(account_id, jid, message_id, *kind == "preview", quality)
                     .await
                 {
                     Ok((bytes, mime)) => ("200 OK", static_mime(&mime), bytes),
@@ -4055,6 +4067,7 @@ mod tests {
             origin: MessageOrigin::Live,
             status: None,
             receipts: Vec::new(),
+            child_of: None,
         };
         archive
             .insert_chat_messages(
@@ -4085,6 +4098,14 @@ mod tests {
         assert_eq!(other["total"], 0);
 
         let base = format!("/api/chats/work/{}", percent_encode_str(jid));
+        let (status, _) = call(
+            &web,
+            "GET",
+            &format!("{base}/messages/m2/media?quality=4k"),
+            None,
+        )
+        .await;
+        assert_eq!(status, "400 Bad Request");
         let (status, detail) = call(&web, "GET", &base, None).await;
         assert_eq!(status, "200 OK", "{detail}");
         assert_eq!(detail["jid"], jid);
@@ -4364,6 +4385,7 @@ mod tests {
             origin,
             status: (origin == MessageOrigin::Sent).then_some(MessageStatus::Sent),
             receipts: Vec::new(),
+            child_of: None,
         };
         archive
             .insert_chat_messages(

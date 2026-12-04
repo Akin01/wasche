@@ -13,7 +13,7 @@ use crate::archive::{
     PersonalChatDetail, chat_kind,
 };
 use crate::whatsapp::{
-    ChatError, ChatReadOutcome, ConnectionStatus, WhatsAppEngine, chat_jid_from_input,
+    ChatError, ChatReadOutcome, ConnectionStatus, MediaQuality, WhatsAppEngine, chat_jid_from_input,
 };
 
 /// Cached group chat metadata younger than this is served without asking WhatsApp.
@@ -798,12 +798,13 @@ impl AccountManager {
         jid: &str,
         message_id: &str,
         preview: bool,
+        quality: MediaQuality,
     ) -> Result<(Vec<u8>, String)> {
         let engine = self
             .get_account(Some(account_id))
             .await
             .map_err(|_| ChatError::Offline)?;
-        engine.chat_media(jid, message_id, preview).await
+        engine.chat_media(jid, message_id, preview, quality).await
     }
 
     pub async fn shutdown_all(&self) {

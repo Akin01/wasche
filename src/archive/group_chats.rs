@@ -6,11 +6,13 @@ use anyhow::Result;
 use base64::Engine as _;
 use rusqlite::{OptionalExtension, ToSql, Transaction, params};
 use serde::Serialize;
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use whatsapp_rust::prelude::MessageExt;
 use whatsapp_rust::prelude::wa;
 use whatsapp_rust::waproto::codec;
 
+use super::media_children::{self, ChildOf, HD_FLAG_SQL, HD_JOIN};
 use super::read_state::{
     self, HistoryReadState, MemberReceipt, MessageStatus, RECEIPT_COUNT_COLUMNS, ReceiptCounts,
     group_member_total, now_ms,
@@ -172,6 +174,9 @@ pub struct ChatMessageRow {
     pub status: Option<MessageStatus>,
     /// Receipts of an own message (history syncs carry them).
     pub receipts: Vec<MemberReceipt>,
+    /// Set on the second message of an HD photo or video (or a motion photo's video): it is
+    /// stored with the message it names instead of as a row.
+    pub child_of: Option<ChildOf>,
 }
 
 /// A group chat as listed in the tree.
@@ -260,6 +265,8 @@ pub struct ChatMessage {
     pub status: Option<MessageStatus>,
     /// How many members got, read and played an own message of a group chat.
     pub receipts: Option<ReceiptCounts>,
+    /// A photo or video sent in HD: its `media` is the HD file.
+    pub hd: bool,
 }
 
 /// A text message's link preview, read from its stored protobuf.
@@ -278,12 +285,25 @@ pub struct LinkPreview {
 /// What the media endpoints need to fetch a stored message's attachment or preview.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct StoredMedia {
+    /// The stored message's WhatsApp id.
+    pub message_id: String,
     pub kind: String,
     pub mime_type: Option<String>,
     pub thumbnail: Option<Vec<u8>>,
     pub raw: Option<Vec<u8>>,
     pub sender_jid: Option<String>,
     pub from_me: bool,
+    /// The HD file of a photo or video sent in HD.
+    pub hd: Option<HdMedia>,
+}
+
+/// The second message carrying the HD file of a stored photo or video.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HdMedia {
+    /// Its WhatsApp message id, which a re-upload request names.
+    pub message_id: String,
+    /// Its encoded `wa::Message`.
+    pub raw: Vec<u8>,
 }
 
 fn jpeg_data_url(bytes: &[u8]) -> String {
@@ -574,7 +594,8 @@ pub struct ChatMessagePage {
     pub now_ms: i64,
 }
 
-/// Stored messages of a chat whose status or receipts changed since a poll, in row order.
+/// Stored messages of a chat whose status, receipts or HD file changed since a poll, in row
+/// order.
 #[derive(Clone, Debug, Serialize, PartialEq, Eq)]
 pub struct ChatMessageChanges {
     pub messages: Vec<ChatMessage>,
@@ -745,6 +766,12 @@ const BETWEEN: &str = "AND m.timestamp_ms > ?3 AND m.timestamp_ms < ?4";
 const SAME_TIME_OLDER: &str = "AND m.timestamp_ms = ?3 AND m.id < ?4";
 const SAME_TIME_NEWER: &str = "AND m.timestamp_ms = ?3 AND m.id > ?4";
 
+/// The row `m` of chat `?1`/`?2` that is message `?3`, or that message `?3` is the second
+/// message of.
+const MESSAGE_OR_PARENT: &str = "m.account_id = ?1 AND m.chat_jid = ?2 AND m.id IN (
+    SELECT id FROM chat_messages WHERE account_id = ?1 AND chat_jid = ?2 AND message_id = ?3
+    UNION ALL SELECT message_id FROM chat_message_children WHERE child_id = ?3)";
+
 /// The stored messages of one chat. Every read walks `idx_chat_messages_page`, in either
 /// direction, so none needs a sort step.
 struct ChatRows<'a> {
@@ -765,7 +792,8 @@ fn message_sql(filter: &str, order: &str, limit_index: usize) -> String {
         "SELECT m.id, m.message_id, m.sender_jid, m.push_name, m.from_me, m.timestamp_ms,
             m.kind, m.body, m.file_name, m.mime_type, m.thumbnail, m.quoted_id,
             m.quoted_sender, m.quoted_body, m.origin, {sender_name}, {quoted_name}, r.raw,
-            m.status, {RECEIPT_COUNT_COLUMNS}
+            m.status, {RECEIPT_COUNT_COLUMNS},
+            CASE WHEN m.kind IN ('image', 'video') THEN {HD_FLAG_SQL} ELSE 0 END
          FROM chat_messages m
          LEFT JOIN contacts c ON c.id = m.sender_jid
          LEFT JOIN contacts q ON q.id = m.quoted_sender
@@ -907,7 +935,7 @@ impl ChatRows<'_> {
         })
     }
 
-    /// Up to [`CHANGES_LIMIT`] messages whose status or receipts changed at or after
+    /// Up to [`CHANGES_LIMIT`] messages whose status, receipts or HD file changed at or after
     /// `since_ms`, in row order.
     fn changed_since(&self, since_ms: i64) -> Result<ChatMessageChanges> {
         let messages = self
@@ -974,12 +1002,14 @@ fn map_chat_message(
             .and_then(link_preview),
         status,
         receipts,
+        hd: r.get(22)?,
     })
 }
 
 /// Stores chat messages (a message already stored keeps its row) and their read state: the
 /// status and receipts own messages carry (raising those of stored copies), and the read point
-/// of chats this number wrote in, which a reply reads up to. Returns how many rows were new.
+/// of chats this number wrote in, which a reply reads up to. Second messages of HD photos and
+/// videos and of motion photos go with the message they name. Returns how many rows were new.
 pub(super) fn insert_messages(
     tx: &Transaction,
     account_id: &str,
@@ -999,8 +1029,18 @@ pub(super) fn insert_messages(
     let mut inserted = 0;
     // Per chat, the newest message this number wrote live or from here.
     let mut replied: HashMap<&str, i64> = HashMap::new();
-    for r in rows {
+    // Chats whose replies and reactions may name a second message stored with its parent now.
+    let mut requote: HashSet<&str> = HashSet::new();
+    for r in rows.iter().filter(|r| r.child_of.is_none()) {
         let status = r.status.filter(|_| r.from_me);
+        // A reply or reaction naming the second message of an HD photo names the photo.
+        let quoted_id = match r.quoted_id.as_deref() {
+            Some(quoted) => Some(
+                media_children::parent_message_id(tx, account_id, &r.chat_jid, quoted)?
+                    .map_or(Cow::Borrowed(quoted), Cow::Owned),
+            ),
+            None => None,
+        };
         let added = insert.execute(params![
             account_id,
             r.chat_jid,
@@ -1014,16 +1054,22 @@ pub(super) fn insert_messages(
             r.file_name,
             r.mime_type,
             r.thumbnail,
-            r.quoted_id,
+            quoted_id,
             r.quoted_sender,
             r.quoted_body,
             r.origin.as_str(),
             status.map(MessageStatus::code),
         ])?;
-        if added == 1
-            && let Some(raw) = &r.raw
-        {
-            insert_raw.execute(params![tx.last_insert_rowid(), raw])?;
+        if added == 1 {
+            let row = tx.last_insert_rowid();
+            if let Some(raw) = &r.raw {
+                insert_raw.execute(params![row, raw])?;
+            }
+            if matches!(r.kind, "image" | "video")
+                && media_children::adopt_pending(tx, account_id, &r.chat_jid, row, &r.message_id)?
+            {
+                requote.insert(&r.chat_jid);
+            }
         }
         inserted += added;
         if !r.from_me {
@@ -1046,6 +1092,40 @@ pub(super) fn insert_messages(
             *newest = (*newest).max(r.timestamp_ms);
         }
     }
+    // After the rows: a history page lists a second message before the message it names.
+    for r in rows {
+        let (Some(child), Some(raw)) = (&r.child_of, &r.raw) else {
+            continue;
+        };
+        let stored = media_children::store_child(
+            tx,
+            account_id,
+            &r.chat_jid,
+            &r.message_id,
+            child,
+            raw,
+            now,
+        )?;
+        if stored {
+            requote.insert(&r.chat_jid);
+        }
+        // The receipts a history sync gives an own second message count for its parent. Until
+        // the parent is stored they wait under the second message's id, and move with it.
+        if r.from_me && !r.receipts.is_empty() {
+            let id = if stored {
+                &child.parent_id
+            } else {
+                &r.message_id
+            };
+            if read_state::upsert_receipts(tx, account_id, &r.chat_jid, id, &r.receipts)? && stored
+            {
+                read_state::touch_message(tx, account_id, &r.chat_jid, id, now)?;
+            }
+        }
+    }
+    for chat_jid in requote {
+        media_children::requote_chat(tx, account_id, chat_jid)?;
+    }
     touch_personal_chats(tx, account_id, rows)?;
     for (chat_jid, ts) in replied {
         read_state::mark_read_upto(tx, account_id, chat_jid, Some(ts))?;
@@ -1055,6 +1135,7 @@ pub(super) fn insert_messages(
 
 /// Keeps the list rows of the personal chats in `rows` current: creates missing ones, moves
 /// `last_message_ms` forward and names a nameless chat after the newest incoming push name.
+/// Second messages are left out: the message they name stands for them.
 fn touch_personal_chats(tx: &Transaction, account_id: &str, rows: &[ChatMessageRow]) -> Result<()> {
     /// A personal chat's newest message, and its newest incoming message with a push name.
     struct Touched<'a> {
@@ -1064,7 +1145,7 @@ fn touch_personal_chats(tx: &Transaction, account_id: &str, rows: &[ChatMessageR
     let mut chats: HashMap<&str, Touched> = HashMap::new();
     for r in rows
         .iter()
-        .filter(|r| chat_kind(&r.chat_jid) == Some(ChatKind::Personal))
+        .filter(|r| r.child_of.is_none() && chat_kind(&r.chat_jid) == Some(ChatKind::Personal))
     {
         let chat = chats.entry(r.chat_jid.as_str()).or_insert(Touched {
             last_ms: r.timestamp_ms,
@@ -1526,9 +1607,9 @@ impl Archive {
         chat.page(messages, after, before, None)
     }
 
-    /// Stored messages of a chat whose status or receipts changed at or after `since_ms`
-    /// (unix ms), in row order, at most 500: what a poll needs to update the ticks of messages
-    /// it shows. Pass the `now_ms` of the previous answer.
+    /// Stored messages of a chat whose status, receipts or HD file changed at or after
+    /// `since_ms` (unix ms), in row order, at most 500: what a poll needs to update the ticks
+    /// and HD marks of messages it shows. Pass the `now_ms` of the previous answer.
     pub fn list_chat_message_changes(
         &self,
         account_id: &str,
@@ -1542,7 +1623,9 @@ impl Archive {
     /// A page of up to `limit` messages around an anchor, newest first: about half at or
     /// before the anchor and the rest after it, one side filling in where the other runs
     /// short (timestamp groups at either end are completed, as in [`Self::list_chat_messages`]).
-    /// An unknown message id is [`ArchiveError::NotFound`]; an empty chat gives an empty page.
+    /// A message id naming the second message of an HD photo or video anchors on the photo or
+    /// video. An unknown message id is [`ArchiveError::NotFound`]; an empty chat gives an empty
+    /// page.
     pub fn list_chat_messages_around(
         &self,
         account_id: &str,
@@ -1554,10 +1637,9 @@ impl Archive {
         let chat = ChatRows::new(&conn, account_id, chat_jid)?;
         let anchor = match around {
             MessageAround::MessageId(message_id) => Some(
-                conn.prepare_cached(
-                    "SELECT id, timestamp_ms FROM chat_messages
-                     WHERE account_id = ?1 AND chat_jid = ?2 AND message_id = ?3",
-                )?
+                conn.prepare_cached(&format!(
+                    "SELECT m.id, m.timestamp_ms FROM chat_messages m WHERE {MESSAGE_OR_PARENT}"
+                ))?
                 .query_row(params![account_id, chat_jid, message_id], |r| {
                     Ok((r.get(0)?, r.get(1)?))
                 })
@@ -1604,7 +1686,8 @@ impl Archive {
         chat.page(messages, None, None, Some(anchor_id))
     }
 
-    /// A stored message's attachment metadata for the media endpoints.
+    /// A stored message's attachment metadata for the media endpoints. The second message of
+    /// an HD photo or video names the photo or video.
     pub fn chat_message_media(
         &self,
         account_id: &str,
@@ -1613,19 +1696,33 @@ impl Archive {
     ) -> Result<Option<StoredMedia>> {
         let conn = self.conn.lock().unwrap();
         conn.query_row(
-            "SELECT m.kind, m.mime_type, m.thumbnail, r.raw, m.sender_jid, m.from_me
-             FROM chat_messages m
-             LEFT JOIN chat_message_raw r ON r.message_id = m.id
-             WHERE m.account_id = ?1 AND m.chat_jid = ?2 AND m.message_id = ?3",
+            &format!(
+                "SELECT m.kind, m.mime_type, m.thumbnail, r.raw, m.sender_jid, m.from_me,
+                    hd.child_id, hd.raw, m.message_id
+                 FROM chat_messages m
+                 LEFT JOIN chat_message_raw r ON r.message_id = m.id
+                 {HD_JOIN}
+                 WHERE {MESSAGE_OR_PARENT}
+                 LIMIT 1"
+            ),
             params![account_id, chat_jid, message_id],
             |r| {
+                let hd_id: Option<String> = r.get(6)?;
                 Ok(StoredMedia {
+                    message_id: r.get(8)?,
                     kind: r.get(0)?,
                     mime_type: r.get(1)?,
                     thumbnail: r.get(2)?,
                     raw: r.get(3)?,
                     sender_jid: r.get(4)?,
                     from_me: r.get(5)?,
+                    hd: match hd_id {
+                        Some(message_id) => Some(HdMedia {
+                            message_id,
+                            raw: r.get(7)?,
+                        }),
+                        None => None,
+                    },
                 })
             },
         )
@@ -1781,6 +1878,7 @@ mod tests {
             origin,
             status: None,
             receipts: Vec::new(),
+            child_of: None,
         }
     }
 
@@ -2516,9 +2614,11 @@ mod tests {
         conn.execute_batch(crate::archive::SCHEMA).unwrap();
         migrate_chat_messages(&conn).unwrap();
         read_state::migrate(&conn).unwrap();
+        media_children::migrate(&conn).unwrap();
         // Opening the archive again finds nothing left to do.
         migrate_chat_messages(&conn).unwrap();
         read_state::migrate(&conn).unwrap();
+        media_children::migrate(&conn).unwrap();
 
         let names = |sql: &str| -> Vec<String> {
             conn.prepare(sql)

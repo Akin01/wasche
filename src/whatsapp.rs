@@ -34,7 +34,7 @@ use crate::archive::{
     Archive, ChatKind, ChatMessageRow, Contact, GroupChatHistoryInfo, GroupChatMetadata,
     GroupChatOverview, GroupChatParticipantRow, GroupSendBlock, HistoryReadState, LatestMessage,
     MemberReceipt, MessageAnchor, MessageOrigin, MessageStatus, ReceiptKind, StoredMedia,
-    chat_kind, shown_content, shown_message,
+    chat_kind, media_child_of, shown_content, shown_message,
 };
 
 /// Chat failures that callers surface as distinct HTTP statuses / tool errors.
@@ -978,19 +978,24 @@ impl WhatsAppEngine {
     /// Bytes and MIME type of a stored group message's attachment, or with `preview` of its
     /// preview picture: the picture itself for photos and stickers, a frame of a video, or a
     /// link's preview image. The thumbnail embedded in the message is only a tiny placeholder,
-    /// so it is the fallback when the real picture cannot be fetched. Downloads are cached in
-    /// the account folder; expired media opened full size is re-uploaded by the phone.
+    /// so it is the fallback when the real picture cannot be fetched. A photo or video sent in
+    /// HD serves its HD file unless `quality` asks for the standard one; previews always come
+    /// from the standard file, which is smaller. Downloads are cached in the account folder;
+    /// expired media opened full size is re-uploaded by the phone.
     pub async fn chat_media(
         &self,
         chat_jid: &str,
         message_id: &str,
         preview: bool,
+        quality: MediaQuality,
     ) -> Result<(Vec<u8>, String)> {
         let jid = parse_chat_jid(chat_jid)?;
         let stored = self
             .archive
             .chat_message_media(&self.account_id(), &jid.to_string(), message_id)?
             .ok_or_else(|| ChatError::NotFound("The message is not stored".into()))?;
+        // The stored message: `message_id` may name the second message of an HD photo.
+        let message_id = stored.message_id.as_str();
         let message = stored
             .raw
             .as_deref()
@@ -1000,13 +1005,13 @@ impl WhatsAppEngine {
             ChatError::NotFound(format!("This message has no {what}")).into()
         };
         if !preview {
-            let media = base
-                .and_then(StoredMediaRef::attachment)
-                .ok_or_else(|| not_found("attachment"))?;
-            let bytes = self
-                .fetch_media(&jid, message_id, &stored, &media, true)
-                .await?;
-            return Ok((bytes, media.mime));
+            let sources = attachment_sources(&stored, base, quality);
+            let (bytes, source) = first_fetched(&sources, |s| {
+                self.fetch_media(&jid, &s.message_id, &stored, &s.media, s.reupload)
+            })
+            .await?
+            .ok_or_else(|| not_found("attachment"))?;
+            return Ok((bytes, source.media.mime.clone()));
         }
         let picture = match stored.kind.as_str() {
             "image" | "sticker" => match base.and_then(StoredMediaRef::attachment) {
@@ -1915,6 +1920,7 @@ impl MessageEnvelope {
             origin: self.origin,
             status: self.status,
             receipts: Vec::new(),
+            child_of: None,
         }
     }
 }
@@ -1923,8 +1929,9 @@ impl MessageEnvelope {
 const QUOTED_BODY_MAX_CHARS: usize = 200;
 
 /// Maps a message to a chat-message row: kind, text or caption, file name, MIME type,
-/// embedded JPEG thumbnail, quoted reply and the encoded message. `None` for messages a chat
-/// does not show (protocol messages, bare sender-key distributions).
+/// embedded JPEG thumbnail, quoted reply, the message it completes (the second message of an HD
+/// photo or video, or a motion photo's video) and the encoded message. `None` for messages a
+/// chat does not show (protocol messages, bare sender-key distributions).
 fn message_to_row(
     message: &wa::Message,
     envelope: MessageEnvelope,
@@ -1952,8 +1959,84 @@ fn message_to_row(
                 .map(|text| truncate_chars(&text, QUOTED_BODY_MAX_CHARS))
         });
     }
+    row.child_of = media_child_of(message);
     row.raw = Some(codec::message_to_vec(message));
     Some(row)
+}
+
+/// Which file of a photo or video sent in HD a full-size media request serves.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum MediaQuality {
+    /// The HD file, or the standard one when the message has no HD file or WhatsApp no longer
+    /// serves it.
+    #[default]
+    Hd,
+    /// The standard file.
+    Sd,
+}
+
+/// One file a full-size media request can serve.
+struct AttachmentSource {
+    /// The message the file belongs to (cache name and re-upload requests).
+    message_id: String,
+    media: StoredMediaRef,
+    /// Ask the phone to upload the file again when WhatsApp no longer serves it.
+    reupload: bool,
+}
+
+/// The files a full-size request for `stored` (whose message unwrapped is `base`) tries, best
+/// first. With an HD file: the HD file, re-uploaded by the phone when expired, then the
+/// standard file from the cache or WhatsApp's servers only (a phone that could not upload the
+/// HD file again would not upload this one either, and asking again doubles the wait).
+/// Otherwise, or with [`MediaQuality::Sd`]: the standard file, re-uploaded when expired.
+fn attachment_sources(
+    stored: &StoredMedia,
+    base: Option<&wa::Message>,
+    quality: MediaQuality,
+) -> Vec<AttachmentSource> {
+    let hd = stored
+        .hd
+        .as_ref()
+        .filter(|_| quality == MediaQuality::Hd)
+        .and_then(|hd| {
+            let message = codec::message_decode(&hd.raw).ok()?;
+            Some(AttachmentSource {
+                message_id: hd.message_id.clone(),
+                media: StoredMediaRef::attachment(shown_message(&message))?,
+                reupload: true,
+            })
+        });
+    let standard = base
+        .and_then(StoredMediaRef::attachment)
+        .map(|media| AttachmentSource {
+            message_id: stored.message_id.clone(),
+            media,
+            reupload: hd.is_none(),
+        });
+    hd.into_iter().chain(standard).collect()
+}
+
+/// The bytes `fetch` gets for the first of `sources` it can, with that source; `None` without
+/// sources. When every one fails, the last failure.
+async fn first_fetched<'a, F, Fut>(
+    sources: &'a [AttachmentSource],
+    mut fetch: F,
+) -> Result<Option<(Vec<u8>, &'a AttachmentSource)>>
+where
+    F: FnMut(&'a AttachmentSource) -> Fut,
+    Fut: Future<Output = Result<Vec<u8>>>,
+{
+    let mut failure = None;
+    for source in sources {
+        match fetch(source).await {
+            Ok(bytes) => return Ok(Some((bytes, source))),
+            Err(e) => {
+                debug!("Media of {} not fetched: {e}", source.message_id);
+                failure = Some(e);
+            }
+        }
+    }
+    failure.map_or(Ok(None), Err)
 }
 
 /// The CDN reference of a stored message's attachment or preview picture.
@@ -3179,6 +3262,164 @@ mod tests {
             .ingest_history_conversation("work", &older, on_demand, &self_jids, &mut resolver)
             .unwrap();
         assert_eq!(unread(&archive, GROUP), (2, false));
+    }
+
+    #[test]
+    fn test_hd_photos_and_videos_show_once_live_and_from_history() {
+        use crate::archive::media_fixtures::{AssociationType, media, second};
+        let dir = tempfile::tempdir().unwrap();
+        let (engine, archive) = engine(dir.path());
+        let self_jids = self_jids();
+        let with = |mut inbound: wa_events::InboundMessage, message: wa::Message| {
+            inbound.message = Arc::new(message);
+            inbound
+        };
+        // Live: the standard photo, then the message with its HD file.
+        engine.store_live_chat_messages(
+            &[with(
+                inbound("P", BUDI, BUDI, false, None),
+                media(false, "Beach", "/sd"),
+            )],
+            &self_jids,
+        );
+        engine.store_live_chat_messages(
+            &[with(
+                inbound("C", BUDI, BUDI, false, None),
+                second(
+                    media(false, "Beach", "/hd"),
+                    AssociationType::HD_IMAGE_DUAL_UPLOAD,
+                    "P",
+                ),
+            )],
+            &self_jids,
+        );
+        // A history page lists the newer message first: the HD file before its video.
+        let history = |id: &str, secs, message: wa::Message| {
+            let mut info = web_message(GROUP, id, false, secs);
+            info.message = protobuf::MessageField::some(message);
+            info
+        };
+        let group = conversation_of(
+            GROUP,
+            vec![
+                history(
+                    "VC",
+                    1_002,
+                    second(
+                        media(true, "", "/hd-video"),
+                        AssociationType::HD_VIDEO_DUAL_UPLOAD,
+                        "V",
+                    ),
+                ),
+                history("V", 1_000, media(true, "", "/sd-video")),
+            ],
+        );
+        let mut resolver = JidResolver::new(&engine);
+        assert_eq!(
+            engine
+                .ingest_history_conversation("work", &group, 0, &self_jids, &mut resolver)
+                .unwrap(),
+            1
+        );
+
+        let shown = |chat| -> Vec<(String, String, bool)> {
+            archive
+                .list_chat_messages("work", chat, None, None, 50)
+                .unwrap()
+                .messages
+                .into_iter()
+                .map(|m| (m.message_id, m.kind, m.hd))
+                .collect()
+        };
+        assert_eq!(shown(BUDI), [("P".to_string(), "image".to_string(), true)]);
+        assert_eq!(shown(GROUP), [("V".to_string(), "video".to_string(), true)]);
+    }
+
+    #[tokio::test]
+    async fn test_full_size_media_prefers_hd_and_falls_back_to_standard() {
+        use crate::archive::HdMedia;
+        use crate::archive::media_fixtures::{AssociationType, media, second};
+        let sd = media(false, "", "/sd");
+        let hd = second(
+            media(false, "", "/hd"),
+            AssociationType::HD_IMAGE_DUAL_UPLOAD,
+            "P",
+        );
+        let stored = StoredMedia {
+            message_id: "P".to_string(),
+            kind: "image".to_string(),
+            mime_type: Some("image/jpeg".to_string()),
+            thumbnail: None,
+            raw: Some(codec::message_to_vec(&sd)),
+            sender_jid: Some(BUDI.to_string()),
+            from_me: false,
+            hd: Some(HdMedia {
+                message_id: "C".to_string(),
+                raw: codec::message_to_vec(&hd),
+            }),
+        };
+        let plan = |stored: &StoredMedia, quality| -> Vec<(String, String, bool)> {
+            attachment_sources(stored, Some(&sd), quality)
+                .into_iter()
+                .map(|s| (s.message_id, s.media.direct_path, s.reupload))
+                .collect()
+        };
+        let source = |id: &str, path: &str, reupload| (id.to_string(), path.to_string(), reupload);
+        // The HD file first, asking the phone again when it expired; then the standard file,
+        // without asking twice.
+        assert_eq!(
+            plan(&stored, MediaQuality::Hd),
+            [source("C", "/hd", true), source("P", "/sd", false)]
+        );
+        assert_eq!(plan(&stored, MediaQuality::Sd), [source("P", "/sd", true)]);
+        let standard_only = StoredMedia {
+            hd: None,
+            ..stored.clone()
+        };
+        assert_eq!(
+            plan(&standard_only, MediaQuality::Hd),
+            [source("P", "/sd", true)]
+        );
+
+        let sources = attachment_sources(&stored, Some(&sd), MediaQuality::Hd);
+        let path = |s: &AttachmentSource| s.media.direct_path.clone().into_bytes();
+        let (bytes, served) = first_fetched(&sources, |s| async move { Ok(path(s)) })
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            (bytes.as_slice(), served.message_id.as_str()),
+            (&b"/hd"[..], "C")
+        );
+        // WhatsApp no longer serves the HD file: the standard one is served.
+        let (bytes, served) = first_fetched(&sources, |s| async move {
+            if s.message_id == "C" {
+                Err(anyhow!("expired"))
+            } else {
+                Ok(path(s))
+            }
+        })
+        .await
+        .unwrap()
+        .unwrap();
+        assert_eq!(
+            (bytes.as_slice(), served.message_id.as_str()),
+            (&b"/sd"[..], "P")
+        );
+        // Neither can be fetched: the standard file's failure is reported.
+        let failure = first_fetched(&sources, |s| async move {
+            Err::<Vec<u8>, _>(anyhow!("{} failed", s.message_id))
+        })
+        .await
+        .err()
+        .unwrap();
+        assert_eq!(failure.to_string(), "P failed");
+        assert!(
+            first_fetched(&[], |_| async { Ok(Vec::new()) })
+                .await
+                .unwrap()
+                .is_none()
+        );
     }
 
     #[test]

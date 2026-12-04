@@ -260,6 +260,7 @@ mod tests {
             origin: MessageOrigin::Live,
             status: None,
             receipts: Vec::new(),
+            child_of: None,
         }
     }
 

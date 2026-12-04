@@ -8,6 +8,7 @@ use serde::Serialize;
 
 use super::Archive;
 use super::group_chats::{ChatKind, chat_kind, chat_table, contact_name, phone_from_jid};
+use super::media_children::parent_message_id;
 
 /// Where one of this number's own messages got to. A status only moves forward: `pending` <
 /// `sent` < `delivered` < `read` < `played`. `error` ranks below them all: any later progress
@@ -422,7 +423,8 @@ pub(super) fn apply_history_read_state(
 
 impl Archive {
     /// Records `kind` receipts of `member_jid` for own messages of a chat, stored or not yet (a
-    /// receipt can arrive before its message). Returns how many were new.
+    /// receipt can arrive before its message). A receipt for the second message of an HD photo
+    /// or video counts for the photo or video. Returns how many were new.
     pub fn apply_member_receipts(
         &self,
         account_id: &str,
@@ -438,6 +440,8 @@ impl Archive {
         let receipt = [MemberReceipt::new(member_jid.to_string(), kind, at_ms)];
         let mut changed = 0;
         for id in message_ids {
+            let parent = parent_message_id(&tx, account_id, chat_jid, id)?;
+            let id = parent.as_deref().unwrap_or(id);
             if upsert_receipts(&tx, account_id, chat_jid, id, &receipt)? {
                 touch_message(&tx, account_id, chat_jid, id, now)?;
                 changed += 1;
@@ -484,8 +488,12 @@ impl Archive {
         )?;
         let mut newest = None;
         for id in message_ids {
+            let parent = parent_message_id(&conn, account_id, chat_jid, id)?;
             let ts: Option<i64> = timestamp
-                .query_row(params![account_id, chat_jid, id], |r| r.get(0))
+                .query_row(
+                    params![account_id, chat_jid, parent.as_deref().unwrap_or(id)],
+                    |r| r.get(0),
+                )
                 .optional()?;
             newest = newest.max(ts);
         }
@@ -555,17 +563,24 @@ impl Archive {
         .map_err(Into::into)
     }
 
-    /// The unread incoming messages of a chat, oldest first.
+    /// The unread incoming messages of a chat, oldest first. The second message of an HD photo
+    /// or video (or a motion photo) follows the message it completes: it was delivered as a
+    /// message of its own, so it is read with it.
     pub fn unread_messages(&self, account_id: &str, chat_jid: &str) -> Result<Vec<UnreadMessage>> {
         let conn = self.conn.lock().unwrap();
         let messages = conn
             .prepare_cached(&format!(
-                "SELECT m.message_id, m.sender_jid, m.timestamp_ms
-                 FROM {} k JOIN chat_messages m
-                    ON m.account_id = k.account_id AND m.chat_jid = k.jid
-                 WHERE k.account_id = ?1 AND k.jid = ?2
-                   AND m.timestamp_ms > COALESCE(k.read_upto_ms, -1) AND {}
-                 ORDER BY m.timestamp_ms, m.id",
+                "WITH unread AS (
+                    SELECT m.id, m.message_id, m.sender_jid, m.timestamp_ms
+                    FROM {} k JOIN chat_messages m
+                       ON m.account_id = k.account_id AND m.chat_jid = k.jid
+                    WHERE k.account_id = ?1 AND k.jid = ?2
+                      AND m.timestamp_ms > COALESCE(k.read_upto_ms, -1) AND {})
+                 SELECT message_id, sender_jid, timestamp_ms, id, 0 FROM unread
+                 UNION ALL
+                 SELECT ch.child_id, u.sender_jid, u.timestamp_ms, u.id, 1
+                 FROM unread u JOIN chat_message_children ch ON ch.message_id = u.id
+                 ORDER BY 3, 4, 5",
                 chat_table(chat_jid),
                 unread_message_filter!(),
             ))?
@@ -695,6 +710,7 @@ mod tests {
             },
             status: from_me.then_some(MessageStatus::Pending),
             receipts: Vec::new(),
+            child_of: None,
         }
     }
 

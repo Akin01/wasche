@@ -22,6 +22,7 @@ macro_rules! unread_message_filter {
 }
 
 mod group_chats;
+mod media_children;
 mod message_search;
 mod personal_chats;
 mod read_state;
@@ -29,9 +30,13 @@ mod read_state;
 pub use group_chats::{
     ChatHistorySync, ChatKind, ChatMessage, ChatMessageChanges, ChatMessagePage, ChatMessageRow,
     GroupChat, GroupChatDetail, GroupChatHistoryInfo, GroupChatMetadata, GroupChatOverview,
-    GroupChatParticipant, GroupChatParticipantRow, GroupSendBlock, MessageAnchor, MessageAround,
-    MessageOrigin, ShownContent, StoredMedia, chat_kind, shown_content, shown_message,
+    GroupChatParticipant, GroupChatParticipantRow, GroupSendBlock, HdMedia, MessageAnchor,
+    MessageAround, MessageOrigin, ShownContent, StoredMedia, chat_kind, shown_content,
+    shown_message,
 };
+#[cfg(test)]
+pub(crate) use media_children::fixtures as media_fixtures;
+pub use media_children::{ChildOf, MediaAssociation, media_child_of};
 pub use message_search::{
     MessageSearchHit, MessageSearchPage, MessageSearchSort, SNIPPET_MATCH_END, SNIPPET_MATCH_START,
 };
@@ -222,7 +227,7 @@ CREATE TABLE IF NOT EXISTS chat_messages (
     quoted_body   TEXT,
     origin        TEXT NOT NULL CHECK (origin IN ('live','history','sent')),
     status        INTEGER, -- own messages: see read_state::MessageStatus; NULL when unknown
-    status_ms     INTEGER, -- when the status or the receipts of this message last changed
+    status_ms     INTEGER, -- when the status, the receipts or the HD file of this message last changed
     UNIQUE (account_id, chat_jid, message_id)
 );
 
@@ -565,7 +570,9 @@ impl Archive {
         group_chats::migrate_chat_messages(&connection)?;
         read_state::migrate(&connection)?;
         group_chats::reclassify_other_chat_messages(&connection)?;
+        media_children::migrate(&connection)?;
         read_state::prune_receipts(&connection)?;
+        media_children::prune_pending(&connection)?;
 
         let _ = connection.execute(
             "ALTER TABLE broadcast_campaigns ADD COLUMN account_id TEXT NOT NULL DEFAULT 'default'",
@@ -673,6 +680,7 @@ impl Archive {
         connection.execute_batch(SCHEMA)?;
         group_chats::migrate_chat_messages(&connection)?;
         read_state::migrate(&connection)?;
+        media_children::migrate(&connection)?;
         Ok(Self {
             conn: Arc::new(Mutex::new(connection)),
         })
@@ -2246,6 +2254,10 @@ impl Archive {
             "DELETE FROM chat_message_receipts WHERE account_id = ?1",
             params![account_id],
         )?;
+        tx.execute(
+            "DELETE FROM chat_message_pending_children WHERE account_id = ?1",
+            params![account_id],
+        )?;
         tx.commit()?;
         Ok(())
     }
@@ -2287,6 +2299,11 @@ impl Archive {
 
         tx.execute(
             "UPDATE chat_message_receipts SET account_id = ?1 WHERE account_id = ?2",
+            params![new_id, old_id],
+        )?;
+
+        tx.execute(
+            "UPDATE chat_message_pending_children SET account_id = ?1 WHERE account_id = ?2",
             params![new_id, old_id],
         )?;
 
