@@ -14,6 +14,7 @@ import {
   Plus
 } from 'lucide-solid';
 import { MaskedPhone } from './MaskedPhone';
+import FullHistorySyncPanel from './FullHistorySyncPanel';
 
 export default function DevicesView() {
   return (
@@ -108,6 +109,11 @@ export default function DevicesView() {
                     {getAccountStatusState(acc.status)}
                   </span>
                 </div>
+
+                <FullHistorySyncPanel
+                  accountId={acc.account_id}
+                  connected={getAccountStatusState(acc.status) === 'Connected'}
+                />
 
                 {/* Primary Action Buttons */}
                 <div class="flex flex-wrap gap-2 pt-1">

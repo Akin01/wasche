@@ -3,6 +3,7 @@ import { phoneText } from './MaskedPhone';
 import { sendBlockMessage } from './chats/format';
 import type {
   Account,
+  FullHistorySync,
   Campaign,
   CampaignDetails,
   Chat,
@@ -1332,6 +1333,32 @@ export async function sendDirectMessage(
     const msg = e instanceof Error ? e.message : String(e);
     showToast(`Could not send the message: ${msg}`, 'error');
   }
+}
+
+const fullSyncApi = (accountId: string) =>
+  `/api/accounts/${encodeURIComponent(accountId)}/history/full-sync`;
+
+/** The account's latest full history sync request; `null` when there is none. */
+export async function fetchFullHistorySync(accountId: string): Promise<FullHistorySync | null> {
+  const res = await fetch(fullSyncApi(accountId));
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+  return data.request ?? null;
+}
+
+/** Asks the account's phone for the history of every chat over the last `days` days. */
+export async function requestFullHistorySync(
+  accountId: string,
+  days: number
+): Promise<FullHistorySync> {
+  const res = await fetch(fullSyncApi(accountId), {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ days })
+  });
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+  return data.request;
 }
 
 export async function syncContacts() {

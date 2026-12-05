@@ -33,6 +33,7 @@ import {
   chatReadBusy,
   firstUnreadMessage,
   markChatRead,
+  switchView,
   unreadStartKnown
 } from '../store';
 import { getAccountStatusState, type ChatMessage, type LinkPreview } from '../types';
@@ -987,7 +988,7 @@ export default function ChatMessages(props: { session: ChatSession }) {
     }
     switch (s.status) {
       case 'no_anchor':
-        return 'History can be synced once the first new message of this chat is stored.';
+        return 'This chat has no stored message to sync from yet. A full history sync on the Devices page can fill it.';
       case 'offline':
         return `${chat().accountId} is offline. Connect it to sync history from the phone.`;
       case 'timeout':
@@ -1041,9 +1042,16 @@ export default function ChatMessages(props: { session: ChatSession }) {
                     </div>
                     <h3 class="text-sm font-semibold text-text-main">No stored history yet</h3>
                     <p class="text-xs text-text-muted leading-relaxed">
-                      Messages appear here as they arrive. Older messages can be synced from the
-                      phone once the first new one is stored.
+                      Messages appear here as they arrive. To load older ones now, ask the phone for
+                      a full history sync.
                     </p>
+                    <button
+                      type="button"
+                      class="btn-secondary leading-(--text-xs--line-height) mx-auto"
+                      onClick={() => switchView('devices')}
+                    >
+                      Sync full history on Devices
+                    </button>
                   </div>
                 </div>
               }

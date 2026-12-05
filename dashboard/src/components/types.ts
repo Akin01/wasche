@@ -30,6 +30,32 @@ export interface Account {
   phone_number?: string | null;
   push_name?: string | null;
 }
+
+/** A full history sync request to an account's phone and what came of it. */
+export interface FullHistorySync {
+  account_id: string;
+  request_id: string;
+  requested_ms: number;
+  from: number | null;
+  days: number | null;
+  state: 'pending' | 'answered' | 'no_answer';
+  response:
+    | 'success'
+    | 'time_expired'
+    | 'declined'
+    | 'generic_error'
+    | 'not_business'
+    | 'hosted_device_not_connected'
+    | 'hosted_device_login_time_not_set'
+    | 'multi_provider_not_configured'
+    | 'unknown'
+    | null;
+  answered_ms: number | null;
+  messages_received: number;
+  last_received_ms: number | null;
+  /** The state in plain words. */
+  message: string;
+}
 export interface Campaign {
   id: number;
   name: string;
