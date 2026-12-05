@@ -21,6 +21,7 @@ macro_rules! unread_message_filter {
     };
 }
 
+mod full_history_sync;
 mod group_chats;
 mod media_children;
 mod message_changes;
@@ -28,6 +29,9 @@ mod message_search;
 mod personal_chats;
 mod read_state;
 
+pub use full_history_sync::{
+    FULL_SYNC_ANSWER_TIMEOUT_MS, FullHistorySync, FullSyncResponse, FullSyncState,
+};
 pub use group_chats::{
     ChatHistorySync, ChatKind, ChatMessage, ChatMessageChanges, ChatMessagePage, ChatMessageRow,
     GroupChat, GroupChatDetail, GroupChatHistoryInfo, GroupChatMetadata, GroupChatOverview,
@@ -601,6 +605,7 @@ impl Archive {
         read_state::prune_receipts(&connection)?;
         media_children::prune_pending(&connection)?;
         message_changes::prune(&connection)?;
+        full_history_sync::migrate(&connection)?;
 
         let _ = connection.execute(
             "ALTER TABLE broadcast_campaigns ADD COLUMN account_id TEXT NOT NULL DEFAULT 'default'",
@@ -715,6 +720,7 @@ impl Archive {
         message_changes::migrate(&connection)?;
         media_children::migrate(&connection)?;
         message_changes::migrate_history_stubs(&connection)?;
+        full_history_sync::migrate(&connection)?;
         Ok(Self {
             conn: Arc::new(Mutex::new(connection)),
         })
@@ -2391,6 +2397,7 @@ impl Archive {
             "chat_message_pending_changes",
             "chat_message_removals",
             "chat_media_purges",
+            "wa_full_history_syncs",
         ] {
             tx.execute(
                 &format!("DELETE FROM {table} WHERE account_id = ?1"),
@@ -2446,6 +2453,7 @@ impl Archive {
             "chat_message_pending_changes",
             "chat_message_removals",
             "chat_media_purges",
+            "wa_full_history_syncs",
         ] {
             tx.execute(
                 &format!("UPDATE {table} SET account_id = ?1 WHERE account_id = ?2"),

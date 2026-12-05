@@ -9,8 +9,8 @@ use tokio::sync::RwLock;
 use tracing::{error, info, warn};
 
 use crate::archive::{
-    Archive, ChatDetail, ChatKind, ChatListItem, ChatMessage, GroupChatDetail, GroupSendBlock,
-    MessageAnchor, MessageTarget, PersonalChatDetail, chat_kind,
+    Archive, ChatDetail, ChatKind, ChatListItem, ChatMessage, FullHistorySync, GroupChatDetail,
+    GroupSendBlock, MessageAnchor, MessageTarget, PersonalChatDetail, chat_kind,
 };
 use crate::whatsapp::{
     ChatError, ChatReadOutcome, ConnectionStatus, DeleteScope, MediaQuality, MessageDeletion,
@@ -741,6 +741,37 @@ impl AccountManager {
             .await?
             .request_chat_history(jid, count)
             .await
+    }
+
+    /// Asks the account's primary phone for a full history sync (see
+    /// [`WhatsAppEngine::request_full_history_sync`]).
+    pub async fn request_full_history_sync(
+        &self,
+        account_id: &str,
+        from: Option<u64>,
+        days: Option<u32>,
+    ) -> Result<FullHistorySync> {
+        self.chat_engine(account_id)
+            .await?
+            .request_full_history_sync(from, days)
+            .await
+    }
+
+    /// The account's latest full history sync request; readable while it is offline.
+    pub fn latest_full_history_sync(&self, account_id: &str) -> Result<Option<FullHistorySync>> {
+        if !self
+            .archive
+            .get_managed_accounts()?
+            .iter()
+            .any(|a| a == account_id)
+        {
+            return Err(ChatError::NotFound(format!("Account '{account_id}' not found")).into());
+        }
+        let now_ms = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_millis() as i64;
+        self.archive.latest_full_history_sync(account_id, now_ms)
     }
 
     /// Marks a stored chat read (sending read receipts) or, with `read` false, unread, on every

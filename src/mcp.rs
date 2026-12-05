@@ -912,6 +912,23 @@ pub struct SyncChatHistoryParams {
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct RequestFullHistorySyncParams {
+    #[schemars(description = "Optional account ID. Defaults to the active account.")]
+    #[serde(default)]
+    pub account_id: Option<String>,
+    #[schemars(
+        description = "Optional length of the period to sync, in days (1-3650), e.g. 30, 90 or 365. Defaults to what the phone shares."
+    )]
+    #[serde(default)]
+    pub days: Option<u32>,
+    #[schemars(
+        description = "Optional unix timestamp in seconds the period starts at. Defaults to now."
+    )]
+    #[serde(default)]
+    pub from: Option<u64>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub struct MarkChatReadParams {
     #[schemars(description = "Optional account ID. Defaults to the active account.")]
     #[serde(default)]
@@ -3245,6 +3262,61 @@ impl WascheMcpServer {
             "anchor_timestamp_ms": anchor.timestamp_ms,
         }))
         .map_err(|e| e.to_string())
+    }
+
+    #[tool(
+        description = "Ask the account's primary phone for a full history sync: the history of every chat (group and personal), optionally limited to `days` back from `from`. Use it to fill chats that have no stored messages, which whatsapp_sync_chat_history cannot reach. Waits up to 15 seconds for the phone's answer and returns the request: `state` (pending, answered, no_answer), `response` (success, declined, not_business, …), `messages_received` and a plain `message`. Only phones on the WhatsApp Business app share full history this way; a regular phone answers `not_business`, and re-linking the number is then the way to load its history. One request per account waits for an answer at a time."
+    )]
+    pub async fn whatsapp_request_full_history_sync(
+        &self,
+        Parameters(params): Parameters<RequestFullHistorySyncParams>,
+    ) -> Result<String, String> {
+        let account_id = self.chat_account(params.account_id.as_deref()).await?;
+        let path = format!(
+            "/api/accounts/{}/history/full-sync",
+            crate::web::percent_encode_str(&account_id)
+        );
+        let mut request = if self.bridge_port.is_some() {
+            let json = self.bridge_post_json(
+                &path,
+                &serde_json::json!({ "from": params.from, "days": params.days }),
+            )?;
+            serde_json::from_str::<serde_json::Value>(&json).map_err(|e| e.to_string())?["request"]
+                .take()
+        } else {
+            let request = self
+                .account_manager
+                .as_ref()
+                .unwrap()
+                .request_full_history_sync(&account_id, params.from, params.days)
+                .await
+                .map_err(|e| e.to_string())?;
+            serde_json::to_value(request).map_err(|e| e.to_string())?
+        };
+        // Phones answer within about a second; report the answer rather than "pending".
+        for _ in 0..30 {
+            if request["state"] != "pending" {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+            let latest = if self.bridge_port.is_some() {
+                serde_json::from_str::<serde_json::Value>(&self.bridge_get(&path)?)
+                    .map_err(|e| e.to_string())?["request"]
+                    .take()
+            } else {
+                let latest = self
+                    .account_manager
+                    .as_ref()
+                    .unwrap()
+                    .latest_full_history_sync(&account_id)
+                    .map_err(|e| e.to_string())?;
+                serde_json::to_value(latest).map_err(|e| e.to_string())?
+            };
+            if latest["request_id"] == request["request_id"] {
+                request = latest;
+            }
+        }
+        serde_json::to_string_pretty(&request).map_err(|e| e.to_string())
     }
 
     #[tool(

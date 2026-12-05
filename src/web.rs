@@ -576,6 +576,13 @@ impl WebDashboard {
                     format!(r#"{{"error":"{}"}}"#, e).into_bytes(),
                 ),
             }
+        } else if path.starts_with("/api/accounts/") && path.ends_with("/history/full-sync") {
+            let acc_id = percent_decode_str(
+                path.trim_start_matches("/api/accounts/")
+                    .trim_end_matches("/history/full-sync"),
+            );
+            self.full_history_sync_api(method, &acc_id, request_str)
+                .await
         } else if path == "/api/chats" || path.starts_with("/api/chats/") {
             self.route_chats(method, uri, path, request_str).await
         } else if path == "/api/contact-groups" || path.starts_with("/api/contact-groups/") {
@@ -3413,6 +3420,65 @@ impl WebDashboard {
         }
     }
 
+    /// `POST /api/accounts/:id/history/full-sync` with `{ "from"?: unix seconds, "days"?: n }`
+    /// asks the phone for a full history sync (202 with the request); `GET` reads the latest
+    /// request. Both answer `{ "request": … }`.
+    async fn full_history_sync_api(
+        &self,
+        method: &str,
+        account_id: &str,
+        request_str: &str,
+    ) -> ApiResponse {
+        let result = match method {
+            "GET" => self
+                .account_manager
+                .latest_full_history_sync(account_id)
+                .map(|request| ("200 OK", serde_json::json!({ "request": request }))),
+            "POST" => {
+                let body = request_json(request_str).unwrap_or_default();
+                let number = |key: &str| match body.get(key) {
+                    None | Some(serde_json::Value::Null) => Ok(None),
+                    Some(value) => json_i64(value).filter(|n| *n > 0).map(Some).ok_or(()),
+                };
+                let Ok(from) = number("from") else {
+                    return error_response(
+                        "400 Bad Request",
+                        "from must be a unix timestamp in seconds",
+                    );
+                };
+                let max = crate::whatsapp::MAX_FULL_SYNC_DAYS;
+                let days = match number("days") {
+                    Ok(days) if days.is_none_or(|d| d <= i64::from(max)) => days,
+                    _ => {
+                        return error_response(
+                            "400 Bad Request",
+                            &format!("days must be between 1 and {max}"),
+                        );
+                    }
+                };
+                self.account_manager
+                    .request_full_history_sync(
+                        account_id,
+                        from.map(|f| f as u64),
+                        days.map(|d| d as u32),
+                    )
+                    .await
+                    .map(|request| ("202 Accepted", serde_json::json!({ "request": request })))
+            }
+            _ => return error_response("405 Method Not Allowed", "Method not allowed"),
+        };
+        match result {
+            Ok((status, body)) => json_response(status, &body),
+            Err(e) => match chat_error_response(&e) {
+                Some(response) => response,
+                None if e.downcast_ref::<crate::archive::ArchiveError>().is_some() => {
+                    archive_error_response(e)
+                }
+                None => error_response("502 Bad Gateway", &e.to_string()),
+            },
+        }
+    }
+
     /// `POST|PUT /api/campaigns/:id/recipients`: explicit recipients and/or a whole contact group.
     async fn add_campaign_recipients_api(
         &self,
@@ -4833,5 +4899,62 @@ mod tests {
         let (status, res) = call(&web, "POST", &format!("/api/control/{id}/send_new"), None).await;
         assert_eq!(status, "400 Bad Request");
         assert!(res["error"].as_str().unwrap().contains("draft"), "{res}");
+    }
+
+    #[tokio::test]
+    async fn test_full_history_sync_routes() {
+        let (web, archive, _dir) = dashboard().await;
+        archive.add_managed_account("sales", 1).unwrap();
+        let uri = "/api/accounts/sales/history/full-sync";
+
+        let (status, res) = call(&web, "GET", uri, None).await;
+        assert_eq!(status, "200 OK", "{res}");
+        assert_eq!(res, json!({ "request": null }));
+        let (status, _) = call(&web, "GET", "/api/accounts/ghost/history/full-sync", None).await;
+        assert_eq!(status, "404 Not Found");
+
+        for body in [
+            json!({ "days": 0 }),
+            json!({ "days": 4000 }),
+            json!({ "days": "a month" }),
+            json!({ "from": -5 }),
+        ] {
+            let (status, res) = call(&web, "POST", uri, Some(body.clone())).await;
+            assert_eq!(status, "400 Bad Request", "{body}: {res}");
+        }
+        // A managed account without a running engine is offline.
+        let (status, res) = call(&web, "POST", uri, Some(json!({ "days": 90 }))).await;
+        assert_eq!(status, "409 Conflict", "{res}");
+        assert_eq!(res["code"], "offline");
+
+        // The latest request, as the phone answered it.
+        archive
+            .begin_full_history_sync("sales", "REQ1", None, Some(90), now_secs() * 1000)
+            .unwrap();
+        archive
+            .record_full_history_sync_answer(
+                "sales",
+                "REQ1",
+                crate::archive::FullSyncResponse::NotBusiness,
+                now_secs() * 1000,
+            )
+            .unwrap();
+        let (status, res) = call(&web, "GET", uri, None).await;
+        assert_eq!(status, "200 OK", "{res}");
+        let request = &res["request"];
+        assert_eq!(request["request_id"], "REQ1");
+        assert_eq!(request["days"], 90);
+        assert_eq!(request["state"], "answered");
+        assert_eq!(request["response"], "not_business");
+        assert_eq!(request["messages_received"], 0);
+        assert!(
+            request["message"]
+                .as_str()
+                .unwrap()
+                .contains("WhatsApp Business")
+        );
+
+        let (status, _) = call(&web, "DELETE", uri, None).await;
+        assert_eq!(status, "405 Method Not Allowed");
     }
 }

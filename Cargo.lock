@@ -706,12 +706,6 @@ dependencies = [
 
 [[package]]
 name = "foldhash"
-version = "0.1.5"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d9c4f5dac5e15c24eb999c26181a6ca40b39fe946cbe4c263c7209467bc83af2"
-
-[[package]]
-name = "foldhash"
 version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "77ce24cb58228fbb8aa041425bb1050850ac19177686ea6e0f41a70416f56fdb"
@@ -864,21 +858,11 @@ dependencies = [
 
 [[package]]
 name = "hashbrown"
-version = "0.15.5"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9229cfe53dfd69f0609a49f65461bd93001ea1ef889cd5529dd176593f5338a1"
-dependencies = [
- "foldhash 0.1.5",
- "serde",
-]
-
-[[package]]
-name = "hashbrown"
 version = "0.16.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "841d1cc9bed7f9236f321df977030373f4a4163ae1a7dbfe1a51a2c1a51d9100"
 dependencies = [
- "foldhash 0.2.0",
+ "foldhash",
 ]
 
 [[package]]
@@ -887,7 +871,9 @@ version = "0.17.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ed5909b6e89a2db4456e54cd5f673791d7eca6732202bbf2a9cc504fe2f9b84a"
 dependencies = [
- "foldhash 0.2.0",
+ "foldhash",
+ "serde",
+ "serde_core",
 ]
 
 [[package]]
@@ -2291,8 +2277,7 @@ checksum = "accd4ea62f7bb7a82fe23066fb0957d48ef677f6eeb8215f372f52e48bb32426"
 [[package]]
 name = "wacore"
 version = "0.8.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3b3e660440a7714e2756327775bf5bb74ba11d865c0f1a8cb26f7ebc99b573ad"
+source = "git+https://github.com/oxidezap/whatsapp-rust?rev=eef32ab6b9b0be5fa9f015c0ee8f8eb9f342d07f#eef32ab6b9b0be5fa9f015c0ee8f8eb9f342d07f"
 dependencies = [
  "aes",
  "async-channel",
@@ -2336,8 +2321,7 @@ dependencies = [
 [[package]]
 name = "wacore-appstate"
 version = "0.8.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4f7168931010f403a775e695a4ecf1c98769790ef66d06719204f1274c2c276d"
+source = "git+https://github.com/oxidezap/whatsapp-rust?rev=eef32ab6b9b0be5fa9f015c0ee8f8eb9f342d07f#eef32ab6b9b0be5fa9f015c0ee8f8eb9f342d07f"
 dependencies = [
  "hex",
  "hkdf",
@@ -2357,8 +2341,7 @@ dependencies = [
 [[package]]
 name = "wacore-binary"
 version = "0.8.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9d954623211f910d8eba99053e9744e5f12a58f44d63bbc16f3163c2525610b8"
+source = "git+https://github.com/oxidezap/whatsapp-rust?rev=eef32ab6b9b0be5fa9f015c0ee8f8eb9f342d07f#eef32ab6b9b0be5fa9f015c0ee8f8eb9f342d07f"
 dependencies = [
  "bytes",
  "compact_str",
@@ -2377,8 +2360,7 @@ dependencies = [
 [[package]]
 name = "wacore-derive"
 version = "0.8.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1d49493a39fc2d8263aab71118dbb85a14b45a4651d98570f83c2956da3bf5b5"
+source = "git+https://github.com/oxidezap/whatsapp-rust?rev=eef32ab6b9b0be5fa9f015c0ee8f8eb9f342d07f#eef32ab6b9b0be5fa9f015c0ee8f8eb9f342d07f"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -2389,8 +2371,7 @@ dependencies = [
 [[package]]
 name = "wacore-libsignal"
 version = "0.8.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "687870e91153ab761beb17f507392de1ab33eb84f4ac7b114c1d3ae9ce22209a"
+source = "git+https://github.com/oxidezap/whatsapp-rust?rev=eef32ab6b9b0be5fa9f015c0ee8f8eb9f342d07f#eef32ab6b9b0be5fa9f015c0ee8f8eb9f342d07f"
 dependencies = [
  "aes",
  "aes-gcm",
@@ -2419,8 +2400,7 @@ dependencies = [
 [[package]]
 name = "wacore-noise"
 version = "0.8.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "443deaa2e99b218408e3ca1f2ff2ce8c820894f6e3dee7587b56b0b076e4b9a6"
+source = "git+https://github.com/oxidezap/whatsapp-rust?rev=eef32ab6b9b0be5fa9f015c0ee8f8eb9f342d07f#eef32ab6b9b0be5fa9f015c0ee8f8eb9f342d07f"
 dependencies = [
  "bytes",
  "hkdf",
@@ -2447,11 +2427,10 @@ dependencies = [
 [[package]]
 name = "waproto"
 version = "0.8.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c16c452708ebbf87f526472c8590bbabc54b05c7d53b98df4cce5a3e58b0c9c5"
+source = "git+https://github.com/oxidezap/whatsapp-rust?rev=eef32ab6b9b0be5fa9f015c0ee8f8eb9f342d07f#eef32ab6b9b0be5fa9f015c0ee8f8eb9f342d07f"
 dependencies = [
  "bytes",
- "hashbrown 0.15.5",
+ "hashbrown 0.17.1",
  "heck",
  "serde",
  "sha2",
@@ -2557,8 +2536,7 @@ dependencies = [
 [[package]]
 name = "whatsapp-rust"
 version = "0.8.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "204a05d308aa7fc32e53ae4f0ffddce5e4c0722d6676eeb76375b066842e1dd6"
+source = "git+https://github.com/oxidezap/whatsapp-rust?rev=eef32ab6b9b0be5fa9f015c0ee8f8eb9f342d07f#eef32ab6b9b0be5fa9f015c0ee8f8eb9f342d07f"
 dependencies = [
  "async-channel",
  "async-lock",
@@ -2597,8 +2575,7 @@ dependencies = [
 [[package]]
 name = "whatsapp-rust-sqlite-storage"
 version = "0.8.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "72253651d204a31796e3b45ff594f19dcd36c911487c62ef317c6469a5a6a5b0"
+source = "git+https://github.com/oxidezap/whatsapp-rust?rev=eef32ab6b9b0be5fa9f015c0ee8f8eb9f342d07f#eef32ab6b9b0be5fa9f015c0ee8f8eb9f342d07f"
 dependencies = [
  "async-trait",
  "bytes",
@@ -2618,8 +2595,7 @@ dependencies = [
 [[package]]
 name = "whatsapp-rust-tokio-transport"
 version = "0.8.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "578861a4ecd61e6311432acafc2b7eb175e9a61be65a914e3108e9f60bd47962"
+source = "git+https://github.com/oxidezap/whatsapp-rust?rev=eef32ab6b9b0be5fa9f015c0ee8f8eb9f342d07f#eef32ab6b9b0be5fa9f015c0ee8f8eb9f342d07f"
 dependencies = [
  "async-channel",
  "async-trait",
@@ -2639,8 +2615,7 @@ dependencies = [
 [[package]]
 name = "whatsapp-rust-ureq-http-client"
 version = "0.8.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ec76bd6e0fb6cf2fd20a4e18eb693c74bfc3bd27164381eca45970f178f365cb"
+source = "git+https://github.com/oxidezap/whatsapp-rust?rev=eef32ab6b9b0be5fa9f015c0ee8f8eb9f342d07f#eef32ab6b9b0be5fa9f015c0ee8f8eb9f342d07f"
 dependencies = [
  "async-trait",
  "thiserror",

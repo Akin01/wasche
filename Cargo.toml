@@ -23,8 +23,9 @@ serde_json = "1.0"
 # Async runtime
 tokio = { version = "1", features = ["full"] }
 
-# WhatsApp Protocol Engine
-whatsapp-rust = { version = "0.8.0", default-features = false, features = ["sqlite-storage", "tokio-transport", "tokio-runtime", "ureq-client", "tokio-native", "signal"] }
+# WhatsApp Protocol Engine. Pinned to the oxidezap/whatsapp-rust#2192 merge (full history sync
+# on demand, #15) until a crates.io release includes it; 0.8.0 is the latest release.
+whatsapp-rust = { git = "https://github.com/oxidezap/whatsapp-rust", rev = "eef32ab6b9b0be5fa9f015c0ee8f8eb9f342d07f", default-features = false, features = ["sqlite-storage", "tokio-transport", "tokio-runtime", "ureq-client", "tokio-native", "signal"] }
 
 # Storage
 rusqlite = { version = "0.40", features = ["bundled"] }

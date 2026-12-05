@@ -33,10 +33,10 @@ use whatsapp_rust::{
 
 use crate::archive::{
     Archive, ChangeAuthor, ChangeKind, ChatKind, ChatMessage, ChatMessageRow, Contact, Deletion,
-    GroupChatHistoryInfo, GroupChatMetadata, GroupChatOverview, GroupChatParticipantRow,
-    GroupSendBlock, HistoryReadState, LatestMessage, MemberReceipt, MessageAnchor, MessageChange,
-    MessageOrigin, MessageStatus, MessageTarget, ReceiptKind, StoredMedia, chat_kind,
-    media_child_of, shown_content, shown_message,
+    FullHistorySync, FullSyncResponse, GroupChatHistoryInfo, GroupChatMetadata, GroupChatOverview,
+    GroupChatParticipantRow, GroupSendBlock, HistoryReadState, LatestMessage, MemberReceipt,
+    MessageAnchor, MessageChange, MessageOrigin, MessageStatus, MessageTarget, ReceiptKind,
+    StoredMedia, chat_kind, media_child_of, shown_content, shown_message,
 };
 
 /// Chat failures that callers surface as distinct HTTP statuses / tool errors.
@@ -625,6 +625,9 @@ impl WhatsAppEngine {
             E::DeleteMessageForMeUpdate(update) => {
                 let self_jids = self.self_jids().await;
                 self.apply_delete_for_me(update, &self_jids);
+            }
+            E::FullHistorySyncOnDemandResponse(answer) => {
+                self.apply_full_history_sync_answer(answer);
             }
             E::Disconnected(d) => {
                 info!("WhatsApp client disconnected: {:?}", d);
@@ -1364,6 +1367,101 @@ impl WhatsAppEngine {
         Ok(anchor)
     }
 
+    /// Asks the primary phone for the history of every chat (`days` back from `from`, unix
+    /// seconds; the phone's defaults when absent). Returns as soon as the request is sent. The
+    /// phone answers with a response code (see [`FullSyncResponse`]); any history it shares
+    /// arrives as history syncs. One request per account waits for an answer at a time.
+    pub async fn request_full_history_sync(
+        &self,
+        from: Option<u64>,
+        days: Option<u32>,
+    ) -> Result<FullHistorySync> {
+        if from == Some(0) {
+            return Err(
+                ChatError::Invalid("from must be a unix timestamp in seconds".into()).into(),
+            );
+        }
+        if let Some(days) = days
+            && !(1..=MAX_FULL_SYNC_DAYS).contains(&days)
+        {
+            return Err(ChatError::Invalid(format!(
+                "days must be between 1 and {MAX_FULL_SYNC_DAYS}"
+            ))
+            .into());
+        }
+        let client = self.connected_client().await?;
+        let account_id = self.account_id();
+        // Recorded before sending: the phone can answer before the send returns.
+        let request_id = client.generate_message_id();
+        let request = self.archive.begin_full_history_sync(
+            &account_id,
+            request_id.as_str(),
+            from.map(|f| f as i64),
+            days.map(i64::from),
+            now_millis(),
+        )?;
+        if let Err(e) = client
+            .request_full_history_sync_with_id(from, days, &request_id)
+            .await
+        {
+            if let Err(cancel) = self
+                .archive
+                .cancel_full_history_sync(&account_id, request_id.as_str())
+            {
+                warn!("Failed to forget unsent full history sync request: {cancel}");
+            }
+            return Err(anyhow!("Full history sync request failed: {e:?}"));
+        }
+        info!(
+            "Requested a full history sync from the phone of '{account_id}' (request {}, from {from:?}, days {days:?})",
+            request_id.as_str()
+        );
+        Ok(request)
+    }
+
+    /// Stores the phone's answer to a full history sync request, matched by the request id it
+    /// echoes, else by the stanza it answers.
+    fn apply_full_history_sync_answer(&self, answer: &wa_events::FullHistorySyncOnDemandResponse) {
+        let account_id = self.account_id();
+        let response = answer
+            .response_code
+            .map(full_sync_response)
+            .unwrap_or(FullSyncResponse::Unknown);
+        let ids = [answer.request_id.as_deref(), answer.stanza_id.as_deref()];
+        let mut matched = false;
+        for id in ids.into_iter().flatten().filter(|id| !id.is_empty()) {
+            match self.archive.record_full_history_sync_answer(
+                &account_id,
+                id,
+                response,
+                now_millis(),
+            ) {
+                Ok(true) => {
+                    matched = true;
+                    break;
+                }
+                Ok(false) => {}
+                Err(e) => {
+                    warn!("Failed to store the full history sync answer for {id}: {e}");
+                    return;
+                }
+            }
+        }
+        if matched {
+            info!(
+                "The phone of '{account_id}' answered the full history sync request: {}",
+                response.as_str()
+            );
+        } else {
+            warn!(
+                "Full history sync answer ({}) for an unknown request {:?} / stanza {:?}",
+                response.as_str(),
+                answer.request_id,
+                answer.stanza_id
+            );
+        }
+    }
+
     /// Rejects a send to a group chat this number cannot post to. The group list (and the
     /// metadata, for announcement-only groups) is fetched first when it is not cached yet.
     async fn ensure_group_send_allowed(&self, jid: &Jid) -> Result<()> {
@@ -2028,6 +2126,14 @@ impl WhatsAppEngine {
         }
         self.merge_resolved_lid_chats();
         self.purge_media_cache();
+        // History a full sync request brought; per-chat answers have their own count.
+        if sync.sync_type() != wa::history_sync::HistorySyncType::ON_DEMAND as i32
+            && let Err(e) =
+                self.archive
+                    .count_full_history_sync_messages(&account_id, stored, now_millis())
+        {
+            warn!("Failed to count full history sync messages: {e}");
+        }
         Ok(stored)
     }
 
@@ -2144,6 +2250,26 @@ fn history_status_name(kind: wa::conversation::EndOfHistoryTransferType) -> &'st
         T::COMPLETE_AND_NO_MORE_MESSAGE_REMAIN_ON_PRIMARY => "complete",
         T::COMPLETE_ON_DEMAND_SYNC_WITH_MORE_MSG_ON_PRIMARY_BUT_NO_ACCESS => "no_access",
         _ => "more_available",
+    }
+}
+
+/// Longest period a full history sync request may ask for, in days.
+pub const MAX_FULL_SYNC_DAYS: u32 = 3650;
+
+fn full_sync_response(
+    code: wa::message::peer_data_operation_request_response_message::peer_data_operation_result::FullHistorySyncOnDemandResponseCode,
+) -> FullSyncResponse {
+    use wa::message::peer_data_operation_request_response_message::peer_data_operation_result::FullHistorySyncOnDemandResponseCode as C;
+    match code {
+        C::REQUEST_SUCCESS => FullSyncResponse::Success,
+        C::REQUEST_TIME_EXPIRED => FullSyncResponse::TimeExpired,
+        C::DECLINED_SHARING_HISTORY => FullSyncResponse::Declined,
+        C::GENERIC_ERROR => FullSyncResponse::GenericError,
+        C::ERROR_REQUEST_ON_NON_SMB_PRIMARY => FullSyncResponse::NotBusiness,
+        C::ERROR_HOSTED_DEVICE_NOT_CONNECTED => FullSyncResponse::HostedDeviceNotConnected,
+        C::ERROR_HOSTED_DEVICE_LOGIN_TIME_NOT_SET => FullSyncResponse::HostedDeviceLoginTimeNotSet,
+        C::ERROR_MULTI_PROVIDER_NOT_CONFIGURED => FullSyncResponse::MultiProviderNotConfigured,
+        _ => FullSyncResponse::Unknown,
     }
 }
 
@@ -4256,5 +4382,95 @@ mod tests {
             .removed;
         assert_eq!(removed.len(), 2);
         assert_eq!(removed[0], row);
+    }
+
+    #[tokio::test]
+    async fn test_full_history_sync_answers_match_their_request() {
+        use wa::message::peer_data_operation_request_response_message::peer_data_operation_result::FullHistorySyncOnDemandResponseCode as C;
+        let dir = tempfile::tempdir().unwrap();
+        let (engine, archive) = engine(dir.path());
+        let answer = |request: Option<&str>, stanza: Option<&str>, code: Option<C>| {
+            wa_events::FullHistorySyncOnDemandResponse::builder()
+                .maybe_request_id(request.map(ToString::to_string))
+                .maybe_stanza_id(stanza.map(ToString::to_string))
+                .maybe_response_code(code)
+                .build()
+        };
+        let latest = || {
+            archive
+                .latest_full_history_sync("work", now_millis())
+                .unwrap()
+                .unwrap()
+        };
+
+        // An answer for another request leaves this one waiting.
+        archive
+            .begin_full_history_sync("work", "REQ1", None, Some(90), now_millis())
+            .unwrap();
+        engine.apply_full_history_sync_answer(&answer(
+            Some("OTHER"),
+            None,
+            Some(C::REQUEST_SUCCESS),
+        ));
+        assert_eq!(latest().response, None);
+
+        // A regular phone's refusal, matched by the echoed request id.
+        engine.apply_full_history_sync_answer(&answer(
+            Some("REQ1"),
+            Some("STANZA"),
+            Some(C::ERROR_REQUEST_ON_NON_SMB_PRIMARY),
+        ));
+        let refused = latest();
+        assert_eq!(refused.response, Some(FullSyncResponse::NotBusiness));
+        assert!(refused.answered_ms.is_some());
+
+        // Without request metadata the stanza id names the request; no code reads as unknown.
+        archive
+            .begin_full_history_sync("work", "REQ2", None, None, now_millis())
+            .unwrap();
+        engine.apply_full_history_sync_answer(&answer(None, Some("REQ2"), None));
+        let unknown = latest();
+        assert_eq!(unknown.request_id, "REQ2");
+        assert_eq!(unknown.response, Some(FullSyncResponse::Unknown));
+    }
+
+    #[tokio::test]
+    async fn test_full_history_sync_needs_a_connected_account_and_a_valid_period() {
+        let dir = tempfile::tempdir().unwrap();
+        let (engine, archive) = engine(dir.path());
+        let code = |result: Result<FullHistorySync>| {
+            result
+                .unwrap_err()
+                .downcast::<ChatError>()
+                .expect("a ChatError")
+                .code()
+        };
+        assert_eq!(
+            code(engine.request_full_history_sync(None, Some(0)).await),
+            "invalid"
+        );
+        assert_eq!(
+            code(
+                engine
+                    .request_full_history_sync(None, Some(MAX_FULL_SYNC_DAYS + 1))
+                    .await
+            ),
+            "invalid"
+        );
+        assert_eq!(
+            code(engine.request_full_history_sync(Some(0), None).await),
+            "invalid"
+        );
+        assert_eq!(
+            code(engine.request_full_history_sync(None, Some(30)).await),
+            "offline"
+        );
+        // Nothing was recorded for the refused requests.
+        assert!(
+            archive
+                .latest_full_history_sync("work", now_millis())
+                .unwrap()
+                .is_none()
+        );
     }
 }
