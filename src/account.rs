@@ -8,8 +8,17 @@ use std::sync::Arc;
 use tokio::sync::RwLock;
 use tracing::{error, info, warn};
 
-use crate::archive::Archive;
-use crate::whatsapp::{ConnectionStatus, WhatsAppEngine};
+use crate::archive::{
+    Archive, ChatDetail, ChatKind, ChatListItem, ChatMessage, GroupChatDetail, GroupSendBlock,
+    MessageAnchor, MessageTarget, PersonalChatDetail, chat_kind,
+};
+use crate::whatsapp::{
+    ChatError, ChatReadOutcome, ConnectionStatus, DeleteScope, MediaQuality, MessageDeletion,
+    WhatsAppEngine, chat_jid_from_input, check_editable, deletion_for_everyone,
+};
+
+/// Cached group chat metadata younger than this is served without asking WhatsApp.
+const GROUP_METADATA_TTL_SECS: i64 = 600;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct AccountSummary {
@@ -18,6 +27,21 @@ pub struct AccountSummary {
     pub phone_number: Option<String>,
     pub push_name: Option<String>,
     pub is_active: bool,
+}
+
+/// A failed `?refresh=1` of one account's group chat list.
+#[derive(Clone, Debug, Serialize, PartialEq, Eq)]
+pub struct ChatRefreshError {
+    pub account_id: String,
+    pub error: String,
+}
+
+/// Group chats, then personal chats, each tagged with its `kind`.
+#[derive(Clone, Debug, Serialize, PartialEq, Eq)]
+pub struct ChatList {
+    pub chats: Vec<ChatListItem>,
+    pub total: usize,
+    pub refresh_errors: Vec<ChatRefreshError>,
 }
 
 pub struct AccountManager {
@@ -506,11 +530,369 @@ impl AccountManager {
         Ok(None)
     }
 
+    /// The canonical chat JID `raw` names (a chat JID or a phone number): a LID becomes the
+    /// phone-number JID when the account knows it. `None` when `raw` names no chat.
+    pub async fn resolve_chat_jid(&self, account_id: &str, raw: &str) -> Option<String> {
+        let jid = chat_jid_from_input(raw)?;
+        if jid.ends_with("@lid")
+            && let Ok(engine) = self.get_account(Some(account_id)).await
+            && let Some((pn, _)) = engine.resolve_contact_identity(&jid)
+        {
+            return Some(pn);
+        }
+        Some(jid)
+    }
+
+    /// Stored chats of one account (`None` / `"all"` = every account): group chats, then
+    /// personal chats, or only the given `kind`. With `refresh`, each selected connected
+    /// account lists its groups from WhatsApp first; disconnected accounts are served from the
+    /// cache.
+    pub async fn list_chats(
+        &self,
+        account_id: Option<&str>,
+        kind: Option<ChatKind>,
+        query: Option<&str>,
+        refresh: bool,
+    ) -> Result<ChatList> {
+        let account = account_id
+            .map(str::trim)
+            .filter(|a| !a.is_empty() && *a != "all");
+        let mut refresh_errors = Vec::new();
+        let mut chats = Vec::new();
+        if kind != Some(ChatKind::Personal) {
+            if refresh {
+                let targets = match account {
+                    Some(a) => vec![a.to_string()],
+                    None => self.archive.get_managed_accounts()?,
+                };
+                for id in targets {
+                    let Ok(engine) = self.get_account(Some(&id)).await else {
+                        continue;
+                    };
+                    if !engine.is_connected().await {
+                        continue;
+                    }
+                    if let Err(e) = engine.refresh_group_chats().await {
+                        refresh_errors.push(ChatRefreshError {
+                            account_id: id,
+                            error: e.to_string(),
+                        });
+                    }
+                }
+            }
+            let groups = self.archive.group_chats(account, query)?;
+            chats.extend(groups.into_iter().map(ChatListItem::Group));
+        }
+        if kind != Some(ChatKind::Group) {
+            let personal = self.archive.personal_chats(account, query)?;
+            chats.extend(personal.into_iter().map(ChatListItem::Personal));
+        }
+        Ok(ChatList {
+            total: chats.len(),
+            chats,
+            refresh_errors,
+        })
+    }
+
+    /// A group or personal chat's detail, see [`Self::group_chat_detail`] and
+    /// [`Self::personal_chat_detail`].
+    pub async fn chat_detail(
+        &self,
+        account_id: &str,
+        jid: &str,
+        refresh: bool,
+    ) -> Result<ChatDetail> {
+        Ok(match chat_kind(jid) {
+            Some(ChatKind::Personal) => {
+                ChatDetail::Personal(Box::new(self.personal_chat_detail(account_id, jid).await?))
+            }
+            _ => ChatDetail::Group(Box::new(
+                self.group_chat_detail(account_id, jid, refresh).await?,
+            )),
+        })
+    }
+
+    /// A personal chat with its contact details. A chat with no stored message yet is
+    /// returned empty; this number's own JID and unknown accounts are not found.
+    pub async fn personal_chat_detail(
+        &self,
+        account_id: &str,
+        jid: &str,
+    ) -> Result<PersonalChatDetail> {
+        let not_found =
+            || ChatError::NotFound(format!("Chat '{jid}' not found for account '{account_id}'"));
+        if chat_kind(jid) != Some(ChatKind::Personal)
+            || !self
+                .archive
+                .get_managed_accounts()?
+                .iter()
+                .any(|a| a == account_id)
+        {
+            return Err(not_found().into());
+        }
+        let engine = self.get_account(Some(account_id)).await.ok();
+        let connected = match &engine {
+            Some(engine) => {
+                if engine.self_jids().await.iter().any(|s| s == jid) {
+                    return Err(not_found().into());
+                }
+                engine.is_connected().await
+            }
+            None => false,
+        };
+        let mut detail = self.archive.get_personal_chat_detail(account_id, jid)?;
+        detail.connected = connected;
+        detail.send_block_reason = (!connected).then_some("offline");
+        Ok(detail)
+    }
+
+    /// A group chat with metadata and members. Metadata is fetched from WhatsApp when the
+    /// account is connected and the cache is missing, stale (older than 10 minutes) or
+    /// `refresh` is set; otherwise the cache is served.
+    pub async fn group_chat_detail(
+        &self,
+        account_id: &str,
+        jid: &str,
+        refresh: bool,
+    ) -> Result<GroupChatDetail> {
+        let not_found = || {
+            ChatError::NotFound(format!(
+                "Group chat '{jid}' not found for account '{account_id}'"
+            ))
+        };
+        if !jid.ends_with("@g.us") {
+            return Err(not_found().into());
+        }
+        let engine = self.get_account(Some(account_id)).await.ok();
+        let connected = match &engine {
+            Some(engine) => engine.is_connected().await,
+            None => false,
+        };
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_secs() as i64;
+        let stale = match self.archive.group_chat_fetched_at(account_id, jid)? {
+            Some(Some(fetched_at)) => now - fetched_at >= GROUP_METADATA_TTL_SECS,
+            _ => true,
+        };
+        // A group this number left cannot be fetched; only an explicit refresh tries.
+        let left = self.archive.group_send_block(account_id, jid)? == Some(GroupSendBlock::Left);
+        let mut fetch_error = None;
+        if let Some(engine) = engine
+            .as_ref()
+            .filter(|_| connected && (refresh || (stale && !left)))
+            && let Err(e) = engine.fetch_group_metadata(jid).await
+        {
+            fetch_error = Some(e.to_string());
+        }
+        let self_jids = match &engine {
+            Some(engine) => engine.self_jids().await,
+            None => Vec::new(),
+        };
+        let Some(mut detail) = self
+            .archive
+            .get_group_chat_detail(account_id, jid, &self_jids)?
+        else {
+            return Err(match fetch_error {
+                Some(error) => ChatError::FetchFailed(error),
+                None => not_found(),
+            }
+            .into());
+        };
+        detail.connected = connected;
+        detail.send_block_reason = if connected {
+            self.archive
+                .group_send_block(account_id, jid)?
+                .map(GroupSendBlock::as_str)
+        } else {
+            Some("offline")
+        };
+        detail.fetch_error = fetch_error;
+        Ok(detail)
+    }
+
+    /// The running engine of a managed account; a managed account without one counts as
+    /// offline, any other account is not found.
+    async fn chat_engine(&self, account_id: &str) -> Result<Arc<WhatsAppEngine>> {
+        match self.get_account(Some(account_id)).await {
+            Ok(engine) => Ok(engine),
+            Err(e) => {
+                let managed = self.archive.get_managed_accounts()?;
+                Err(if managed.iter().any(|a| a == account_id) {
+                    ChatError::Offline
+                } else {
+                    ChatError::NotFound(e.to_string())
+                }
+                .into())
+            }
+        }
+    }
+
+    /// Asks the account's primary phone for older history of a chat, anchored on the oldest
+    /// stored message.
+    pub async fn request_chat_history(
+        &self,
+        account_id: &str,
+        jid: &str,
+        count: i32,
+    ) -> Result<MessageAnchor> {
+        self.chat_engine(account_id)
+            .await?
+            .request_chat_history(jid, count)
+            .await
+    }
+
+    /// Marks a stored chat read (sending read receipts) or, with `read` false, unread, on every
+    /// device of the account. See [`WhatsAppEngine::mark_chat_read`].
+    pub async fn mark_chat_read(
+        &self,
+        account_id: &str,
+        jid: &str,
+        read: bool,
+    ) -> Result<ChatReadOutcome> {
+        self.chat_engine(account_id)
+            .await?
+            .mark_chat_read(jid, read)
+            .await
+    }
+
+    /// Deletes a stored message for everyone or for this number (see
+    /// [`WhatsAppEngine::delete_message_for_everyone`] and
+    /// [`WhatsAppEngine::delete_message_for_me`]). WhatsApp's rules are checked first: an
+    /// unknown message is not found, and one this number may not delete for everyone, or no
+    /// longer may, is refused; only then is the account needed online.
+    pub async fn delete_chat_message(
+        &self,
+        account_id: &str,
+        jid: &str,
+        message_id: &str,
+        scope: DeleteScope,
+    ) -> Result<MessageDeletion> {
+        let target = self.message_target(account_id, jid, message_id)?;
+        Ok(match scope {
+            DeleteScope::Everyone => {
+                let deletion = deletion_for_everyone(&target, now_ms())?;
+                let message = self
+                    .chat_engine(account_id)
+                    .await?
+                    .delete_message_for_everyone(&target, deletion)
+                    .await?;
+                MessageDeletion::Everyone {
+                    message: Box::new(message),
+                }
+            }
+            DeleteScope::Me => {
+                let removed = self
+                    .chat_engine(account_id)
+                    .await?
+                    .delete_message_for_me(&target)
+                    .await?;
+                MessageDeletion::Me { removed }
+            }
+        })
+    }
+
+    /// Replaces the text or caption of an own stored message with `text` (trimmed, not
+    /// empty), see [`WhatsAppEngine::edit_message`]. WhatsApp's rules are checked before the
+    /// account is needed online. Returns the message as it shows now.
+    pub async fn edit_chat_message(
+        &self,
+        account_id: &str,
+        jid: &str,
+        message_id: &str,
+        text: &str,
+    ) -> Result<ChatMessage> {
+        let text = text.trim();
+        if text.is_empty() {
+            return Err(ChatError::Invalid("The new text can't be empty".into()).into());
+        }
+        let target = self.message_target(account_id, jid, message_id)?;
+        check_editable(&target, now_ms())?;
+        self.chat_engine(account_id)
+            .await?
+            .edit_message(&target, text)
+            .await
+    }
+
+    /// The stored message `message_id` of a chat, or [`ChatError::NotFound`].
+    fn message_target(
+        &self,
+        account_id: &str,
+        jid: &str,
+        message_id: &str,
+    ) -> Result<MessageTarget> {
+        self.archive
+            .message_target(account_id, jid, message_id)?
+            .ok_or_else(|| ChatError::NotFound("Message not found".into()).into())
+    }
+
+    /// Avatar URL of a chat: the cached one (`wa_group_chats` for a group, the contact for a
+    /// person) unless `refresh`, else a lookup through the account while it is connected
+    /// (cached when found). CDN URLs expire, so callers refresh when a cached one stops loading.
+    pub async fn chat_avatar_url(
+        &self,
+        account_id: &str,
+        jid: &str,
+        refresh: bool,
+    ) -> Result<Option<String>> {
+        let group = chat_kind(jid) == Some(ChatKind::Group);
+        if !refresh {
+            let cached = if group {
+                self.archive.group_chat_avatar(account_id, jid)?
+            } else {
+                self.archive.get_contact_avatar(jid)?
+            };
+            if cached.is_some() {
+                return Ok(cached);
+            }
+        }
+        let Ok(engine) = self.get_account(Some(account_id)).await else {
+            return Ok(None);
+        };
+        if !engine.is_connected().await {
+            return Ok(None);
+        }
+        // A person's avatar is cached on the contact by the lookup itself.
+        let url = engine.get_contact_avatar_url(jid).await?;
+        if group && let Some(url) = &url {
+            self.archive.set_group_chat_avatar(account_id, jid, url)?;
+        }
+        Ok(url)
+    }
+
+    /// A stored message's attachment or preview picture, through the account's engine (cached
+    /// downloads are served while it is offline). No running engine counts as offline.
+    pub async fn chat_media(
+        &self,
+        account_id: &str,
+        jid: &str,
+        message_id: &str,
+        preview: bool,
+        quality: MediaQuality,
+    ) -> Result<(Vec<u8>, String)> {
+        let engine = self
+            .get_account(Some(account_id))
+            .await
+            .map_err(|_| ChatError::Offline)?;
+        engine.chat_media(jid, message_id, preview, quality).await
+    }
+
     pub async fn shutdown_all(&self) {
         let mut lock = self.accounts.write().await;
         for (id, engine) in lock.drain() {
-            info!("Gracefully shutting down WhatsApp engine for account '{}'...", id);
+            info!(
+                "Gracefully shutting down WhatsApp engine for account '{}'...",
+                id
+            );
             engine.shutdown().await;
         }
     }
+}
+
+fn now_ms() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis() as i64
 }

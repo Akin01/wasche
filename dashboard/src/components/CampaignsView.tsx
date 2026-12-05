@@ -84,24 +84,27 @@ export default function CampaignsView() {
   return (
     <div class="space-y-6">
       {/* One strip of campaign totals */}
-      <dl class="mt-0 grid grid-cols-2 sm:grid-cols-4 rounded-xl border border-[#2a3942] bg-[#111b21] divide-[#2a3942] max-sm:[&>div:nth-child(odd)]:border-r max-sm:[&>div:nth-child(-n+2)]:border-b sm:divide-x">
+      <dl class="mt-0 grid grid-cols-2 sm:grid-cols-4 rounded-xl border border-border-light bg-panel divide-border-light max-sm:[&>div:nth-child(odd)]:border-r max-sm:[&>div:nth-child(-n+2)]:border-b sm:divide-x">
         <For each={stats()}>
           {(s) => (
-            <div class="px-4 py-3 min-w-0 border-[#2a3942]">
-              <dt class="text-[11px] text-[#8696a0] flex items-center gap-1.5">
+            <div class="px-4 py-3 min-w-0 border-border-light">
+              <dt class="text-[11px] text-text-muted flex items-center gap-1.5">
                 <Show when={s.live}>
-                  <span class="w-1.5 h-1.5 rounded-full bg-[#00a884]" aria-hidden="true" />
+                  <span class="w-1.5 h-1.5 rounded-full bg-accent" aria-hidden="true" />
                 </Show>
                 {s.label}
               </dt>
               <dd
-                class={`m-0 mt-0.5 text-lg font-semibold tabular-nums ${s.live ? 'text-[#00a884]' : 'text-[#e9edef]'}`}
+                class={[
+                  'm-0 mt-0.5 text-lg font-semibold tabular-nums',
+                  s.live ? 'text-accent' : 'text-text-main'
+                ]}
               >
                 <Show
                   when={campaignsLoaded()}
                   fallback={
                     <span
-                      class="inline-block w-8 h-5 align-middle rounded bg-[#202c33]"
+                      class="inline-block w-8 h-5 align-middle rounded bg-surface"
                       aria-label="Loading"
                     />
                   }
@@ -119,12 +122,12 @@ export default function CampaignsView() {
         <div class="flex items-center gap-3 min-w-0">
           {/* Search Input Bar */}
           <div class="relative w-64 sm:w-72">
-            <Search size={13} class="absolute left-2.5 top-1/2 -translate-y-1/2 text-[#8696a0]" />
+            <Search size={13} class="absolute left-2.5 top-1/2 -translate-y-1/2 text-text-muted" />
             <input
               type="text"
               placeholder="Search by name, sender or status"
               aria-label="Search campaigns"
-              class="w-full bg-[#111b21] border border-[#2a3942] rounded-lg pl-8 pr-7 h-8 text-xs text-[#e9edef] placeholder-[#8696a0] focus:outline-none focus:border-[#00a884] transition-colors"
+              class="w-full bg-panel border border-border-light rounded-lg pl-8 pr-7 h-8 text-xs text-text-main placeholder-text-muted focus:outline-none focus:border-accent transition-colors"
               value={searchQuery()}
               onInput={(e) => setSearchQuery(e.currentTarget.value)}
             />
@@ -132,7 +135,7 @@ export default function CampaignsView() {
               <button
                 type="button"
                 aria-label="Clear search"
-                class="absolute right-2 top-1/2 -translate-y-1/2 w-4 h-4 p-0! border-0! bg-transparent! rounded flex items-center justify-center text-[#8696a0] hover:text-[#e9edef] cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-accent/70"
+                class="absolute right-2 top-1/2 -translate-y-1/2 w-4 h-4 p-0 border-0 bg-transparent justify-center outline-none focus-visible:ring-2 focus-visible:ring-accent/70"
                 onClick={() => setSearchQuery('')}
               >
                 <X size={12} />
@@ -140,7 +143,7 @@ export default function CampaignsView() {
             </Show>
           </div>
           <Show when={searchQuery()}>
-            <span class="text-xs text-[#8696a0] tabular-nums whitespace-nowrap" aria-live="polite">
+            <span class="text-xs text-text-muted tabular-nums whitespace-nowrap" aria-live="polite">
               {filteredCampaigns().length} of {campaigns().length}
             </span>
           </Show>
@@ -152,7 +155,7 @@ export default function CampaignsView() {
             when={selectedCampaignIds().length > 0}
             fallback={
               <button
-                class="btn-accent h-8 px-3 text-xs font-medium flex items-center gap-1.5 rounded-lg cursor-pointer"
+                class="btn-accent leading-(--text-xs--line-height)"
                 onClick={() => setActiveModal({ type: 'create_campaign' })}
               >
                 <Plus size={13} />
@@ -161,7 +164,7 @@ export default function CampaignsView() {
             }
           >
             <button
-              class="btn-danger h-8 px-3 text-xs font-medium flex items-center gap-1.5 rounded-lg cursor-pointer animate-fade"
+              class="btn-danger leading-(--text-xs--line-height) animate-fade"
               onClick={handleMultiDelete}
             >
               <Trash2 size={13} />
@@ -193,9 +196,9 @@ export default function CampaignsView() {
                     }}
                   >
                     <Checkbox.Input class="sr-only" />
-                    <Checkbox.Control class="w-4 h-4 rounded border border-[#2a3942] bg-[#182229] flex items-center justify-center cursor-pointer">
+                    <Checkbox.Control class="w-4 h-4 rounded border border-border-light bg-card flex items-center justify-center cursor-pointer">
                       <Checkbox.Indicator>
-                        <Check size={11} class="text-[#00a884]" />
+                        <Check size={11} class="text-accent" />
                       </Checkbox.Indicator>
                     </Checkbox.Control>
                   </Checkbox>
@@ -213,7 +216,7 @@ export default function CampaignsView() {
                 when={filteredCampaigns().length > 0}
                 fallback={
                   <tr>
-                    <td colspan="7" class="text-center py-12 text-[#8696a0]">
+                    <td colspan="7" class="text-center text-text-muted">
                       <Show
                         when={searchQuery()}
                         fallback={
@@ -237,7 +240,7 @@ export default function CampaignsView() {
                         : 0;
 
                     return (
-                      <tr class={isChecked() ? 'bg-[#202c33]/40' : ''}>
+                      <tr class={isChecked() ? 'bg-surface/40' : ''}>
                         {/* Row Selection Checkbox */}
                         <td style={{ 'text-align': 'center' }}>
                           <Checkbox
@@ -245,9 +248,9 @@ export default function CampaignsView() {
                             onChange={(ch) => toggleSelectCampaign(c.id, ch)}
                           >
                             <Checkbox.Input class="sr-only" />
-                            <Checkbox.Control class="w-4 h-4 rounded border border-[#2a3942] bg-[#182229] flex items-center justify-center cursor-pointer">
+                            <Checkbox.Control class="w-4 h-4 rounded border border-border-light bg-card flex items-center justify-center cursor-pointer">
                               <Checkbox.Indicator>
-                                <Check size={11} class="text-[#00a884]" />
+                                <Check size={11} class="text-accent" />
                               </Checkbox.Indicator>
                             </Checkbox.Control>
                           </Checkbox>
@@ -271,7 +274,7 @@ export default function CampaignsView() {
                                     padding: '0',
                                     'text-align': 'left'
                                   }}
-                                  class="clickable-row text-sm font-bold text-[#e9edef] hover:text-[#00a884] cursor-pointer"
+                                  class="clickable-row leading-(--text-sm--line-height)"
                                   onClick={() => switchView('campaign-detail', c.id)}
                                 >
                                   {c.name}
@@ -282,7 +285,7 @@ export default function CampaignsView() {
                                     background: 'transparent',
                                     padding: '0'
                                   }}
-                                  class="text-[#8696a0] hover:text-[#00a884] opacity-50 group-hover:opacity-100 transition-opacity cursor-pointer p-0.5 flex items-center"
+                                  class="opacity-50 group-hover:opacity-100"
                                   title="Rename"
                                   onClick={(e) => {
                                     e.stopPropagation();
@@ -301,7 +304,7 @@ export default function CampaignsView() {
                             >
                               <input
                                 type="text"
-                                class="bg-[#111b21] border border-[#00a884] rounded-lg px-2.5 py-1 text-xs text-[#e9edef] focus:outline-none focus:ring-1 focus:ring-[#00a884] min-w-[200px]"
+                                class="bg-panel border border-accent rounded-lg px-2.5 py-1 text-xs text-text-main focus:outline-none focus:ring-1 focus:ring-accent min-w-[200px]"
                                 value={editingName()}
                                 onInput={(e) => setEditingName(e.currentTarget.value)}
                                 onKeyDown={(e) => {
@@ -312,7 +315,7 @@ export default function CampaignsView() {
                               />
                               <button
                                 style={{ border: 'none', background: 'transparent' }}
-                                class="text-[#00a884] hover:text-[#06cf9c] cursor-pointer p-1"
+                                class="p-1"
                                 title="Save"
                                 onClick={() => handleSaveInlineEdit(c.id)}
                               >
@@ -320,7 +323,7 @@ export default function CampaignsView() {
                               </button>
                               <button
                                 style={{ border: 'none', background: 'transparent' }}
-                                class="text-[#8696a0] hover:text-[#e9edef] cursor-pointer p-1"
+                                class="p-1"
                                 title="Cancel"
                                 onClick={() => setEditingId(null)}
                               >
@@ -331,13 +334,13 @@ export default function CampaignsView() {
                         </td>
 
                         <td>
-                          <span class="text-xs text-[#d1d7db] whitespace-nowrap">
+                          <span class="text-xs text-text-secondary whitespace-nowrap">
                             {c.account_id}
                           </span>
                         </td>
 
                         <td>
-                          <span class={`pill capitalize ${c.status}`}>{c.status}</span>
+                          <span class={['pill capitalize', c.status]}>{c.status}</span>
                         </td>
 
                         <td>
@@ -346,28 +349,28 @@ export default function CampaignsView() {
                             class="w-full"
                             aria-label={`${c.sent_count} of ${c.total_count} delivered`}
                           >
-                            <Progress.Track class="mini-progress-bar h-1.5 bg-[#2a3942]! rounded-full overflow-hidden">
+                            <Progress.Track class="mini-progress-bar bg-surface-hover">
                               <Progress.Fill
-                                class="mini-progress-fill h-full bg-[#00a884] rounded-full transition-all"
+                                class="mini-progress-fill transition-all"
                                 style={{ width: `${pct()}%` }}
                               />
                             </Progress.Track>
                           </Progress>
                           <div class="flex items-baseline justify-between gap-3 mt-1.5 text-xs tabular-nums whitespace-nowrap">
-                            <span class="text-[#e9edef]">
+                            <span class="text-text-main">
                               {c.sent_count} / {c.total_count}
                             </span>
-                            <span class="text-[#8696a0]">{pct()}%</span>
+                            <span class="text-text-muted">{pct()}%</span>
                           </div>
                           <Show when={(c.total_sent_all_runs ?? 0) > c.sent_count}>
-                            <span class="text-[11px] text-[#8696a0] block tabular-nums whitespace-nowrap">
+                            <span class="text-[11px] text-text-muted block tabular-nums whitespace-nowrap">
                               {numberFormat.format(c.total_sent_all_runs ?? 0)} sent in all runs
                             </span>
                           </Show>
                         </td>
 
                         <td>
-                          <span class="text-xs text-[#8696a0] tabular-nums whitespace-nowrap">
+                          <span class="text-xs text-text-muted tabular-nums whitespace-nowrap">
                             {c.min_delay_secs}&ndash;{c.max_delay_secs}s
                           </span>
                         </td>

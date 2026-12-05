@@ -2,12 +2,16 @@ import { onSettled, Switch, Match } from 'solid-js';
 import {
   view,
   switchView,
+  type View,
   accounts,
   setAccounts,
   fetchAccounts,
   fetchCampaigns,
   fetchContacts,
   fetchContactGroups,
+  fetchChats,
+  chatsLocationFromUrl,
+  showChatsLocation,
   pollData,
   selectedCampaignDetails,
   setSidebarCollapsed,
@@ -19,11 +23,12 @@ import CampaignsView from './CampaignsView';
 import CampaignDetailView from './CampaignDetailView';
 import DevicesView from './DevicesView';
 import ContactsView from './ContactsView';
+import ChatsView from './chats/ChatsView';
 import Modals from './Modals';
 import ToastContainer from './ToastContainer';
 
 interface DashboardProps {
-  initialView?: 'campaigns' | 'campaign-detail' | 'devices' | 'contacts';
+  initialView?: View;
 }
 
 export default function Dashboard(props: DashboardProps) {
@@ -36,6 +41,9 @@ export default function Dashboard(props: DashboardProps) {
       switchView('devices', null, false);
     } else if (path.startsWith('/contacts')) {
       switchView('contacts', null, false);
+    } else if (path.startsWith('/chats')) {
+      switchView('chats', null, false);
+      showChatsLocation(chatsLocationFromUrl());
     } else {
       const urlId = new URLSearchParams(window.location.search).get('id');
       if (urlId) {
@@ -61,7 +69,13 @@ export default function Dashboard(props: DashboardProps) {
     }
 
     // Initial data fetch
-    Promise.all([fetchAccounts(), fetchCampaigns(), fetchContacts(), fetchContactGroups()]);
+    Promise.all([
+      fetchAccounts(),
+      fetchCampaigns(),
+      fetchContacts(),
+      fetchContactGroups(),
+      fetchChats()
+    ]);
 
     // Responsive setup
     if (window.innerWidth <= 900) {
@@ -93,6 +107,9 @@ export default function Dashboard(props: DashboardProps) {
         switchView('devices', null, false);
       } else if (curPath.startsWith('/contacts')) {
         switchView('contacts', null, false);
+      } else if (curPath.startsWith('/chats')) {
+        switchView('chats', null, false);
+        showChatsLocation(chatsLocationFromUrl());
       } else {
         const id = new URLSearchParams(window.location.search).get('id');
         if (id) {
@@ -114,16 +131,20 @@ export default function Dashboard(props: DashboardProps) {
   });
 
   return (
-    <div class="flex w-screen h-screen overflow-hidden bg-[#0b141a]">
+    <div class="flex w-screen h-screen overflow-hidden bg-bg">
       {/* Primary Sidebar */}
       <Sidebar />
 
       {/* Main Content Viewport */}
-      <div class="flex-1 flex flex-col min-w-0 h-full overflow-hidden bg-[#0b141a] relative">
+      <div class="flex-1 flex flex-col min-w-0 h-full overflow-hidden bg-bg relative">
         <Header />
 
+        {/* Chats fills the viewport and scrolls inside its panes. */}
         <main
-          class="flex-1 overflow-y-auto p-8 max-[900px]:p-4 max-w-[1600px] w-full mx-auto"
+          class={[
+            'flex-1 max-[900px]:p-4 max-w-[1600px] w-full mx-auto',
+            view() === 'chats' ? 'p-6 flex flex-col min-h-0 overflow-hidden' : 'p-8 overflow-y-auto'
+          ]}
           id="contentContainer"
         >
           <Switch>
@@ -138,6 +159,9 @@ export default function Dashboard(props: DashboardProps) {
             </Match>
             <Match when={view() === 'contacts'}>
               <ContactsView />
+            </Match>
+            <Match when={view() === 'chats'}>
+              <ChatsView />
             </Match>
           </Switch>
         </main>

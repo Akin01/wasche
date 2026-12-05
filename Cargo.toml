@@ -24,7 +24,7 @@ serde_json = "1.0"
 tokio = { version = "1", features = ["full"] }
 
 # WhatsApp Protocol Engine
-whatsapp-rust = { git = "https://github.com/crmne/whatsapp-rust", rev = "94f7c1376f8f6a77c55d85570a260600ad27de0b", default-features = false, features = ["sqlite-storage", "tokio-transport", "tokio-runtime", "ureq-client", "tokio-native"] }
+whatsapp-rust = { version = "0.8.0", default-features = false, features = ["sqlite-storage", "tokio-transport", "tokio-runtime", "ureq-client", "tokio-native", "signal"] }
 
 # Storage
 rusqlite = { version = "0.40", features = ["bundled"] }

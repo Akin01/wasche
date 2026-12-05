@@ -21,9 +21,6 @@ export function delayRangeError(min: number, max: number): string {
 export const messagesPerHour = (min: number, max: number) =>
   Math.round(3600 / Math.max(1, (min + max) / 2));
 
-const INPUT_CLASS =
-  'w-full h-8 bg-[#111b21] border border-[#2a3942] rounded-lg pl-2.5 pr-6 text-xs text-[#e9edef] tabular-nums outline-none focus:border-[#00a884] [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none';
-
 /**
  * Presets plus shortest / longest inputs for the random delay between messages, with the
  * validation message under them. Values are seconds; NaN means the field is empty.
@@ -38,7 +35,7 @@ export default function DelayRangeFields(props: {
     const value = () => (which === 'min' ? props.min : props.max);
     return (
       <label class="block">
-        <span class="block text-[11px] text-[#8696a0] mb-1">
+        <span class="block text-[11px] text-text-muted mb-1">
           {which === 'min' ? 'Shortest' : 'Longest'}
         </span>
         <span class="relative block">
@@ -48,7 +45,7 @@ export default function DelayRangeFields(props: {
             min="1"
             max="600"
             inputmode="numeric"
-            class={INPUT_CLASS}
+            class="input-field pl-2.5 pr-6 tabular-nums [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
             value={Number.isNaN(value()) ? '' : value()}
             onInput={(e) => {
               const v = e.currentTarget.valueAsNumber;
@@ -56,7 +53,7 @@ export default function DelayRangeFields(props: {
               else props.onChange(props.min, v);
             }}
           />
-          <span class="absolute right-2.5 top-1/2 -translate-y-1/2 text-[11px] text-[#8696a0] pointer-events-none">
+          <span class="absolute right-2.5 top-1/2 -translate-y-1/2 text-[11px] text-text-muted pointer-events-none">
             s
           </span>
         </span>
@@ -88,7 +85,7 @@ export default function DelayRangeFields(props: {
         {field('max')}
       </div>
       <Show when={error()}>
-        <p role="alert" class="text-[11px] text-[#f15c6d] m-0">
+        <p role="alert" class="text-[11px] text-danger m-0">
           {error()}
         </p>
       </Show>

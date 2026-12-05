@@ -1,9 +1,14 @@
+import type { JSX } from '@solidjs/web';
 import type { Component } from 'solid-js';
 import { AlertCircle, CheckCheck, Clock, RotateCw, X } from '../../icons';
 
-type Style = { label: string; class: string; icon: Component<{ size?: number; class?: string }> };
+type Style = {
+  label: string;
+  class: string;
+  icon: Component<{ size?: number; class?: JSX.ClassValue }>;
+};
 
-const MUTED = 'text-[#8696a0] bg-[#202c33] border-[#2a3942]';
+const MUTED = 'text-text-muted bg-surface border-border-light';
 
 /** WhatsApp's "typing…" cue: three bouncing dots (`.typing-dot` in global.css). */
 const TypingDots: Style['icon'] = () => (
@@ -20,22 +25,22 @@ export const STATUS_STYLE: Record<string, Style> = {
   // Claimed by the sender: the recipient sees "typing…" for a few seconds, then the message.
   typing: {
     label: 'Typing',
-    class: 'text-[#53bdeb] bg-[#53bdeb]/10 border-[#53bdeb]/30',
+    class: 'text-info bg-info/10 border-info/30',
     icon: TypingDots
   },
   retrying: {
     label: 'Retrying',
-    class: 'text-[#ffbc38] bg-[#ffbc38]/10 border-[#ffbc38]/30',
+    class: 'text-warning bg-warning/10 border-warning/30',
     icon: RotateCw
   },
   sent: {
     label: 'Sent',
-    class: 'text-[#00a884] bg-[#00a884]/10 border-[#00a884]/30',
+    class: 'text-accent bg-accent/10 border-accent/30',
     icon: CheckCheck
   },
   failed: {
     label: 'Failed',
-    class: 'text-[#f15c6d] bg-[#f15c6d]/10 border-[#f15c6d]/30',
+    class: 'text-danger bg-danger/10 border-danger/30',
     icon: AlertCircle
   },
   aborted: { label: 'Aborted', class: MUTED, icon: X },
@@ -48,7 +53,10 @@ export default function StatusChip(props: { status: string }) {
     STATUS_STYLE[props.status.toLowerCase()] ?? { label: props.status, class: MUTED, icon: Clock };
   return (
     <span
-      class={`inline-flex items-center gap-1 h-5 px-1.5 rounded-md border text-[11px] font-medium whitespace-nowrap ${style().class}`}
+      class={[
+        'inline-flex items-center gap-1 h-5 px-1.5 rounded-md border text-[11px] font-medium whitespace-nowrap',
+        style().class
+      ]}
     >
       {style().icon({ size: 11 })}
       {style().label}

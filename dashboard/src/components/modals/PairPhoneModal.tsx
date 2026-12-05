@@ -32,15 +32,15 @@ export default function PairPhoneModal(props: { accountId: string; onClose: () =
 
   return (
     <div class="space-y-4">
-      <p class="text-xs text-[#8696a0]">
+      <p class="text-xs text-text-muted">
         Enter your phone number (with country code) to receive an 8-character pairing code on your
         phone.
       </p>
       <div>
-        <label class="block text-xs font-semibold text-[#8696a0] mb-1.5">Phone number</label>
+        <label class="block text-xs font-semibold text-text-muted mb-1.5">Phone number</label>
         <input
           type="text"
-          class="w-full bg-[#111b21] border border-[#2a3942] rounded-xl px-3.5 py-2.5 text-sm text-[#e9edef] focus:outline-none focus:border-[#00a884]"
+          class="w-full bg-panel border border-border-light rounded-xl px-3.5 py-2.5 text-sm text-text-main focus:outline-none focus:border-accent"
           placeholder="e.g. 628123456789"
           value={pairPhoneInput()}
           onInput={(e) => setPairPhoneInput(e.currentTarget.value)}
@@ -48,28 +48,20 @@ export default function PairPhoneModal(props: { accountId: string; onClose: () =
       </div>
 
       <Show when={pairCode()}>
-        <div class="p-4 bg-[#111b21] rounded-xl border border-[#00a884] text-center space-y-1">
-          <span class="text-xs text-[#8696a0] block">Pairing code</span>
-          <strong class="text-2xl font-mono text-[#00a884] tracking-widest block">
-            {pairCode()}
-          </strong>
-          <span class="text-[11px] text-[#8696a0] block">
+        <div class="p-4 bg-panel rounded-xl border border-accent text-center space-y-1">
+          <span class="text-xs text-text-muted block">Pairing code</span>
+          <strong class="text-2xl font-mono text-accent tracking-widest block">{pairCode()}</strong>
+          <span class="text-[11px] text-text-muted block">
             Enter this 8-digit code on your WhatsApp notification.
           </span>
         </div>
       </Show>
 
-      <div class="flex items-center justify-end gap-2.5 pt-4 border-t border-[#222d34]">
-        <button
-          class="btn-cancel h-8 px-3.5 text-xs font-medium rounded-lg cursor-pointer"
-          onClick={props.onClose}
-        >
+      <div class="flex items-center justify-end gap-2.5 pt-4 border-t border-border">
+        <button class="btn-cancel leading-(--text-xs--line-height)" onClick={() => props.onClose()}>
           Cancel
         </button>
-        <button
-          class="btn-accent h-8 px-3.5 text-xs font-medium rounded-lg cursor-pointer"
-          onClick={handleRequestCode}
-        >
+        <button class="btn-accent leading-(--text-xs--line-height)" onClick={handleRequestCode}>
           Request pairing code
         </button>
       </div>

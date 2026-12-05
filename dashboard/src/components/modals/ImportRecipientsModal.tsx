@@ -8,7 +8,6 @@ import {
   countLocalNumbers,
   FIELD_LABEL_CLASS,
   FilePickerField,
-  HINT_CLASS,
   HeaderRowToggle,
   ImportSection,
   ImportSuccess,
@@ -51,18 +50,18 @@ function FormatExample() {
           type="button"
           aria-expanded={open() ? 'true' : 'false'}
           aria-controls={panelId}
-          class="h-7! px-1.5! -ml-1.5! rounded-md! text-xs! font-medium! flex items-center gap-1.5 bg-transparent! border-none! text-[#8696a0]! hover:text-[#e9edef]! cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-accent/70"
+          class="h-7 px-1.5 -ml-1.5 rounded-md text-xs font-medium bg-transparent border-none text-text-muted hover:text-text-main outline-none focus-visible:ring-2 focus-visible:ring-accent/70"
           onClick={() => setOpen(!open())}
         >
           <ChevronDown
             size={13}
-            class={`transition-transform duration-150 ${open() ? '' : '-rotate-90'}`}
+            class={['transition-transform duration-150', { '-rotate-90': !open() }]}
           />
           Which columns does the file need?
         </button>
         <button
           type="button"
-          class="h-7! px-2! rounded-md! text-xs! font-medium! flex items-center gap-1.5 bg-transparent! border-none! text-[#00a884]! hover:text-[#00c49f]! cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-accent/70"
+          class="h-7 px-2 rounded-md text-xs font-medium bg-transparent border-none text-accent hover:text-accent-light outline-none focus-visible:ring-2 focus-visible:ring-accent/70"
           onClick={downloadSample}
         >
           <Download size={12} />
@@ -72,25 +71,26 @@ function FormatExample() {
       <Show when={open()}>
         <div
           id={panelId}
-          class="mt-2 rounded-xl border border-dashed border-[#2a3942] overflow-hidden animate-fade"
+          class="mt-2 rounded-xl border border-dashed border-border-light overflow-hidden animate-fade"
         >
-          <p class="text-[11px] font-semibold text-[#8696a0] m-0 px-3 pt-2.5">Example file</p>
+          <p class="text-[11px] font-semibold text-text-muted m-0 px-3 pt-2.5">Example file</p>
           <div class="overflow-x-auto">
             <table class="w-full text-[11px] border-collapse">
               <thead>
                 <tr>
                   <For each={SAMPLE_HEADERS}>
                     {(h, i) => (
-                      <th class="text-left font-normal px-3 pt-2 pb-1.5 border-b border-[#2a3942]/60 whitespace-nowrap">
-                        <span class="block font-mono text-[#e9edef]">{h}</span>
+                      <th class="text-left font-normal px-3 pt-2 pb-1.5 border-b border-border-light/60 whitespace-nowrap">
+                        <span class="block font-mono text-text-main">{h}</span>
                         <span
-                          class={`block text-[11px] mt-0.5 ${
+                          class={[
+                            'block text-[11px] mt-0.5',
                             i() === 0
-                              ? 'text-[#00a884]'
+                              ? 'text-accent'
                               : i() === 1
-                                ? 'text-[#8696a0]'
-                                : 'font-mono text-[#53bdeb]'
-                          }`}
+                                ? 'text-text-muted'
+                                : 'font-mono text-info'
+                          ]}
                         >
                           {role(i())}
                         </span>
@@ -104,9 +104,7 @@ function FormatExample() {
                   {(row) => (
                     <tr>
                       <For each={row}>
-                        {(cell) => (
-                          <td class="px-3 py-1.5 text-[#aebac1] whitespace-nowrap">{cell}</td>
-                        )}
+                        {(cell) => <td class="px-3 py-1.5 text-icon whitespace-nowrap">{cell}</td>}
                       </For>
                     </tr>
                   )}
@@ -114,10 +112,10 @@ function FormatExample() {
               </tbody>
             </table>
           </div>
-          <p class="text-[11px] text-[#8696a0] m-0 px-3 py-2 border-t border-[#2a3942]/60 leading-relaxed">
+          <p class="text-[11px] text-text-muted m-0 px-3 py-2 border-t border-border-light/60 leading-relaxed">
             Column names can differ; you match them after choosing the file. Every column besides
             phone and name becomes a template variable, like{' '}
-            <code class="font-mono text-[#53bdeb]">{'{invoice_no}'}</code>.
+            <code class="font-mono text-info">{'{invoice_no}'}</code>.
           </p>
         </div>
       </Show>
@@ -231,7 +229,7 @@ export default function ImportRecipientsModal(props: { campaignId: number; onClo
                 <Show
                   when={customKeys().length > 0}
                   fallback={
-                    <p class={HINT_CLASS}>
+                    <p class="field-hint">
                       No extra columns. Add columns like discount or invoice_no to personalize the
                       template.
                     </p>
@@ -240,7 +238,7 @@ export default function ImportRecipientsModal(props: { campaignId: number; onClo
                   <ul class="flex items-center gap-1.5 flex-wrap m-0 p-0 list-none">
                     <For each={customKeys()}>
                       {(k) => (
-                        <li class="h-6 px-2 rounded-md text-[11px] font-mono text-[#e9edef] bg-[#111b21] border border-[#2a3942] flex items-center">
+                        <li class="h-6 px-2 rounded-md text-[11px] font-mono text-text-main bg-panel border border-border-light flex items-center">
                           {`{${k.key}}`}
                         </li>
                       )}
@@ -269,7 +267,7 @@ export default function ImportRecipientsModal(props: { campaignId: number; onClo
           <div class="modal-footer">
             <span
               aria-live="polite"
-              class={`text-xs ${blocker() ? 'text-[#8696a0]' : 'text-[#e9edef]'}`}
+              class={['text-xs', blocker() ? 'text-text-muted' : 'text-text-main']}
             >
               {blocker() ||
                 `${pending().length} recipient${pending().length === 1 ? '' : 's'} ready`}
@@ -277,14 +275,14 @@ export default function ImportRecipientsModal(props: { campaignId: number; onClo
             <div class="ml-auto flex items-center gap-2.5">
               <button
                 type="button"
-                class="btn-cancel h-8 px-3.5 text-xs font-medium rounded-lg cursor-pointer"
+                class="btn-cancel leading-(--text-xs--line-height)"
                 onClick={props.onClose}
               >
                 Cancel
               </button>
               <button
                 type="button"
-                class="btn-accent h-8 px-3.5 text-xs font-medium rounded-lg cursor-pointer flex items-center gap-1.5"
+                class="btn-accent leading-(--text-xs--line-height)"
                 disabled={!canSubmit()}
                 onClick={handleSubmit}
               >
@@ -304,7 +302,7 @@ export default function ImportRecipientsModal(props: { campaignId: number; onClo
               submittedLabels().length === 1 ? '' : 's'
             } to the campaign`}
           >
-            <span class="block text-[#8696a0]">
+            <span class="block text-text-muted">
               {res().seeded} contact{res().seeded === 1 ? '' : 's'} saved to the contacts archive
             </span>
           </ImportSuccess>
@@ -312,10 +310,10 @@ export default function ImportRecipientsModal(props: { campaignId: number; onClo
             invalid={res().invalid}
             describeRow={(row) => submittedLabels()[row] ?? `Row ${row + 1}`}
           />
-          <div class="modal-footer justify-end!">
+          <div class="modal-footer justify-end">
             <button
               type="button"
-              class="btn-accent h-8 px-3.5 text-xs font-medium rounded-lg cursor-pointer"
+              class="btn-accent leading-(--text-xs--line-height)"
               onClick={props.onClose}
             >
               Done

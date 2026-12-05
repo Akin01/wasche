@@ -42,8 +42,8 @@ export function groupChipStyle(group: {
   if (brightness(color) < 0.35) {
     return {
       background: `${color}cc`,
-      border: `1px solid color-mix(in srgb, ${color} 55%, #e9edef)`,
-      color: '#e9edef'
+      border: `1px solid color-mix(in srgb, ${color} 55%, var(--color-text-main))`,
+      color: 'var(--color-text-main)'
     };
   }
   return {

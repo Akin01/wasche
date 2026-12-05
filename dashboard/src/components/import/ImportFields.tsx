@@ -1,4 +1,4 @@
-import { createSignal, createMemo, createUniqueId, onSettled, Show, For } from 'solid-js';
+import { createSignal, createMemo, createUniqueId, onSettled, Show, For, untrack } from 'solid-js';
 import type { Accessor, Setter } from 'solid-js';
 import type { JSX } from '@solidjs/web';
 import { Checkbox } from '@kobalte/core/checkbox';
@@ -28,11 +28,8 @@ import {
   Search
 } from '../../icons';
 
-export const FIELD_LABEL_CLASS = 'block text-xs font-medium text-[#aebac1] mb-1.5';
-export const SECTION_TITLE_CLASS = 'text-sm font-semibold text-[#e9edef] m-0';
-export const HINT_CLASS = 'text-[11px] text-[#8696a0] mt-1';
-export const TEXT_INPUT_CLASS =
-  'w-full h-8 bg-[#111b21] border border-[#2a3942] rounded-lg px-2.5 text-xs text-[#e9edef] placeholder-[#8696a0] focus:outline-none focus:border-[#00a884] focus-visible:ring-2 focus-visible:ring-[#00a884]/40';
+export const FIELD_LABEL_CLASS = 'block text-xs font-medium text-icon mb-1.5';
+export const SECTION_TITLE_CLASS = 'text-sm font-semibold text-text-main m-0';
 
 /** File-backed table state with auto-detected phone/name columns. */
 export interface SpreadsheetSource {
@@ -126,7 +123,7 @@ export function ImportSection(props: { step: number; title: string; children: JS
       <div class="flex items-center gap-2">
         <span
           aria-hidden="true"
-          class="w-5 h-5 rounded-full border border-[#2a3942] text-[11px] font-semibold text-[#8696a0] flex items-center justify-center shrink-0"
+          class="w-5 h-5 rounded-full border border-border-light text-[11px] font-semibold text-text-muted flex items-center justify-center shrink-0"
         >
           {props.step}
         </span>
@@ -184,13 +181,14 @@ export function FilePickerField(props: { source: SpreadsheetSource }) {
             aria-label="Choose a spreadsheet file"
             aria-describedby={props.source.error() ? errorId : undefined}
             aria-busy={props.source.loading() ? 'true' : undefined}
-            class={`focus-ring w-full rounded-xl border border-dashed px-4 py-6 flex flex-col items-center justify-center gap-1.5 text-center cursor-pointer transition-colors ${
+            class={[
+              'focus-ring w-full rounded-xl border border-dashed px-4 py-6 flex flex-col items-center justify-center gap-1.5 text-center cursor-pointer transition-colors',
               dragOver()
-                ? 'border-[#00a884] bg-[#00a884]/10'
+                ? 'border-accent bg-accent/10'
                 : props.source.error()
-                  ? 'border-[#f15c6d]/60 bg-[#111b21]'
-                  : 'border-[#2a3942] bg-[#111b21] hover:border-[#8696a0]'
-            }`}
+                  ? 'border-danger/60 bg-panel'
+                  : 'border-border-light bg-panel hover:border-text-muted'
+            ]}
             onClick={open}
             onKeyDown={(e) => {
               if (e.key === 'Enter' || e.key === ' ') {
@@ -202,23 +200,23 @@ export function FilePickerField(props: { source: SpreadsheetSource }) {
           >
             <Show
               when={!props.source.loading()}
-              fallback={<RefreshCw size={18} class="text-[#8696a0] animate-spin" />}
+              fallback={<RefreshCw size={18} class="text-text-muted animate-spin" />}
             >
-              <FileUp size={18} class="text-[#8696a0]" />
+              <FileUp size={18} class="text-text-muted" />
             </Show>
-            <span class="text-xs font-medium text-[#e9edef]">
+            <span class="text-xs font-medium text-text-main">
               {props.source.loading()
                 ? 'Reading file…'
                 : dragOver()
                   ? 'Drop to load this file'
                   : 'Drop a .csv, .xlsx or .xls file here'}
             </span>
-            <span class="text-[11px] text-[#8696a0]">Only the first worksheet is read</span>
+            <span class="text-[11px] text-text-muted">Only the first worksheet is read</span>
             {/* Looks like a button so the drop area reads as clickable; the whole area is the control. */}
             <Show when={!props.source.loading() && !dragOver()}>
               <span
                 aria-hidden="true"
-                class="mt-1.5 h-7 px-3 rounded-lg border border-[#2a3942] bg-[#202c33] text-xs font-medium text-[#e9edef] flex items-center"
+                class="mt-1.5 h-7 px-3 rounded-lg border border-border-light bg-surface text-xs font-medium text-text-main flex items-center"
               >
                 Browse files
               </span>
@@ -227,22 +225,23 @@ export function FilePickerField(props: { source: SpreadsheetSource }) {
         }
       >
         <div
-          class={`w-full rounded-xl border px-3.5 py-3 flex items-center gap-3 transition-colors ${
-            dragOver() ? 'border-[#00a884] bg-[#00a884]/10' : 'border-[#2a3942] bg-[#111b21]'
-          }`}
+          class={[
+            'w-full rounded-xl border px-3.5 py-3 flex items-center gap-3 transition-colors',
+            dragOver() ? 'border-accent bg-accent/10' : 'border-border-light bg-panel'
+          ]}
           {...dropHandlers}
         >
-          <FileText size={18} class="text-[#8696a0] shrink-0" />
+          <FileText size={18} class="text-text-muted shrink-0" />
           <div class="min-w-0 flex-1">
-            <p class="text-xs font-medium text-[#e9edef] truncate m-0">{props.source.fileName()}</p>
-            <p class="text-[11px] text-[#8696a0] m-0">
+            <p class="text-xs font-medium text-text-main truncate m-0">{props.source.fileName()}</p>
+            <p class="text-[11px] text-text-muted m-0">
               {props.source.table().rows.length} data row
               {props.source.table().rows.length === 1 ? '' : 's'}
             </p>
           </div>
           <button
             type="button"
-            class="btn-cancel h-7 px-3 text-xs font-medium rounded-lg cursor-pointer shrink-0"
+            class="btn-cancel leading-(--text-xs--line-height) shrink-0"
             disabled={props.source.loading()}
             onClick={open}
           >
@@ -254,7 +253,7 @@ export function FilePickerField(props: { source: SpreadsheetSource }) {
         <p
           id={errorId}
           role="alert"
-          class="flex items-start gap-1.5 text-xs text-[#f15c6d] mt-2 p-2.5 rounded-lg border border-[#f15c6d]/40 bg-[#f15c6d]/10"
+          class="flex items-start gap-1.5 text-xs text-danger mt-2 p-2.5 rounded-lg border border-danger/40 bg-danger/10"
         >
           <AlertTriangle size={13} class="shrink-0 mt-0.5" />
           <span>{props.source.error()}</span>
@@ -313,26 +312,26 @@ export function OptionSelect(props: {
       itemComponent={(itemProps) => (
         <Select.Item
           item={itemProps.item}
-          class="px-2.5 py-2 text-xs rounded-lg cursor-pointer flex items-center gap-2 text-[#e9edef] outline-none data-[highlighted]:bg-[#202c33]"
+          class="px-2.5 py-2 text-xs rounded-lg cursor-pointer flex items-center gap-2 text-text-main outline-none data-[highlighted]:bg-surface"
         >
           <Select.ItemLabel class="flex-1 truncate">
             <OptionSwatch color={itemProps.item.rawValue.swatch} />
             {itemProps.item.rawValue.label}
           </Select.ItemLabel>
           <Show when={itemProps.item.rawValue.detail}>
-            <span class="text-[11px] text-[#8696a0] tabular-nums">
+            <span class="text-[11px] text-text-muted tabular-nums">
               {itemProps.item.rawValue.detail}
             </span>
           </Show>
           <Select.ItemIndicator>
-            <Check size={13} class="text-[#00a884]" />
+            <Check size={13} class="text-accent" />
           </Select.ItemIndicator>
         </Select.Item>
       )}
     >
       <Select.Label class={FIELD_LABEL_CLASS}>{props.label}</Select.Label>
-      <Select.Trigger class="w-full! h-8! px-2.5! flex! items-center! gap-2 bg-[#111b21]! border! border-[#2a3942]! rounded-lg! text-xs! font-normal! text-[#e9edef] cursor-pointer outline-none hover:border-[#3b4a54]! focus-visible:border-[#00a884]! focus-visible:ring-2 focus-visible:ring-[#00a884]/40">
-        <Select.Value<SelectOption> class="flex-1 min-w-0 truncate text-left data-[placeholder-shown]:text-[#8696a0]">
+      <Select.Trigger class="w-full h-8 px-2.5 flex items-center bg-panel border border-border-light rounded-lg text-xs font-normal outline-none hover:border-checkbox-border focus-visible:border-accent focus-visible:ring-2 focus-visible:ring-accent/40">
+        <Select.Value<SelectOption> class="flex-1 min-w-0 truncate text-left data-[placeholder-shown]:text-text-muted">
           {(state) => (
             <>
               <OptionSwatch color={state.selectedOption()?.swatch} />
@@ -340,12 +339,12 @@ export function OptionSelect(props: {
             </>
           )}
         </Select.Value>
-        <Select.Icon class="shrink-0 text-[#8696a0]">
+        <Select.Icon class="shrink-0 text-text-muted">
           <ChevronDown size={14} />
         </Select.Icon>
       </Select.Trigger>
       <Select.Portal>
-        <Select.Content class="bg-[#182229] border border-[#2a3942] rounded-xl shadow-dropdown p-1.5 z-[100] animate-popover">
+        <Select.Content class="bg-card border border-border-light rounded-xl shadow-dropdown p-1.5 z-[100] animate-popover">
           <Select.Listbox class="max-h-64 overflow-y-auto space-y-0.5 outline-none" />
         </Select.Content>
       </Select.Portal>
@@ -370,7 +369,7 @@ export function ColumnSelect(props: {
         <>
           {props.label}
           <Show when={props.optional}>
-            <span class="text-[#8696a0] font-normal"> (optional)</span>
+            <span class="text-text-muted font-normal"> (optional)</span>
           </Show>
         </>
       }
@@ -390,12 +389,12 @@ export function HeaderRowToggle(props: { source: SpreadsheetSource }) {
       class="flex items-center gap-2 cursor-pointer select-none"
     >
       <Checkbox.Input class="sr-only peer" />
-      <Checkbox.Control class="w-4 h-4 rounded border border-[#2a3942] bg-[#182229] flex items-center justify-center shrink-0 peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-[#00a884]">
+      <Checkbox.Control class="w-4 h-4 rounded border border-border-light bg-card flex items-center justify-center shrink-0 peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-accent">
         <Checkbox.Indicator>
-          <Check size={11} class="text-[#00a884]" />
+          <Check size={11} class="text-accent" />
         </Checkbox.Indicator>
       </Checkbox.Control>
-      <Checkbox.Label class="text-xs text-[#e9edef] cursor-pointer">
+      <Checkbox.Label class="text-xs text-text-main cursor-pointer">
         First row contains column headers
       </Checkbox.Label>
     </Checkbox>
@@ -420,21 +419,22 @@ export function PreviewTable(props: {
         Preview, first {Math.min(props.rows.length, props.total)} of {props.total} row
         {props.total === 1 ? '' : 's'}
       </p>
-      <div class="max-h-48 overflow-auto border border-[#2a3942] rounded-xl bg-[#111b21]">
+      <div class="max-h-48 overflow-auto border border-border-light rounded-xl bg-panel">
         <table aria-labelledby={captionId} class="w-full text-[11px] text-left border-collapse">
-          <thead class="sticky top-0 z-1 bg-[#182229]">
+          <thead class="sticky top-0 z-1 bg-card">
             <tr>
               <For each={props.headers} keyed={false}>
                 {(h, i) => (
                   <th
                     scope="col"
-                    class={`px-2.5 py-1.5 font-semibold whitespace-nowrap border-b border-[#2a3942] ${
-                      role(i) ? 'text-[#e9edef] bg-[#202c33]' : 'text-[#8696a0]'
-                    }`}
+                    class={[
+                      'px-2.5 py-1.5 font-semibold whitespace-nowrap border-b border-border-light',
+                      role(i) ? 'text-text-main bg-surface' : 'text-text-muted'
+                    ]}
                   >
                     {h()}
                     <Show when={role(i)}>
-                      <span class="ml-1.5 px-1.5 py-px rounded text-[11px] font-medium text-[#00a884] border border-[#00a884]/40">
+                      <span class="ml-1.5 px-1.5 py-px rounded text-[11px] font-medium text-accent border border-accent/40">
                         {role(i)}
                       </span>
                     </Show>
@@ -447,21 +447,23 @@ export function PreviewTable(props: {
             <For each={props.rows} keyed={false}>
               {(row) => (
                 <tr
-                  class={`border-b border-[#2a3942]/40 last:border-b-0 ${
-                    phoneEmpty(row()) ? 'bg-[#f15c6d]/8' : ''
-                  }`}
+                  class={[
+                    'border-b border-border-light/40 last:border-b-0',
+                    { 'bg-danger/8': phoneEmpty(row()) }
+                  ]}
                   title={phoneEmpty(row()) ? 'Skipped: phone cell is empty' : undefined}
                 >
                   <For each={row()} keyed={false}>
                     {(cell, i) => (
                       <td
-                        class={`px-2.5 py-1.5 whitespace-nowrap max-w-48 truncate ${
-                          role(i) ? 'bg-[#202c33]/50 text-[#e9edef]' : 'text-[#aebac1]'
-                        }`}
+                        class={[
+                          'px-2.5 py-1.5 whitespace-nowrap max-w-48 truncate',
+                          role(i) ? 'bg-surface/50 text-text-main' : 'text-icon'
+                        ]}
                       >
                         <Show
                           when={!(i === props.phoneColumn && phoneEmpty(row()))}
-                          fallback={<span class="text-[#f15c6d]">Empty, skipped</span>}
+                          fallback={<span class="text-danger">Empty, skipped</span>}
                         >
                           {cell()}
                         </Show>
@@ -539,8 +541,11 @@ export function CountryCodeSelect(props: {
   localCount: number;
 }) {
   const id = createUniqueId();
+  // Seeded once: several countries share a dial code, so the choice is kept here rather
+  // than derived from `value`.
   const [selected, setSelected] = createSignal<Country>(
-    COUNTRY_OPTIONS.find((c) => c.dial === props.value && c.dial !== '') ?? NO_COUNTRY
+    untrack(() => COUNTRY_OPTIONS.find((c) => c.dial === props.value && c.dial !== '')) ??
+      NO_COUNTRY
   );
   const [source, setSource] = createSignal('');
 
@@ -659,23 +664,23 @@ export function CountryCodeSelect(props: {
       >
         <div
           ref={controlEl}
-          class="flex items-center h-8 bg-[#111b21] border border-[#2a3942] rounded-lg focus-within:border-[#00a884] focus-within:ring-2 focus-within:ring-[#00a884]/40"
+          class="flex items-center h-8 bg-panel border border-border-light rounded-lg focus-within:border-accent focus-within:ring-2 focus-within:ring-accent/40"
         >
-          <Search size={13} class="ml-2.5 shrink-0 text-[#8696a0]" />
+          <Search size={13} class="ml-2.5 shrink-0 text-text-muted" />
           <input
             ref={inputEl}
             id={inputId}
             type="text"
             role="combobox"
             autocomplete="off"
-            spellcheck={false}
+            spellcheck="false"
             aria-autocomplete="list"
             aria-expanded={open() ? 'true' : 'false'}
             aria-controls={listId}
             aria-activedescendant={activeOption() ? optionId(activeOption()!) : undefined}
             aria-describedby={`${id}-hint`}
             placeholder="Search country or code"
-            class="flex-1 min-w-0 h-full bg-transparent! px-2! text-xs! text-[#e9edef] placeholder-[#8696a0] outline-none border-none!"
+            class="flex-1 min-w-0 h-full bg-transparent px-2 text-xs text-text-main placeholder-text-muted outline-none border-none"
             value={query() ?? countryLabel(selected())}
             onInput={(e) => {
               setQuery(e.currentTarget.value);
@@ -694,7 +699,7 @@ export function CountryCodeSelect(props: {
             type="button"
             tabindex={-1}
             aria-label={open() ? 'Hide countries' : 'Show countries'}
-            class="h-full w-8! flex-none! flex items-center justify-center text-[#8696a0] hover:text-[#e9edef] bg-transparent! border-none! p-0! rounded-none! cursor-pointer"
+            class="h-full w-8 flex-none justify-center bg-transparent border-none p-0 rounded-none"
             onClick={() => {
               if (open()) closeList();
               else openList();
@@ -706,7 +711,7 @@ export function CountryCodeSelect(props: {
         </div>
         <Popover.Portal>
           <Popover.Content
-            class="bg-[#182229] border border-[#2a3942] rounded-xl shadow-dropdown p-1.5 z-[100] animate-popover outline-none"
+            class="bg-card border border-border-light rounded-xl shadow-dropdown p-1.5 z-[100] animate-popover outline-none"
             onOpenAutoFocus={(e) => e.preventDefault()}
             onCloseAutoFocus={(e) => e.preventDefault()}
             onInteractOutside={(e) => {
@@ -716,7 +721,9 @@ export function CountryCodeSelect(props: {
             <Show
               when={matches().length > 0}
               fallback={
-                <p class="px-2.5 py-2 text-xs text-[#8696a0] m-0">No country matches "{query()}"</p>
+                <p class="px-2.5 py-2 text-xs text-text-muted m-0">
+                  No country matches "{query()}"
+                </p>
               }
             >
               <ul
@@ -733,22 +740,22 @@ export function CountryCodeSelect(props: {
                       role="option"
                       aria-selected={c === selected() ? 'true' : 'false'}
                       data-active={i() === active() ? '' : undefined}
-                      class="px-2.5 py-2 text-xs rounded-lg cursor-pointer flex items-baseline gap-2.5 text-[#e9edef] data-[active]:bg-[#202c33]"
+                      class="px-2.5 py-2 text-xs rounded-lg cursor-pointer flex items-baseline gap-2.5 text-text-main data-[active]:bg-surface"
                       // Keep focus in the input so typing continues to filter.
                       onMouseDown={(e) => e.preventDefault()}
                       onMouseMove={() => setActive(i())}
                       onClick={() => commit(c)}
                     >
-                      <span class="w-7 shrink-0 text-[11px] font-semibold text-[#8696a0] tabular-nums">
+                      <span class="w-7 shrink-0 text-[11px] font-semibold text-text-muted tabular-nums">
                         {c.iso || '-'}
                       </span>
                       <span class="flex-1 truncate">{c.name}</span>
                       <Show when={c.dial}>
-                        <span class="font-mono text-[11px] text-[#8696a0]">+{c.dial}</span>
+                        <span class="font-mono text-[11px] text-text-muted">+{c.dial}</span>
                       </Show>
                       <span class="w-[13px] shrink-0 self-center">
                         <Show when={c === selected()}>
-                          <Check size={13} class="text-[#00a884]" />
+                          <Check size={13} class="text-accent" />
                         </Show>
                       </span>
                     </li>
@@ -762,16 +769,16 @@ export function CountryCodeSelect(props: {
       <Show
         when={props.value === '' && props.localCount > 0}
         fallback={
-          <p id={`${id}-hint`} class={HINT_CLASS}>
+          <p id={`${id}-hint`} class="field-hint">
             {/* Where the preselected country came from; nothing to explain for "No default code". */}
             <Show when={source() && selected().iso}>
-              <span class="text-[#aebac1]">{source()}. </span>
+              <span class="text-icon">{source()}. </span>
             </Show>
             Applied to local numbers that start with 0. Numbers with + or 00 are kept as they are.
           </p>
         }
       >
-        <p id={`${id}-hint`} role="status" class={`${HINT_CLASS} text-[#ffbc38]!`}>
+        <p id={`${id}-hint`} role="status" class="field-hint text-warning">
           {props.localCount} number{props.localCount === 1 ? '' : 's'} start
           {props.localCount === 1 ? 's' : ''} with 0 and will be skipped unless you pick a country.
         </p>
@@ -786,8 +793,8 @@ export function InvalidRowsPanel(props: {
 }) {
   return (
     <Show when={props.invalid.length > 0}>
-      <div class="p-3 rounded-xl border border-[#f15c6d]/40 bg-[#f15c6d]/10 space-y-2">
-        <div class="flex items-center gap-1.5 text-xs font-semibold text-[#f15c6d]">
+      <div class="p-3 rounded-xl border border-danger/40 bg-danger/10 space-y-2">
+        <div class="flex items-center gap-1.5 text-xs font-semibold text-danger">
           <AlertTriangle size={13} />
           <span>
             {props.invalid.length} row{props.invalid.length === 1 ? '' : 's'} skipped
@@ -797,9 +804,9 @@ export function InvalidRowsPanel(props: {
           <For each={props.invalid}>
             {(item) => (
               <li class="text-[11px] flex items-baseline gap-2">
-                <span class="text-[#8696a0] shrink-0">{props.describeRow(item.row)}</span>
-                <span class="font-mono text-[#e9edef] shrink-0">{item.phone || '(empty)'}</span>
-                <span class="text-[#8696a0] truncate">{item.reason}</span>
+                <span class="text-text-muted shrink-0">{props.describeRow(item.row)}</span>
+                <span class="font-mono text-text-main shrink-0">{item.phone || '(empty)'}</span>
+                <span class="text-text-muted truncate">{item.reason}</span>
               </li>
             )}
           </For>
@@ -814,11 +821,11 @@ export function ImportSuccess(props: { title: string; children?: JSX.Element }) 
   return (
     <div
       role="status"
-      class="flex items-start gap-3 p-3 rounded-xl border border-[#00a884]/40 bg-[#00a884]/10"
+      class="flex items-start gap-3 p-3 rounded-xl border border-accent/40 bg-accent/10"
     >
-      <CheckCircle2 size={18} class="text-[#00a884] shrink-0 mt-0.5" />
+      <CheckCircle2 size={18} class="text-accent shrink-0 mt-0.5" />
       <div class="min-w-0 text-xs space-y-0.5">
-        <strong class="block text-[#e9edef]">{props.title}</strong>
+        <strong class="block text-text-main">{props.title}</strong>
         {props.children}
       </div>
     </div>

@@ -5,7 +5,7 @@ export interface IconProps {
   size?: number | string;
   strokeWidth?: number | string;
   fill?: string;
-  class?: string;
+  class?: JSX.ClassValue;
   style?: string | JSX.CSSProperties;
   onClick?: (e: MouseEvent) => void;
   title?: string;
@@ -15,23 +15,23 @@ type SvgNode = [string, Record<string, string | number | undefined>];
 
 function createIcon(dNodes: SvgNode[]) {
   return (props: IconProps) => {
-    const size = props.size || 24;
-    const stroke = props.strokeWidth || 2;
+    const size = () => props.size || 24;
     return (
       <svg
         xmlns="http://www.w3.org/2000/svg"
-        width={size}
-        height={size}
+        width={size()}
+        height={size()}
         viewBox="0 0 24 24"
         fill={props.fill || 'none'}
         stroke="currentColor"
-        stroke-width={stroke}
+        stroke-width={props.strokeWidth || 2}
         stroke-linecap="round"
         stroke-linejoin="round"
         class={props.class}
         style={props.style}
-        onClick={props.onClick}
+        onClick={(e) => props.onClick?.(e)}
       >
+        {/* eslint-disable-next-line solid/prefer-for -- static path data, mapped once per icon */}
         {dNodes.map(([tag, attrs]) => {
           if (tag === 'path') return <path d={String(attrs.d || '')} />;
           if (tag === 'circle') return <circle cx={attrs.cx} cy={attrs.cy} r={attrs.r} />;
@@ -341,6 +341,11 @@ export const Download = createIcon([
   ['path', { d: 'M12 15V3', key: 'm9g1x1' }],
   ['path', { d: 'M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4', key: 'ih7n3h' }],
   ['path', { d: 'm7 10 5 5 5-5', key: 'brsn70' }]
+]);
+export const ExternalLink = createIcon([
+  ['path', { d: 'M15 3h6v6', key: '1q9fwt' }],
+  ['path', { d: 'M10 14 21 3', key: 'gplh6r' }],
+  ['path', { d: 'M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6', key: 'a6xqqp' }]
 ]);
 export const FileUp = createIcon([
   [
@@ -1451,4 +1456,113 @@ export const UserMinus = createIcon([
   ['path', { d: 'M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2', key: '1yyitq' }],
   ['circle', { cx: '9', cy: '7', r: '4', key: 'nufk8' }],
   ['line', { x1: '22', x2: '16', y1: '11', y2: '11', key: '1shjgl' }]
+]);
+export const ArrowUp = createIcon([
+  ['path', { d: 'm5 12 7-7 7 7', key: 'hav0vg' }],
+  ['path', { d: 'M12 19V5', key: 'x0mq9r' }]
+]);
+export const Building2 = createIcon([
+  ['path', { d: 'M10 12h4', key: 'a56b0p' }],
+  ['path', { d: 'M10 8h4', key: '1sr2af' }],
+  ['path', { d: 'M14 21v-3a2 2 0 0 0-4 0v3', key: '1rgiei' }],
+  [
+    'path',
+    {
+      d: 'M6 10H4a2 2 0 0 0-2 2v7a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-2',
+      key: 'secmi2'
+    }
+  ],
+  ['path', { d: 'M6 21V5a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v16', key: '16ra0t' }]
+]);
+export const ChevronRight = createIcon([['path', { d: 'm9 18 6-6-6-6', key: 'mthhwq' }]]);
+export const ChevronsDownUp = createIcon([
+  ['path', { d: 'm7 20 5-5 5 5', key: '13a0gw' }],
+  ['path', { d: 'm7 4 5 5 5-5', key: '1kwcof' }]
+]);
+export const Hash = createIcon([
+  ['line', { x1: '4', x2: '20', y1: '9', y2: '9', key: '4lhtct' }],
+  ['line', { x1: '4', x2: '20', y1: '15', y2: '15', key: 'vyu0kd' }],
+  ['line', { x1: '10', x2: '8', y1: '3', y2: '21', key: '1ggp8o' }],
+  ['line', { x1: '16', x2: '14', y1: '3', y2: '21', key: 'weycgp' }]
+]);
+export const Lock = createIcon([
+  ['rect', { width: '18', height: '11', x: '3', y: '11', rx: '2', ry: '2', key: '1w4ew1' }],
+  ['path', { d: 'M7 11V7a5 5 0 0 1 10 0v4', key: 'fwvmzm' }]
+]);
+export const Megaphone = createIcon([
+  [
+    'path',
+    {
+      d: 'M11 6a13 13 0 0 0 8.4-2.8A1 1 0 0 1 21 4v12a1 1 0 0 1-1.6.8A13 13 0 0 0 11 14H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2z',
+      key: 'q8bfy3'
+    }
+  ],
+  ['path', { d: 'M6 14a12 12 0 0 0 2.4 7.2 2 2 0 0 0 3.2-2.4A8 8 0 0 1 10 14', key: '1853fq' }],
+  ['path', { d: 'M8 6v8', key: '15ugcq' }]
+]);
+export const MessagesSquare = createIcon([
+  [
+    'path',
+    {
+      d: 'M16 10a2 2 0 0 1-2 2H6.828a2 2 0 0 0-1.414.586l-2.202 2.202A.71.71 0 0 1 2 14.286V4a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z',
+      key: '1n2ejm'
+    }
+  ],
+  [
+    'path',
+    {
+      d: 'M20 9a2 2 0 0 1 2 2v10.286a.71.71 0 0 1-1.212.502l-2.202-2.202A2 2 0 0 0 17.172 19H10a2 2 0 0 1-2-2v-1',
+      key: '1qfcsi'
+    }
+  ]
+]);
+export const User = createIcon([
+  ['path', { d: 'M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2', key: '975kel' }],
+  ['circle', { cx: '12', cy: '7', r: '4', key: '17ys0d' }]
+]);
+export const Pin = createIcon([
+  ['path', { d: 'M12 17v5', key: 'bb1du9' }],
+  [
+    'path',
+    {
+      d: 'M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z',
+      key: '1nkz8b'
+    }
+  ]
+]);
+export const Copy = createIcon([
+  ['rect', { width: '14', height: '14', x: '8', y: '8', rx: '2', ry: '2', key: '17jyea' }],
+  ['path', { d: 'M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2', key: 'zix9uf' }]
+]);
+export const GripHorizontal = createIcon([
+  ['circle', { cx: '12', cy: '9', r: '1', key: '124mty' }],
+  ['circle', { cx: '19', cy: '9', r: '1', key: '1ruzo2' }],
+  ['circle', { cx: '5', cy: '9', r: '1', key: '1a8b28' }],
+  ['circle', { cx: '12', cy: '15', r: '1', key: '1e56xg' }],
+  ['circle', { cx: '19', cy: '15', r: '1', key: '1a92ep' }],
+  ['circle', { cx: '5', cy: '15', r: '1', key: '5r1jwy' }]
+]);
+export const Columns2 = createIcon([
+  ['rect', { width: '18', height: '18', x: '3', y: '3', rx: '2', key: 'afitv7' }],
+  ['path', { d: 'M12 3v18', key: '108xh3' }]
+]);
+export const Info = createIcon([
+  ['circle', { cx: '12', cy: '12', r: '10', key: '1mglay' }],
+  ['path', { d: 'M12 16v-4', key: '1dtifu' }],
+  ['path', { d: 'M12 8h.01', key: 'e9boi3' }]
+]);
+export const MessageSquareDot = createIcon([
+  [
+    'path',
+    {
+      d: 'M12.7 3H4a2 2 0 0 0-2 2v16.286a.71.71 0 0 0 1.212.502l2.202-2.202A2 2 0 0 1 6.828 19H20a2 2 0 0 0 2-2v-4.7',
+      key: '5xs2lx'
+    }
+  ],
+  ['circle', { cx: '19', cy: '6', r: '3', key: '1ydfu6' }]
+]);
+/** A circle with a slash: WhatsApp's mark on a message deleted for everyone. */
+export const Ban = createIcon([
+  ['circle', { cx: '12', cy: '12', r: '10', key: '1mglay' }],
+  ['path', { d: 'M4.929 4.929 19.07 19.071', key: '196cmz' }]
 ]);

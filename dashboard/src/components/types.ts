@@ -137,6 +137,243 @@ export interface ImportInvalidRow {
   reason: string;
 }
 
+export type GroupChatRole = 'member' | 'admin' | 'superadmin';
+
+/** A chat's kind: a WhatsApp group (`…@g.us`) or a one-to-one chat with a person. */
+export type ChatKind = 'group' | 'personal';
+
+/** A WhatsApp group chat one linked number takes part in (not a contacts "group"). */
+export interface GroupChat {
+  kind: 'group';
+  account_id: string;
+  jid: string;
+  subject: string | null;
+  participant_count: number | null;
+  /** Community parent. */
+  is_parent: boolean;
+  /** Community sub-group: its parent's JID. */
+  parent_jid: string | null;
+  subgroup_kind: 'regular' | 'announcement' | 'general' | null;
+  /** Null until the metadata was fetched. */
+  self_role: GroupChatRole | null;
+  is_announcement: boolean;
+  avatar_url: string | null;
+  /** Unix seconds; set once the number no longer participates. */
+  left_at: number | null;
+  /** Unix ms of the newest stored message. */
+  last_message_at: number | null;
+  message_count: number;
+  updated_at: number;
+  /** Incoming stored messages newer than `read_upto_ms`. Absent from older daemons. */
+  unread_count?: number;
+  /** Marked unread here or on the phone. */
+  marked_unread?: boolean;
+  /** The read point: incoming messages after it are unread. */
+  read_upto_ms?: number | null;
+}
+
+export interface GroupParticipant {
+  /** Phone-number JID when resolvable, else the LID. */
+  jid: string;
+  phone_number: string | null;
+  role: GroupChatRole;
+  display_name: string | null;
+  is_self: boolean;
+}
+
+/** Why a chat's composer is locked. Personal chats only ever report `offline`. */
+export type ChatSendBlockReason = 'offline' | 'left' | 'not_participant' | 'announcement_only';
+
+export interface GroupChatDetail extends GroupChat {
+  description: string | null;
+  description_owner: string | null;
+  description_owner_name: string | null;
+  /** Unix seconds. */
+  description_time: number | null;
+  creator: string | null;
+  creator_name: string | null;
+  creator_phone: string | null;
+  /** Unix seconds. */
+  creation_time: number | null;
+  is_locked: boolean;
+  /** Disappearing-message timer in seconds; null or 0 means off. */
+  ephemeral_secs: number | null;
+  parent_subject: string | null;
+  metadata_fetched_at: number | null;
+  /** Owner first, then admins, then members, each by name. */
+  participants: GroupParticipant[];
+  connected: boolean;
+  send_block_reason: ChatSendBlockReason | null;
+  /** A fetch failed but cached metadata is shown. */
+  fetch_error: string | null;
+  /** This number is an admin (or the owner) of the group. Absent from older daemons. */
+  is_admin?: boolean;
+}
+
+/** A one-to-one chat of a linked number, known from its stored messages. */
+export interface PersonalChat {
+  kind: 'personal';
+  account_id: string;
+  /** `…@s.whatsapp.net`, or `…@lid` while the phone number is unresolved. */
+  jid: string;
+  /** `+628…` when known. */
+  phone_number: string | null;
+  /** Contact name, else the history-sync chat name, else the push name. */
+  name: string | null;
+  avatar_url: string | null;
+  /** Unix ms of the newest stored message. */
+  last_message_at: number | null;
+  message_count: number;
+  updated_at: number;
+  /** Incoming stored messages newer than `read_upto_ms`. Absent from older daemons. */
+  unread_count?: number;
+  /** Marked unread here or on the phone. */
+  marked_unread?: boolean;
+  /** The read point: incoming messages after it are unread. */
+  read_upto_ms?: number | null;
+}
+
+export interface PersonalChatDetail extends PersonalChat {
+  /** Contact groups the person belongs to. */
+  contact_groups: GroupTag[];
+  connected: boolean;
+  send_block_reason: 'offline' | null;
+}
+
+export type Chat = GroupChat | PersonalChat;
+export type ChatDetail = GroupChatDetail | PersonalChatDetail;
+
+export interface ChatMessage {
+  id: number;
+  message_id: string;
+  sender_jid: string | null;
+  sender_phone: string | null;
+  sender_name: string | null;
+  push_name: string | null;
+  from_me: boolean;
+  timestamp_ms: number;
+  kind:
+    | 'text'
+    | 'image'
+    | 'video'
+    | 'audio'
+    | 'document'
+    | 'sticker'
+    | 'reaction'
+    | 'system'
+    | 'other';
+  /** Text, or the caption of a media message. */
+  body: string | null;
+  file_name: string | null;
+  mime_type: string | null;
+  /** `data:image/jpeg;base64,…` preview. */
+  thumbnail: string | null;
+  quoted_id: string | null;
+  quoted_sender: string | null;
+  quoted_sender_name: string | null;
+  quoted_body: string | null;
+  origin: 'live' | 'history' | 'sent';
+  link: LinkPreview | null;
+  /** Own messages only; null (or absent from older daemons) when unknown. */
+  status?: MessageStatus | null;
+  /** Own messages in groups only: how many members got, read and played it. */
+  receipts?: MessageReceipts | null;
+  /** A photo or video sent in HD: its media is the HD file. Absent from older daemons. */
+  hd?: boolean;
+  /**
+   * Deleted for everyone, by its sender or by a group admin: its content fields are empty and
+   * `kind` is what it was. Absent from older daemons.
+   */
+  deleted?: 'sender' | 'admin' | null;
+  /** Unix ms of the latest edit applied. Absent from older daemons. */
+  edited_ms?: number | null;
+}
+
+export type MessageStatus = 'pending' | 'sent' | 'delivered' | 'read' | 'played' | 'error';
+
+/** Cumulative counts: `delivered` includes members who read, `read` those who played. */
+export interface MessageReceipts {
+  delivered: number;
+  read: number;
+  played: number;
+  /** Group members other than you, when known. */
+  total: number | null;
+}
+
+/** One member's receipts for an own message. */
+export interface ReceiptMember {
+  jid: string;
+  phone: string | null;
+  name: string | null;
+  delivered_ms: number | null;
+  read_ms: number | null;
+  played_ms: number | null;
+}
+
+export interface MessageReceiptInfo {
+  message_id: string;
+  total: number | null;
+  members: ReceiptMember[];
+}
+
+/** The preview card WhatsApp attached to a text message's link. */
+export interface LinkPreview {
+  url: string;
+  title: string | null;
+  description: string | null;
+  /** `data:image/jpeg;base64,…` when embedded. */
+  thumbnail: string | null;
+  /** The preview image is on WhatsApp's CDN: load it from the message's preview URL. */
+  remote_thumbnail: boolean;
+}
+
+/** The last on-demand history request of a chat and the phone's answer to it. */
+export interface ChatHistorySync {
+  requested_at_ms: number;
+  /** Null while the phone has not answered. */
+  answered_at_ms: number | null;
+  /** New messages the answer stored. */
+  received: number;
+  /** What the phone says is left; `no_access`: older messages stay on the phone. */
+  status: 'more_available' | 'complete' | 'no_access' | null;
+}
+
+export interface ChatMessagePage {
+  /** Newest first. */
+  messages: ChatMessage[];
+  /** Same as `has_more_before`; kept for the MCP tool. */
+  has_more: boolean;
+  /** Stored rows older than the oldest returned one exist. */
+  has_more_before: boolean;
+  /** Stored rows newer than the newest returned one exist. */
+  has_more_after: boolean;
+  /** With `around` / `around_ms`: the row id of the message the page is centred on. */
+  anchor_id?: number;
+  history_sync: ChatHistorySync | null;
+  /** Server clock at the answer; the next `changed_since` poll starts there. */
+  now_ms?: number;
+}
+
+/**
+ * One stored message matching a search. `snippet` is plain text with each matched term between
+ * U+0002 and U+0003, and `…` where the text was cut.
+ */
+export interface ChatSearchHit {
+  account_id: string;
+  chat_jid: string;
+  chat_kind: 'group' | 'personal';
+  chat_title: string | null;
+  message_id: string;
+  row_id: number;
+  timestamp_ms: number;
+  from_me: boolean;
+  sender_name: string | null;
+  snippet: string;
+}
+
+/** Search hit order: best match first, or newest message first. */
+export type ChatSearchSort = 'relevance' | 'recent';
+
 export interface ToastItem {
   id: string;
   message: string;

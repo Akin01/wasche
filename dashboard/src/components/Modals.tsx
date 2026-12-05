@@ -17,7 +17,7 @@ import PhotoStudioModal from './modals/PhotoStudioModal';
 // The importers pull in the country picker and its data; load them on first open.
 const ImportContactsModal = lazy(() => import('./modals/ImportContactsModal'));
 const ImportRecipientsModal = lazy(() => import('./modals/ImportRecipientsModal'));
-const importFallback = <p class="text-xs text-[#8696a0] py-6 text-center">Loading importer…</p>;
+const importFallback = <p class="text-xs text-text-muted py-6 text-center">Loading importer…</p>;
 
 export default function Modals() {
   const modal = () => activeModal();
@@ -110,16 +110,19 @@ export default function Modals() {
         <Dialog.Overlay class="fixed inset-0 z-50 bg-black/80 animate-fade" />
         <div class="fixed inset-0 z-50 flex items-center justify-center p-4 pointer-events-none">
           <Dialog.Content
-            class={`pointer-events-auto bg-[#182229] border border-[#2a3942] rounded-2xl shadow-modal w-full max-h-[90vh] overflow-hidden flex flex-col animate-modal ${getMaxWidthClass()}`}
+            class={[
+              'pointer-events-auto bg-card border border-border-light rounded-2xl shadow-modal w-full max-h-[90vh] overflow-hidden flex flex-col animate-modal',
+              getMaxWidthClass()
+            ]}
           >
             {/* Header */}
-            <div class="min-h-14 px-6 py-3 border-b border-[#222d34] flex items-center justify-between gap-4 shrink-0 bg-[#111b21]">
+            <div class="min-h-14 px-6 py-3 border-b border-border flex items-center justify-between gap-4 shrink-0 bg-panel">
               <div class="min-w-0">
-                <Dialog.Title class="text-base font-bold text-[#e9edef] m-0 tracking-tight truncate">
+                <Dialog.Title class="text-base font-bold text-text-main m-0 tracking-tight truncate">
                   {getModalTitle()}
                 </Dialog.Title>
                 <Show when={getModalDescription()}>
-                  <Dialog.Description class="text-xs text-[#8696a0] mt-0.5 mb-0">
+                  <Dialog.Description class="text-xs text-text-muted mt-0.5 mb-0">
                     {getModalDescription()}
                   </Dialog.Description>
                 </Show>
@@ -127,7 +130,7 @@ export default function Modals() {
               <button
                 type="button"
                 aria-label="Close"
-                class="focus-ring w-8 h-8 shrink-0 rounded-full flex items-center justify-center text-[#8696a0] hover:text-[#e9edef] hover:bg-[#202c33] transition-colors cursor-pointer border-none bg-transparent"
+                class="focus-ring w-8 h-8 shrink-0 justify-center"
                 onClick={handleClose}
               >
                 <X size={18} />

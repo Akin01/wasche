@@ -1,4 +1,4 @@
-import { createSignal, onCleanup, onSettled, Show, For } from 'solid-js';
+import { createSignal, onSettled, Show, For } from 'solid-js';
 import { Checkbox } from '@kobalte/core/checkbox';
 import {
   contacts,
@@ -31,6 +31,8 @@ import type { Contact, GroupTag } from './types';
 import { groupChipStyle, groupColor } from './groups';
 import GroupTree from './GroupTree';
 import DeviceTree, { type DeviceItem } from './DeviceTree';
+import { createResizablePanel } from './resizablePanel';
+import PanelResizeHandle from './PanelResizeHandle';
 import {
   Users,
   Search,
@@ -64,7 +66,7 @@ const displayPhone = (c: Contact) => {
 const MENU_CLASS =
   'absolute left-0 top-full mt-1.5 bg-card border border-border-light rounded-xl shadow-dropdown p-1.5 z-50 w-64 max-w-[calc(100vw-3rem)] max-h-72 overflow-y-auto animate-popover';
 const MENU_ITEM_CLASS =
-  'w-full px-2.5 py-2 text-xs! font-normal! rounded-lg! cursor-pointer flex items-center gap-2 text-text-main bg-transparent! hover:bg-[#202c33]! focus-visible:bg-[#202c33]! outline-none border-none! text-left';
+  'w-full px-2.5 py-2 text-xs font-normal rounded-lg bg-transparent hover:bg-surface focus-visible:bg-surface outline-none border-none text-left';
 const ROW_CHECKBOX_CONTROL =
   'w-4 h-4 rounded border border-border-light bg-card flex items-center justify-center cursor-pointer';
 
@@ -82,13 +84,13 @@ export default function ContactsView() {
    * shrink with the space left beside the selection actions instead of forcing a second row.
    */
   const searchField = (fluid = false) => (
-    <div class={`search-input-wrap min-w-0 ${fluid ? 'w-full' : 'basis-full sm:basis-auto'}`}>
+    <div class={['search-input-wrap min-w-0', fluid ? 'w-full' : 'basis-full sm:basis-auto']}>
       <Search size={14} class="search-icon" />
       <input
         type="search"
         placeholder="Search name or number"
         aria-label="Search contacts"
-        class={`search-input w-full! ${fluid ? '' : 'sm:w-60!'}`}
+        class={['search-input w-full', { 'sm:w-60': !fluid }]}
         value={contactsSearchQuery()}
         onInput={(e) => handleSearch(e.currentTarget.value)}
       />
@@ -208,148 +210,15 @@ export default function ContactsView() {
     contactGroups().find((g) => g.id === selectedGroupForContacts()) ?? null;
 
   // Group panel beside the table (lg and up): drag or arrow-key resizable, collapsible to a rail.
-  // Width and collapsed state persist across reloads.
-  const PANEL_WIDTH_KEY = 'wasche_group_panel_width';
-  const PANEL_COLLAPSED_KEY = 'wasche_group_panel_collapsed';
-  const PANEL_MIN = 180;
-  const PANEL_MAX = 440;
-  const PANEL_DEFAULT = 232;
-  /** The table keeps at least this much room when the panel grows. */
-  const TABLE_MIN = 520;
-  let splitRef: HTMLDivElement | undefined;
-  const readStored = (key: string) => {
-    try {
-      return localStorage.getItem(key);
-    } catch {
-      return null;
-    }
-  };
-  const store = (key: string, value: string) => {
-    try {
-      localStorage.setItem(key, value);
-    } catch {}
-  };
-  // Container width, tracked so the panel never squeezes the table when the window narrows.
-  const [splitWidth, setSplitWidth] = createSignal(0);
-  onSettled(() => {
-    if (!splitRef) return;
-    const observer = new ResizeObserver(([entry]) => setSplitWidth(entry.contentRect.width));
-    observer.observe(splitRef);
-    return () => observer.disconnect();
+  const panel = createResizablePanel({
+    widthKey: 'wasche_group_panel_width',
+    collapsedKey: 'wasche_group_panel_collapsed',
+    min: 180,
+    max: 440,
+    initial: 232,
+    contentMin: 520,
+    wideQuery: '(min-width: 1024px)'
   });
-  const panelMax = () =>
-    splitWidth() > 0
-      ? Math.max(PANEL_MIN, Math.min(PANEL_MAX, splitWidth() - TABLE_MIN))
-      : PANEL_MAX;
-  const clampPanel = (w: number) => Math.round(Math.min(panelMax(), Math.max(PANEL_MIN, w)));
-  const [panelWidth, setPanelWidth] = createSignal(
-    Math.min(PANEL_MAX, Math.max(PANEL_MIN, Number(readStored(PANEL_WIDTH_KEY)) || PANEL_DEFAULT))
-  );
-  const [panelCollapsed, setPanelCollapsedRaw] = createSignal(
-    readStored(PANEL_COLLAPSED_KEY) === '1'
-  );
-  const [resizing, setResizing] = createSignal(false);
-  // Collapse and expand slide the panel's width between the rail and the full panel (lg and up).
-  // Both layers stay mounted while it moves so one can fade out as the other fades in.
-  const PANEL_ANIM_MS = 280;
-  /** Rail width (`lg:w-11`) plus the 16 px gap the resize handle leaves when expanded. */
-  const RAIL_SLOT = 44 + 16;
-  const [panelAnimating, setPanelAnimating] = createSignal(false);
-  let panelAnimTimer: number | undefined;
-  onCleanup(() => clearTimeout(panelAnimTimer));
-  let railToggleRef: HTMLButtonElement | undefined;
-  let panelRef: HTMLElement | undefined;
-  const setPanelCollapsed = (collapsed: boolean) => {
-    if (collapsed === panelCollapsed()) return;
-    // Focus follows the toggle into the layer being shown, since the other one turns inert.
-    const hadFocus = (collapsed ? panelRef : railToggleRef)?.contains(document.activeElement);
-    if (
-      window.matchMedia('(min-width: 1024px) and (prefers-reduced-motion: no-preference)').matches
-    ) {
-      setPanelAnimating(true);
-      clearTimeout(panelAnimTimer);
-      panelAnimTimer = window.setTimeout(() => setPanelAnimating(false), PANEL_ANIM_MS);
-    }
-    setPanelCollapsedRaw(collapsed);
-    store(PANEL_COLLAPSED_KEY, collapsed ? '1' : '0');
-    if (hadFocus) {
-      requestAnimationFrame(() =>
-        (collapsed
-          ? railToggleRef
-          : panelRef?.querySelector<HTMLElement>('[aria-label="Collapse groups panel"]')
-        )?.focus()
-      );
-    }
-  };
-  const commitPanelWidth = (w: number) => {
-    const next = clampPanel(w);
-    setPanelWidth(next);
-    store(PANEL_WIDTH_KEY, String(next));
-  };
-
-  let stopResize: (() => void) | undefined;
-  onCleanup(() => stopResize?.());
-  /** Last press on the handle; a second press within 400 ms resets the width. */
-  let lastPress = { at: 0, x: 0 };
-  const startResize = (e: PointerEvent) => {
-    if (e.button !== 0) return;
-    // preventDefault stops text selection while dragging, but also stops the browser from
-    // counting clicks (no `dblclick`, `detail` stays 1), so double presses are detected here.
-    e.preventDefault();
-    const now = performance.now();
-    if (now - lastPress.at < 400 && Math.abs(e.clientX - lastPress.x) < 4) {
-      lastPress = { at: 0, x: 0 };
-      commitPanelWidth(PANEL_DEFAULT);
-      return;
-    }
-    lastPress = { at: now, x: e.clientX };
-    const handle = e.currentTarget as HTMLElement;
-    handle.setPointerCapture(e.pointerId);
-    const startX = e.clientX;
-    const startWidth = panelWidth();
-    let latest = startWidth;
-    setResizing(true);
-    const { cursor, userSelect } = document.body.style;
-    document.body.style.cursor = 'col-resize';
-    document.body.style.userSelect = 'none';
-    const move = (ev: PointerEvent) => {
-      latest = startWidth + ev.clientX - startX;
-      setPanelWidth(clampPanel(latest));
-    };
-    stopResize = () => {
-      handle.removeEventListener('pointermove', move);
-      handle.removeEventListener('pointerup', stopResize!);
-      handle.removeEventListener('pointercancel', stopResize!);
-      document.body.style.cursor = cursor;
-      document.body.style.userSelect = userSelect;
-      setResizing(false);
-      stopResize = undefined;
-      // Dragging well past the minimum collapses the panel, like a sidebar.
-      if (latest < PANEL_MIN - 60) {
-        setPanelWidth(startWidth);
-        setPanelCollapsed(true);
-      } else {
-        commitPanelWidth(latest);
-      }
-    };
-    handle.addEventListener('pointermove', move);
-    handle.addEventListener('pointerup', stopResize);
-    handle.addEventListener('pointercancel', stopResize);
-  };
-  const onResizeKey = (e: KeyboardEvent) => {
-    const step = e.shiftKey ? 48 : 16;
-    const actions: Record<string, () => void> = {
-      ArrowLeft: () => commitPanelWidth(panelWidth() - step),
-      ArrowRight: () => commitPanelWidth(panelWidth() + step),
-      Home: () => commitPanelWidth(PANEL_MIN),
-      End: () => commitPanelWidth(panelMax()),
-      Enter: () => setPanelCollapsed(true)
-    };
-    const action = actions[e.key];
-    if (!action) return;
-    e.preventDefault();
-    action();
-  };
 
   const isAllSelected = () =>
     contacts().length > 0 && contacts().every((c) => selectedIds().includes(contactKey(c)));
@@ -381,11 +250,12 @@ export default function ContactsView() {
   const assignToNewGroup = () => {
     const name = newGroupName().trim();
     if (!name) return;
+    const ids = selectedIds();
     runBulk(async () => {
       const group = await createContactGroup(name);
       if (!group) return false;
       setNewGroupName('');
-      return addContactsToGroup(group.id, selectedIds());
+      return addContactsToGroup(group.id, ids);
     });
   };
 
@@ -424,7 +294,7 @@ export default function ContactsView() {
       {/* Page header: identity on the left, page-level actions on the right */}
       <div class="card p-4 px-5 flex items-center justify-between flex-wrap gap-4">
         <div class="flex items-center gap-3 min-w-0">
-          <div class="w-10 h-10 rounded-xl bg-[#202c33] border border-border-light flex items-center justify-center text-accent">
+          <div class="w-10 h-10 rounded-xl bg-surface border border-border-light flex items-center justify-center text-accent">
             <Users size={20} />
           </div>
           <div>
@@ -438,7 +308,7 @@ export default function ContactsView() {
         <div class="flex items-center gap-2.5">
           <button
             type="button"
-            class="btn-secondary h-8 px-3 text-xs font-medium rounded-lg flex items-center gap-1.5 cursor-pointer"
+            class="btn-secondary leading-(--text-xs--line-height)"
             onClick={() => syncContacts()}
             title="Pull address book names from linked accounts"
           >
@@ -447,7 +317,7 @@ export default function ContactsView() {
           </button>
           <button
             type="button"
-            class="btn-accent h-8 px-3 text-xs font-medium rounded-lg flex items-center gap-1.5 cursor-pointer"
+            class="btn-accent leading-(--text-xs--line-height)"
             onClick={() => setActiveModal({ type: 'import_contacts' })}
           >
             <FileUp size={13} />
@@ -456,35 +326,38 @@ export default function ContactsView() {
         </div>
       </div>
 
-      <div ref={splitRef} class="flex flex-col gap-4 lg:flex-row lg:gap-0 lg:items-start">
+      <div ref={panel.containerRef} class="flex flex-col gap-4 lg:flex-row lg:gap-0 lg:items-start">
         {/* Panel slot: its width slides between the rail and the panel; the layers share one grid cell. */}
         <div
-          class={`lg:grid lg:grid-cols-1 lg:shrink-0 lg:self-start lg:sticky lg:top-4 lg:overflow-x-clip lg:w-(--slot-w) ${
-            resizing()
-              ? ''
-              : 'lg:transition-[width] lg:duration-280 lg:ease-[cubic-bezier(0.2,0,0,1)] motion-reduce:transition-none'
-          }`}
+          class={[
+            'lg:grid lg:grid-cols-1 lg:shrink-0 lg:self-start lg:sticky lg:top-4 lg:overflow-x-clip lg:w-(--slot-w)',
+            {
+              'lg:transition-[width] lg:duration-280 lg:ease-[cubic-bezier(0.2,0,0,1)] motion-reduce:transition-none':
+                !panel.resizing()
+            }
+          ]}
           style={{
-            '--slot-w': `${panelCollapsed() ? RAIL_SLOT : clampPanel(panelWidth()) + 16}px`
+            '--slot-w': `${panel.slotWidth()}px`
           }}
         >
-          <Show when={panelCollapsed() || panelAnimating()}>
+          <Show when={panel.collapsed() || panel.animating()}>
             {/* Collapsed: a slim rail beside the table (a bar above it on smaller screens). */}
             <div
-              inert={!panelCollapsed()}
-              class={`card p-1.5 flex items-center gap-2 lg:flex-col lg:w-11 lg:[grid-area:1/1] lg:self-start transition-opacity duration-200 starting:opacity-0 ${
-                panelCollapsed() ? 'opacity-100 delay-80' : 'opacity-0'
-              }`}
+              inert={!panel.collapsed()}
+              class={[
+                'card p-1.5 flex items-center gap-2 lg:flex-col lg:w-11 lg:[grid-area:1/1] lg:self-start transition-opacity duration-200 starting:opacity-0',
+                panel.collapsed() ? 'opacity-100 delay-80' : 'opacity-0'
+              ]}
             >
               <button
-                ref={railToggleRef}
+                ref={panel.railToggleRef}
                 type="button"
-                class="w-8 h-8 p-0! shrink-0 rounded-md! flex items-center justify-center text-text-muted hover:text-text-main bg-transparent! hover:bg-[#2a3942]! border-none! cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-accent/70"
+                class="w-8 h-8 p-0 shrink-0 rounded-md justify-center bg-transparent hover:bg-surface-hover border-none outline-none focus-visible:ring-2 focus-visible:ring-accent/70"
                 aria-label="Expand groups panel"
                 aria-expanded="false"
                 aria-controls="contacts-group-panel"
                 title="Expand groups panel"
-                onClick={() => setPanelCollapsed(false)}
+                onClick={() => panel.setCollapsed(false)}
               >
                 <PanelLeftOpen size={15} />
               </button>
@@ -507,21 +380,22 @@ export default function ContactsView() {
             </div>
           </Show>
 
-          <Show when={!panelCollapsed() || panelAnimating()}>
+          <Show when={!panel.collapsed() || panel.animating()}>
             {/* Fixed width while the slot narrows, so the trees clip instead of rewrapping. */}
             <div
-              inert={panelCollapsed()}
-              class={`flex lg:[grid-area:1/1] lg:self-start transition-opacity duration-200 starting:opacity-0 ${
-                panelCollapsed() ? 'opacity-0' : 'opacity-100 delay-60'
-              }`}
+              inert={panel.collapsed()}
+              class={[
+                'flex lg:[grid-area:1/1] lg:self-start transition-opacity duration-200 starting:opacity-0',
+                panel.collapsed() ? 'opacity-0' : 'opacity-100 delay-60'
+              ]}
             >
               {/* Group and device trees */}
               <aside
-                ref={panelRef}
+                ref={panel.panelRef}
                 id="contacts-group-panel"
                 aria-label="Contact groups and devices"
                 class="card p-2.5 flex flex-col flex-1 lg:flex-none max-h-96 overflow-y-auto lg:max-h-[calc(100vh-210px)] lg:shrink-0 lg:w-(--panel-w)"
-                style={{ '--panel-w': `${clampPanel(panelWidth())}px` }}
+                style={{ '--panel-w': `${panel.width()}px` }}
               >
                 <GroupTree
                   groups={contactGroups()}
@@ -529,9 +403,9 @@ export default function ContactsView() {
                   onSelect={handleGroupFilter}
                   totalCount={contactsArchiveTotal()}
                   manageable
-                  onCollapse={() => setPanelCollapsed(true)}
+                  onCollapse={() => panel.setCollapsed(true)}
                 />
-                <div class="border-t border-[#2a3942] mt-2.5 pt-2.5 -mx-2.5 px-2.5">
+                <div class="border-t border-border-light mt-2.5 pt-2.5 -mx-2.5 px-2.5">
                   <DeviceTree
                     devices={devices()}
                     selected={selectedAccountForContacts()}
@@ -541,29 +415,12 @@ export default function ContactsView() {
                 </div>
               </aside>
 
-              {/* Resize handle: drag, or focus it and use arrow keys (Shift for bigger steps). */}
-              <div
-                role="separator"
-                tabindex="0"
-                aria-orientation="vertical"
-                aria-label="Resize groups panel"
-                aria-controls="contacts-group-panel"
-                aria-valuemin={PANEL_MIN}
-                aria-valuemax={panelMax()}
-                aria-valuenow={clampPanel(panelWidth())}
-                title="Drag to resize, double-click to reset"
-                class="group/handle hidden lg:flex w-4 shrink-0 self-stretch justify-center cursor-col-resize outline-none touch-none"
-                onPointerDown={startResize}
-                onKeyDown={onResizeKey}
-              >
-                <span
-                  class={`w-0.5 h-full rounded-full transition-colors ${
-                    resizing()
-                      ? 'bg-accent'
-                      : 'bg-transparent group-hover/handle:bg-border-light group-focus-visible/handle:bg-accent'
-                  }`}
-                />
-              </div>
+              <PanelResizeHandle
+                panel={panel}
+                label="Resize groups panel"
+                controls="contacts-group-panel"
+                class="hidden lg:flex"
+              />
             </div>
           </Show>
         </div>
@@ -573,9 +430,10 @@ export default function ContactsView() {
           {/* List toolbar: context or bulk actions on the left, list filters on the right.
               Side padding matches the table cells, so the toolbar lines up with the columns below. */}
           <div
-            class={`py-3 px-4 max-sm:px-2 border-b border-border flex items-center justify-between gap-3 flex-wrap text-xs text-text-muted min-h-14 rounded-t-[inherit] transition-colors ${
-              selectedIds().length > 0 ? 'bg-[#00a884]/[0.06]' : ''
-            }`}
+            class={[
+              'py-3 px-4 max-sm:px-2 border-b border-border flex items-center justify-between gap-3 flex-wrap text-xs text-text-muted min-h-14 rounded-t-[inherit] transition-colors',
+              { 'bg-accent/[0.06]': selectedIds().length > 0 }
+            ]}
           >
             <Show
               when={selectedIds().length > 0}
@@ -596,14 +454,14 @@ export default function ContactsView() {
                     {activeGroup()?.name ?? 'All contacts'}
                   </h3>
                   <Show when={selectedAccountForContacts() !== 'all'}>
-                    <span class="h-6 pl-2 pr-0.5 rounded-md bg-[#202c33] border border-border-light text-[11px] text-text-main flex items-center gap-1.5 shrink-0 max-w-40">
+                    <span class="h-6 pl-2 pr-0.5 rounded-md bg-surface border border-border-light text-[11px] text-text-main flex items-center gap-1.5 shrink-0 max-w-40">
                       <Smartphone size={11} class="text-text-muted shrink-0" />
                       <span class="truncate">{selectedAccountForContacts()}</span>
                       <button
                         type="button"
                         aria-label="Show contacts from all devices"
                         title="All devices"
-                        class="w-5 h-5 p-0! rounded! flex items-center justify-center text-text-muted hover:text-text-main bg-transparent! hover:bg-[#2a3942]! border-none! cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-accent/70"
+                        class="w-5 h-5 p-0 rounded justify-center bg-transparent hover:bg-surface-hover border-none outline-none focus-visible:ring-2 focus-visible:ring-accent/70"
                         onClick={() => handleAccountChange('all')}
                       >
                         <X size={11} />
@@ -628,7 +486,7 @@ export default function ContactsView() {
                     type="button"
                     aria-label="Clear selection"
                     title="Clear selection"
-                    class="w-8 h-8 p-0! -ml-2! rounded-lg! flex items-center justify-center text-text-muted hover:text-text-main bg-transparent! hover:bg-[#2a3942]! border-none! cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-accent/70"
+                    class="w-8 h-8 p-0 -ml-2 rounded-lg justify-center bg-transparent hover:bg-surface-hover border-none outline-none focus-visible:ring-2 focus-visible:ring-accent/70"
                     onClick={() => setSelectedIds([])}
                   >
                     <X size={15} />
@@ -648,7 +506,7 @@ export default function ContactsView() {
                     aria-haspopup="menu"
                     aria-expanded={bulkMenu() === 'assign' ? 'true' : 'false'}
                     disabled={bulkBusy()}
-                    class="btn-accent h-8! px-3! text-xs! font-medium rounded-lg flex items-center gap-1.5 cursor-pointer"
+                    class="btn-accent h-8 px-3 text-xs"
                     onClick={() => setBulkMenu(bulkMenu() === 'assign' ? null : 'assign')}
                   >
                     <Plus size={12} />
@@ -676,14 +534,17 @@ export default function ContactsView() {
                         )}
                       </For>
                       <div
-                        class={`flex items-center gap-1.5 p-1 ${
-                          contactGroups().some((g) => g.id !== activeGroup()?.id)
-                            ? 'mt-1 pt-2 border-t border-border'
-                            : ''
-                        }`}
+                        class={[
+                          'flex items-center gap-1.5 p-1',
+                          {
+                            'mt-1 pt-2 border-t border-border': contactGroups().some(
+                              (g) => g.id !== activeGroup()?.id
+                            )
+                          }
+                        ]}
                       >
                         <input
-                          class="flex-1 min-w-0 h-7 bg-[#0b141a] border border-border-light focus:border-accent rounded-md px-2 text-xs text-text-main placeholder-text-muted outline-none"
+                          class="flex-1 min-w-0 h-7 bg-bg border border-border-light focus:border-accent rounded-md px-2 text-xs text-text-main placeholder-text-muted outline-none"
                           placeholder="New group name"
                           aria-label="New group name"
                           value={newGroupName()}
@@ -694,7 +555,7 @@ export default function ContactsView() {
                         />
                         <button
                           type="button"
-                          class="btn-accent h-7! px-2! text-[11px] font-medium rounded-md cursor-pointer"
+                          class="btn-accent h-7 px-2"
                           disabled={newGroupName().trim() === ''}
                           onClick={assignToNewGroup}
                         >
@@ -715,7 +576,7 @@ export default function ContactsView() {
                           aria-haspopup="menu"
                           aria-expanded={bulkMenu() === 'remove' ? 'true' : 'false'}
                           disabled={bulkBusy()}
-                          class="btn-secondary h-8! px-3! text-xs! font-medium rounded-lg flex items-center gap-1.5 cursor-pointer"
+                          class="btn-secondary h-8 px-3 text-xs"
                           onClick={() => setBulkMenu(bulkMenu() === 'remove' ? null : 'remove')}
                         >
                           <UserMinus size={13} />
@@ -754,7 +615,7 @@ export default function ContactsView() {
                       aria-label={`Remove from ${g().name}`}
                       title={`Remove from ${g().name}`}
                       disabled={bulkBusy()}
-                      class="btn-secondary h-8! px-3! text-xs! font-medium rounded-lg flex items-center gap-1.5 cursor-pointer"
+                      class="btn-secondary h-8 px-3 text-xs"
                       onClick={() => runBulk(() => removeContactsFromGroup(g().id, selectedIds()))}
                     >
                       <UserMinus size={13} />
@@ -777,7 +638,7 @@ export default function ContactsView() {
                   <button
                     type="button"
                     disabled={bulkBusy()}
-                    class="btn-danger h-8! px-3! text-xs! font-medium rounded-lg flex items-center gap-1.5 cursor-pointer shrink-0"
+                    class="btn-danger h-8 px-3 text-xs shrink-0"
                     onClick={confirmDeleteSelected}
                   >
                     <Trash2 size={13} />
@@ -788,9 +649,10 @@ export default function ContactsView() {
             </Show>
             {/* Hidden while it would be empty, so its gap does not push Delete off the row's right edge. */}
             <div
-              class={`flex items-center gap-2 flex-wrap sm:ml-auto w-full sm:w-auto ${
-                selectedIds().length > 0 && !contactsLoading() && !bulkBusy() ? 'hidden' : ''
-              }`}
+              class={[
+                'flex items-center gap-2 flex-wrap sm:ml-auto w-full sm:w-auto',
+                { hidden: selectedIds().length > 0 && !contactsLoading() && !bulkBusy() }
+              ]}
             >
               <Show when={contactsLoading() || bulkBusy()}>
                 <span class="text-accent flex items-center gap-1 mr-1" role="status">
@@ -804,15 +666,18 @@ export default function ContactsView() {
                 {searchField()}
 
                 {/* Account filter: the device tree does this while the side panel is open. */}
-                <Show when={panelCollapsed()}>
+                <Show when={panel.collapsed()}>
                   <div class="relative basis-full sm:basis-auto sm:shrink-0" ref={dropdownWrapRef}>
                     <button
                       type="button"
                       aria-haspopup="listbox"
                       aria-expanded={accountDropdownOpen() ? 'true' : 'false'}
                       aria-label="Filter by account"
-                      style={{ border: '1px solid #2a3942', background: '#182229' }}
-                      class="h-8 px-3 rounded-lg text-xs text-text-main flex items-center justify-between gap-2.5 cursor-pointer hover:border-accent transition-colors focus:outline-none focus-visible:border-accent min-w-38.75"
+                      style={{
+                        border: '1px solid var(--color-border-light)',
+                        background: 'var(--color-card)'
+                      }}
+                      class="h-8 px-3 leading-(--text-xs--line-height) justify-between focus:outline-none min-w-38.75"
                       onClick={() => setAccountDropdownOpen(!accountDropdownOpen())}
                     >
                       <div class="flex items-center gap-2 truncate">
@@ -829,9 +694,10 @@ export default function ContactsView() {
                       </div>
                       <ChevronDown
                         size={14}
-                        class={`text-text-muted shrink-0 transition-transform duration-200 ${
-                          accountDropdownOpen() ? 'rotate-180 text-accent' : ''
-                        }`}
+                        class={[
+                          'text-text-muted shrink-0 transition-transform duration-200',
+                          { 'rotate-180 text-accent': accountDropdownOpen() }
+                        ]}
                       />
                     </button>
 
@@ -850,18 +716,19 @@ export default function ContactsView() {
                                 type="button"
                                 role="option"
                                 aria-selected={isSelected() ? 'true' : 'false'}
-                                class={`w-full px-2.5 py-2 text-xs! font-normal! rounded-lg! cursor-pointer flex items-center justify-between transition-colors border-none! outline-none focus-visible:bg-[#202c33]! ${
+                                class={[
+                                  'w-full px-2.5 py-2 text-xs font-normal rounded-lg justify-between border-none outline-none focus-visible:bg-surface',
                                   isSelected()
-                                    ? 'bg-[#202c33]! text-accent'
-                                    : 'bg-transparent! text-text-main hover:bg-[#202c33]!'
-                                }`}
+                                    ? 'bg-surface text-accent'
+                                    : 'bg-transparent hover:bg-surface'
+                                ]}
                                 onClick={() => {
                                   handleAccountChange(opt.value);
                                   setAccountDropdownOpen(false);
                                 }}
                               >
                                 <div class="flex items-center gap-2.5 min-w-0 text-left">
-                                  <div class="w-6 h-6 rounded-full bg-[#202c33] border border-border-light flex items-center justify-center text-[11px] font-bold text-accent shrink-0">
+                                  <div class="w-6 h-6 rounded-full bg-surface border border-border-light flex items-center justify-center text-[11px] font-bold text-accent shrink-0">
                                     {isAll ? (
                                       <Users size={12} />
                                     ) : (
@@ -881,9 +748,10 @@ export default function ContactsView() {
                                 <div class="flex items-center gap-2 shrink-0">
                                   {!isAll && (
                                     <span
-                                      class={`w-1.5 h-1.5 rounded-full ${
+                                      class={[
+                                        'w-1.5 h-1.5 rounded-full',
                                         opt.isOnline ? 'bg-accent' : 'bg-danger'
-                                      }`}
+                                      ]}
                                       title={opt.isOnline ? 'Connected' : 'Disconnected'}
                                     />
                                   )}
@@ -907,7 +775,7 @@ export default function ContactsView() {
           >
             {/* Fixed layout below md so long names truncate instead of pushing the actions off-screen. */}
             <table class="data-table table-fixed md:table-auto">
-              <thead class="sticky top-0 bg-[#111b21] z-10 shadow-xs">
+              <thead class="sticky top-0 bg-panel z-10 shadow-xs">
                 <tr>
                   <th style={{ width: '40px', 'text-align': 'center' }}>
                     <Checkbox
@@ -938,7 +806,7 @@ export default function ContactsView() {
                   when={contacts().length > 0}
                   fallback={
                     <tr>
-                      <td colspan="5" class="py-14">
+                      <td colspan="5" class="">
                         <div class="max-w-sm mx-auto text-center space-y-3">
                           <Show
                             when={!contactsLoading()}
@@ -968,7 +836,7 @@ export default function ContactsView() {
                                       </p>
                                       <button
                                         type="button"
-                                        class="btn-secondary h-8 px-3 text-xs font-medium rounded-lg cursor-pointer"
+                                        class="btn-secondary leading-(--text-xs--line-height)"
                                         onClick={() => handleGroupFilter(null)}
                                       >
                                         Show all contacts
@@ -983,7 +851,7 @@ export default function ContactsView() {
                               </p>
                               <button
                                 type="button"
-                                class="btn-secondary h-8 px-3 text-xs font-medium rounded-lg cursor-pointer"
+                                class="btn-secondary leading-(--text-xs--line-height)"
                                 onClick={() => {
                                   setSelectedAccountForContacts('all');
                                   handleSearch('');
@@ -1003,7 +871,7 @@ export default function ContactsView() {
                       const key = contactKey(c);
                       const isSelected = () => selectedIds().includes(key);
                       return (
-                        <tr class={isSelected() ? 'bg-[#202c33]/40' : ''}>
+                        <tr class={isSelected() ? 'bg-surface/40' : ''}>
                           <td style={{ 'text-align': 'center' }}>
                             <Checkbox
                               checked={isSelected()}
@@ -1044,7 +912,7 @@ export default function ContactsView() {
                                 <div
                                   style={{ display: 'none' }}
                                   aria-hidden="true"
-                                  class="w-8 h-8 rounded-full bg-[#202c33] border border-border-light items-center justify-center text-xs font-bold text-accent shrink-0"
+                                  class="w-8 h-8 rounded-full bg-surface border border-border-light items-center justify-center text-xs font-bold text-accent shrink-0"
                                 >
                                   {(
                                     c.full_name ||
@@ -1074,7 +942,7 @@ export default function ContactsView() {
                                     <input
                                       type="text"
                                       aria-label={`Name for ${contactName(c)}`}
-                                      class="bg-[#111b21] border border-accent rounded-lg px-2 py-0.5 text-xs text-text-main focus:outline-none focus:ring-1 focus:ring-accent min-w-35"
+                                      class="bg-panel border border-accent rounded-lg px-2 py-0.5 text-xs text-text-main focus:outline-none focus:ring-1 focus:ring-accent min-w-35"
                                       value={editingName()}
                                       onInput={(e) => setEditingName(e.currentTarget.value)}
                                       onKeyDown={(e) => {
@@ -1087,7 +955,7 @@ export default function ContactsView() {
                                       type="button"
                                       aria-label="Save name"
                                       style={{ border: 'none', background: 'transparent' }}
-                                      class="text-accent hover:text-[#06cf9c] cursor-pointer p-1"
+                                      class="text-accent p-1"
                                       onClick={() => handleSaveEdit(key)}
                                     >
                                       <Check size={13} />
@@ -1096,7 +964,7 @@ export default function ContactsView() {
                                       type="button"
                                       aria-label="Cancel editing"
                                       style={{ border: 'none', background: 'transparent' }}
-                                      class="text-text-muted hover:text-text-main cursor-pointer p-1"
+                                      class="p-1"
                                       onClick={() => setEditingJid(null)}
                                     >
                                       <X size={13} />
@@ -1127,9 +995,10 @@ export default function ContactsView() {
                                           <button
                                             type="button"
                                             aria-current={current() ? 'true' : undefined}
-                                            class={`h-4.5 px-1.5! gap-0! rounded-md! text-[11px]! font-medium flex items-center min-w-0 max-w-full outline-none focus-visible:ring-2 focus-visible:ring-accent/70 ${
-                                              current() ? 'cursor-default' : 'cursor-pointer'
-                                            }`}
+                                            class={[
+                                              'h-4.5 px-1.5 gap-0 rounded-md text-[11px] min-w-0 max-w-full outline-none focus-visible:ring-2 focus-visible:ring-accent/70',
+                                              current() ? '' : ''
+                                            ]}
                                             style={groupChipStyle(g)}
                                             title={
                                               current() ? `Viewing ${g.name}` : `Show ${g.name}`
@@ -1187,7 +1056,7 @@ export default function ContactsView() {
                               </button>
                               <button
                                 type="button"
-                                class="token-chip-btn hover:text-[#f15c6d]!"
+                                class="token-chip-btn hover:text-danger"
                                 aria-label={`Delete ${contactName(c)}`}
                                 title="Delete contact"
                                 onClick={() => confirmDeleteOne(c)}

@@ -126,7 +126,7 @@ Adopted directly from [[Safe WhatsApp Broadcast]]:
 
 ## 4. MCP Tools Catalog
 
-Wasche exposes **48 tools** across 8 categories: account lifecycle (9), direct messaging (3), contacts (5), broadcast campaigns (8), campaign queue, attachments and sender pooling (10), runs and delivery logs (3), dashboard (1), and contact groups and spreadsheet import (9). Each tool answers the same way as a primary daemon and in bridge mode.
+Wasche exposes **56 tools** across 9 categories: account lifecycle (9), direct messaging (3), contacts (5), broadcast campaigns (8), campaign queue, attachments and sender pooling (10), runs and delivery logs (3), dashboard (1), contact groups and spreadsheet import (9), and WhatsApp chats (8). Each tool answers the same way as a primary daemon and in bridge mode.
 
 The full list, with every parameter, is in the **[MCP Tools Reference](mcp-tools.md)**.
 

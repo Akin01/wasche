@@ -336,17 +336,17 @@ export default function CampaignRunLogsTab(props: {
   const runTone = (status: string | undefined) => {
     switch (status) {
       case 'completed':
-        return { text: 'text-[#00a884]', dot: 'bg-[#00a884]', icon: CheckCheck };
+        return { text: 'text-accent', dot: 'bg-accent', icon: CheckCheck };
       case 'running':
-        return { text: 'text-[#53bdeb]', dot: 'bg-[#53bdeb] animate-pulse', icon: RotateCw };
+        return { text: 'text-info', dot: 'bg-info animate-pulse', icon: RotateCw };
       case 'paused':
-        return { text: 'text-[#ffbc38]', dot: 'bg-[#ffbc38]', icon: Pause };
+        return { text: 'text-warning', dot: 'bg-warning', icon: Pause };
       case 'draft':
       case 'pending':
       case 'scheduled':
-        return { text: 'text-[#8696a0]', dot: 'bg-[#8696a0]', icon: Clock };
+        return { text: 'text-text-muted', dot: 'bg-text-muted', icon: Clock };
       default:
-        return { text: 'text-[#f15c6d]', dot: 'bg-[#f15c6d]', icon: AlertCircle };
+        return { text: 'text-danger', dot: 'bg-danger', icon: AlertCircle };
     }
   };
 
@@ -375,18 +375,18 @@ export default function CampaignRunLogsTab(props: {
       {/* Header with Run Selector Dropdown (Outside card layout) */}
       <div class="flex items-center justify-between flex-wrap gap-4 px-0">
         <div class="flex items-center gap-2">
-          <History size={16} class="text-[#00a884]" />
-          <h2 class="text-sm font-bold text-[#e9edef]">Run history</h2>
+          <History size={16} class="text-accent" />
+          <h2 class="text-sm font-bold text-text-main">Run history</h2>
         </div>
 
         <div class="flex items-center gap-2.5">
-          <span class="text-xs text-[#8696a0]" id="run-picker-label">
+          <span class="text-xs text-text-muted" id="run-picker-label">
             Run
           </span>
           <Show
             when={props.runs.length > 0}
             fallback={
-              <span class="text-xs text-[#8696a0] bg-[#111b21] px-2.5 py-1 rounded-lg border border-[#2a3942]">
+              <span class="text-xs text-text-muted bg-panel px-2.5 py-1 rounded-lg border border-border-light">
                 None yet
               </span>
             }
@@ -397,17 +397,20 @@ export default function CampaignRunLogsTab(props: {
                 aria-haspopup="listbox"
                 aria-expanded={runDropdownOpen() ? 'true' : 'false'}
                 aria-labelledby="run-picker-label run-picker-value"
-                class="h-8! px-3! rounded-lg! bg-[#202c33]! border! border-[#2a3942]! text-xs! font-medium! text-[#e9edef]! flex items-center gap-2 cursor-pointer hover:border-[#00a884]! transition-colors outline-none focus-visible:ring-2 focus-visible:ring-accent/70"
+                class="h-8 px-3 rounded-lg bg-surface border border-border-light text-xs font-medium text-text-main hover:border-accent outline-none focus-visible:ring-2 focus-visible:ring-accent/70"
                 onClick={() => setRunDropdownOpen(!runDropdownOpen())}
               >
-                <span class={`w-2 h-2 rounded-full ${runTone(currentRun()?.status).dot}`} />
+                <span class={['w-2 h-2 rounded-full', runTone(currentRun()?.status).dot]} />
                 <span id="run-picker-value">
                   Run #{currentRun()?.run_number} &middot;{' '}
                   <span class="capitalize">{currentRun()?.status}</span>
                 </span>
                 <ChevronDown
                   size={14}
-                  class={`text-[#8696a0] transition-transform duration-150 ${runDropdownOpen() ? 'rotate-180 text-[#00a884]' : ''}`}
+                  class={[
+                    'text-text-muted transition-transform duration-150',
+                    { 'rotate-180 text-accent': runDropdownOpen() }
+                  ]}
                 />
               </button>
 
@@ -415,7 +418,7 @@ export default function CampaignRunLogsTab(props: {
                 <div
                   role="listbox"
                   aria-label="Runs"
-                  class="absolute right-0 top-full mt-1.5 bg-[#182229] border border-[#2a3942] rounded-xl shadow-dropdown p-1 z-50 min-w-[230px] max-h-[260px] overflow-y-auto space-y-0.5 animate-popover"
+                  class="absolute right-0 top-full mt-1.5 bg-card border border-border-light rounded-xl shadow-dropdown p-1 z-50 min-w-[230px] max-h-[260px] overflow-y-auto space-y-0.5 animate-popover"
                 >
                   <For each={props.runs}>
                     {(r) => (
@@ -423,23 +426,24 @@ export default function CampaignRunLogsTab(props: {
                         type="button"
                         role="option"
                         aria-selected={r.id === currentRun()?.id ? 'true' : 'false'}
-                        class={`w-full h-auto! px-3! py-2! text-xs! rounded-lg! border-none! cursor-pointer flex items-center justify-between gap-3 transition-colors outline-none focus-visible:ring-2 focus-visible:ring-accent/70 ${
+                        class={[
+                          'w-full h-auto px-3 py-2 text-xs rounded-lg border-none justify-between outline-none focus-visible:ring-2 focus-visible:ring-accent/70',
                           r.id === currentRun()?.id
-                            ? 'bg-[#202c33]! text-[#00a884]! font-semibold!'
-                            : 'bg-transparent! text-[#e9edef]! hover:bg-[#202c33]! font-normal!'
-                        }`}
+                            ? 'bg-surface text-accent font-semibold'
+                            : 'bg-transparent text-text-main hover:bg-surface font-normal'
+                        ]}
                         onClick={() => {
                           setSelectedRunId(r.id);
                           setRunDropdownOpen(false);
                         }}
                       >
                         <span class="flex items-center gap-2">
-                          <span class={`w-1.5 h-1.5 rounded-full ${runTone(r.status).dot}`} />
+                          <span class={['w-1.5 h-1.5 rounded-full', runTone(r.status).dot]} />
                           <span>
                             Run #{r.run_number} &middot; <span class="capitalize">{r.status}</span>
                           </span>
                         </span>
-                        <span class="text-[11px] text-[#8696a0] tabular-nums font-normal">
+                        <span class="text-[11px] text-text-muted tabular-nums font-normal">
                           {new Date(r.started_at * 1000).toLocaleString([], {
                             month: 'short',
                             day: 'numeric',
@@ -463,12 +467,12 @@ export default function CampaignRunLogsTab(props: {
         fallback={
           <div class="card p-0 overflow-hidden">
             <div class="py-16 px-6 text-center flex flex-col items-center justify-center">
-              <div class="w-16 h-16 rounded-2xl bg-[#111b21] border border-[#2a3942] flex items-center justify-center text-[#00a884] shadow-inner mb-4 relative">
+              <div class="w-16 h-16 rounded-2xl bg-panel border border-border-light flex items-center justify-center text-accent shadow-inner mb-4 relative">
                 <History size={30} />
               </div>
 
-              <h3 class="text-base font-bold text-[#e9edef] mb-1.5">No runs yet</h3>
-              <p class="text-xs text-[#8696a0] max-w-md leading-relaxed mb-6">
+              <h3 class="text-base font-bold text-text-main mb-1.5">No runs yet</h3>
+              <p class="text-xs text-text-muted max-w-md leading-relaxed mb-6">
                 Launch the campaign to see each run and its delivery log here.
               </p>
 
@@ -477,7 +481,7 @@ export default function CampaignRunLogsTab(props: {
                 fallback={
                   <button
                     type="button"
-                    class="btn-accent h-9 px-4 text-xs font-semibold rounded-xl flex items-center gap-2 cursor-pointer transition-all shadow-md hover:scale-[1.02]"
+                    class="btn-accent leading-(--text-xs--line-height) shadow-md hover:scale-[1.02]"
                     onClick={() =>
                       setActiveModal({ type: 'add_contacts', campaignId: props.campaignId })
                     }
@@ -489,7 +493,7 @@ export default function CampaignRunLogsTab(props: {
               >
                 <button
                   type="button"
-                  class="btn-accent h-9 px-4 text-xs font-semibold rounded-xl flex items-center gap-2 cursor-pointer transition-all shadow-md hover:scale-[1.02]"
+                  class="btn-accent leading-(--text-xs--line-height) shadow-md hover:scale-[1.02]"
                   onClick={() => controlCampaign(props.campaignId, 'resume')}
                 >
                   <Play size={14} />
@@ -553,7 +557,10 @@ export default function CampaignRunLogsTab(props: {
                   {/* Left: Run Hero Identity & Timestamps */}
                   <div class="flex items-center gap-3.5 min-w-0">
                     <div
-                      class={`w-10 h-10 rounded-xl bg-[#111b21] border border-[#2a3942] flex items-center justify-center shrink-0 ${runTone(run().status).text}`}
+                      class={[
+                        'w-10 h-10 rounded-xl bg-panel border border-border-light flex items-center justify-center shrink-0',
+                        runTone(run().status).text
+                      ]}
                     >
                       {runTone(run().status).icon({
                         size: 18,
@@ -562,19 +569,19 @@ export default function CampaignRunLogsTab(props: {
                     </div>
                     <div class="min-w-0">
                       <div class="flex items-center gap-2 flex-wrap">
-                        <span class="font-bold text-sm text-[#e9edef]">
+                        <span class="font-bold text-sm text-text-main">
                           Run #{run().run_number}
                         </span>
-                        <span class={`pill ${run().status} capitalize`}>{run().status}</span>
+                        <span class={['pill', run().status, 'capitalize']}>{run().status}</span>
                       </div>
-                      <div class="text-[11.5px] text-[#8696a0] mt-0.5 flex items-center gap-1.5 flex-wrap">
+                      <div class="text-[11.5px] text-text-muted mt-0.5 flex items-center gap-1.5 flex-wrap">
                         <span>{dateStr()}</span>
                         <span>&bull;</span>
                         <span>
                           {startedTime()} {completedTime() ? `\u2192 ${completedTime()}` : ''}
                         </span>
                         <span>&bull;</span>
-                        <span class="text-[#e9edef] font-medium">
+                        <span class="text-text-main font-medium">
                           Duration:{' '}
                           {durationSecs() > 0
                             ? durStr()
@@ -588,22 +595,23 @@ export default function CampaignRunLogsTab(props: {
 
                   {/* Right: Key Metrics Strip (Delivered, Failed, Progress). Values stand alone:
                       the percentage is Progress's job. Phones: three equal columns. */}
-                  <div class="flex items-center gap-8 max-sm:grid max-sm:grid-cols-3 max-sm:gap-3 max-sm:w-full max-sm:pt-3 max-sm:border-t max-sm:border-[#222d34]">
+                  <div class="flex items-center gap-8 max-sm:grid max-sm:grid-cols-3 max-sm:gap-3 max-sm:w-full max-sm:pt-3 max-sm:border-t max-sm:border-border">
                     {/* Delivered Metric */}
                     <div class="text-right max-sm:text-left">
-                      <div class="text-[11px] font-bold text-[#8696a0]">Delivered</div>
-                      <div class="text-base font-bold text-[#00a884] tabular-nums mt-0.5 whitespace-nowrap">
+                      <div class="text-[11px] font-bold text-text-muted">Delivered</div>
+                      <div class="text-base font-bold text-accent tabular-nums mt-0.5 whitespace-nowrap">
                         {run().sent_count} / {run().total_count}
                       </div>
                     </div>
 
                     {/* Failed Metric */}
                     <div class="text-right max-sm:text-left">
-                      <div class="text-[11px] font-bold text-[#8696a0]">Failed</div>
+                      <div class="text-[11px] font-bold text-text-muted">Failed</div>
                       <div
-                        class={`text-base font-bold tabular-nums mt-0.5 whitespace-nowrap ${
-                          run().failed_count > 0 ? 'text-[#f15c6d]' : 'text-[#8696a0]'
-                        }`}
+                        class={[
+                          'text-base font-bold tabular-nums mt-0.5 whitespace-nowrap',
+                          run().failed_count > 0 ? 'text-danger' : 'text-text-muted'
+                        ]}
                       >
                         {run().failed_count}
                       </div>
@@ -611,14 +619,14 @@ export default function CampaignRunLogsTab(props: {
 
                     {/* Progress Metric */}
                     <div class="flex flex-col justify-center min-w-[130px] max-sm:min-w-0">
-                      <div class="flex items-center justify-between text-[11px] font-bold text-[#8696a0] mb-1">
+                      <div class="flex items-center justify-between text-[11px] font-bold text-text-muted mb-1">
                         <span>Progress</span>
-                        <span class="text-[#e9edef] tabular-nums font-bold">{pct()}%</span>
+                        <span class="text-text-main tabular-nums font-bold">{pct()}%</span>
                       </div>
                       <Progress value={pct()} class="w-full">
-                        <Progress.Track class="mini-progress-bar h-2 bg-[#111b21] rounded-full overflow-hidden border border-[#2a3942]">
+                        <Progress.Track class="mini-progress-bar border border-border-light">
                           <Progress.Fill
-                            class="mini-progress-fill h-full bg-[#00a884] rounded-full transition-all"
+                            class="mini-progress-fill transition-all"
                             style={{ width: `${pct()}%` }}
                           />
                         </Progress.Track>
@@ -631,14 +639,14 @@ export default function CampaignRunLogsTab(props: {
               {/* Delivery log table card */}
               <div class="card p-0 overflow-hidden">
                 {/* Search and status filter. Side padding matches the table cells. */}
-                <div class="py-3 px-4 max-sm:px-2 border-b border-[#222d34] flex items-center flex-wrap gap-3 min-h-14">
+                <div class="py-3 px-4 max-sm:px-2 border-b border-border flex items-center flex-wrap gap-3 min-h-14">
                   <div class="search-input-wrap basis-full sm:basis-auto min-w-0">
                     <Search size={14} class="search-icon" />
                     <input
                       type="search"
                       aria-label="Search delivery logs"
                       placeholder="Search name, number, ID or error"
-                      class="search-input w-full! sm:w-64!"
+                      class="search-input w-full sm:w-64"
                       value={logSearchQuery()}
                       onInput={(e) => setLogSearchQuery(e.currentTarget.value)}
                     />
@@ -657,23 +665,23 @@ export default function CampaignRunLogsTab(props: {
                   when={displayRunRows().length > 0}
                   fallback={
                     <div class="py-14 px-6 text-center flex flex-col items-center justify-center">
-                      <div class="w-14 h-14 rounded-2xl bg-[#111b21] border border-[#2a3942] flex items-center justify-center text-[#8696a0] mb-3.5 shadow-inner">
+                      <div class="w-14 h-14 rounded-2xl bg-panel border border-border-light flex items-center justify-center text-text-muted mb-3.5 shadow-inner">
                         <Show
                           when={currentRun()?.status === 'running'}
                           fallback={
                             <Show
                               when={currentRun()?.status === props.campaignStatus}
-                              fallback={<Inbox size={26} class="text-[#8696a0]" />}
+                              fallback={<Inbox size={26} class="text-text-muted" />}
                             >
-                              <CheckCheck size={26} class="text-[#00a884]" />
+                              <CheckCheck size={26} class="text-accent" />
                             </Show>
                           }
                         >
-                          <RotateCw size={26} class="text-[#53bdeb] animate-spin" />
+                          <RotateCw size={26} class="text-info animate-spin" />
                         </Show>
                       </div>
 
-                      <h3 class="text-sm font-bold text-[#e9edef] mb-1.5">
+                      <h3 class="text-sm font-bold text-text-main mb-1.5">
                         <Switch fallback="No delivery logs yet">
                           <Match when={currentRun()?.status === 'draft'}>
                             Run #{currentRun()?.run_number} is a draft
@@ -690,7 +698,7 @@ export default function CampaignRunLogsTab(props: {
                         </Switch>
                       </h3>
 
-                      <p class="text-xs text-[#8696a0] max-w-md leading-relaxed mb-5">
+                      <p class="text-xs text-text-muted max-w-md leading-relaxed mb-5">
                         <Switch fallback="No delivery attempts logged for this run yet.">
                           <Match when={currentRun()?.status === 'draft'}>
                             Start the campaign to send messages with a random delay and typing
@@ -719,7 +727,7 @@ export default function CampaignRunLogsTab(props: {
                           fallback={
                             <button
                               type="button"
-                              class="btn-accent h-8 px-3.5 text-xs font-semibold rounded-lg flex items-center gap-2 cursor-pointer transition-colors shadow-xs"
+                              class="btn-accent leading-(--text-xs--line-height) shadow-xs"
                               onClick={() =>
                                 setActiveModal({
                                   type: 'add_contacts',
@@ -734,7 +742,7 @@ export default function CampaignRunLogsTab(props: {
                         >
                           <button
                             type="button"
-                            class="btn-accent h-8 px-4 text-xs font-semibold rounded-lg flex items-center gap-2 cursor-pointer transition-colors shadow-xs"
+                            class="btn-accent leading-(--text-xs--line-height) shadow-xs"
                             onClick={() => controlCampaign(props.campaignId, 'resume')}
                           >
                             <Play size={13} />
@@ -768,7 +776,7 @@ export default function CampaignRunLogsTab(props: {
                       <tbody>
                         <Show when={filteredRunRows().length === 0}>
                           <tr>
-                            <td colspan="8" class="text-center py-12 text-[#8696a0] text-xs">
+                            <td colspan="8" class="text-center text-text-muted text-xs">
                               <Show
                                 when={logSearchQuery() || logStatusFilter() !== 'all'}
                                 fallback="No delivery logs recorded for this run."
@@ -777,7 +785,7 @@ export default function CampaignRunLogsTab(props: {
                                   <span>No recipients match your search or filter.</span>
                                   <button
                                     type="button"
-                                    class="btn-accent h-7! px-3! text-[11px]! font-semibold rounded-md flex items-center gap-1.5 cursor-pointer"
+                                    class="btn-accent h-7 px-3 text-[11px]"
                                     onClick={() => {
                                       setLogSearchQuery('');
                                       setLogStatusFilter('all');
@@ -795,11 +803,11 @@ export default function CampaignRunLogsTab(props: {
                           {(row) => (
                             <tr>
                               <td class="max-sm:hidden">
-                                <span class="text-xs text-[#8696a0] tabular-nums">{row.num}</span>
+                                <span class="text-xs text-text-muted tabular-nums">{row.num}</span>
                               </td>
                               <td>
                                 {/* Unnamed recipients fall back to their number, which stays masked too. */}
-                                <strong class="text-xs text-[#e9edef]">
+                                <strong class="text-xs text-text-main">
                                   {row.name && row.name !== row.phone ? (
                                     row.name
                                   ) : (
@@ -807,18 +815,18 @@ export default function CampaignRunLogsTab(props: {
                                   )}
                                 </strong>
                                 {/* Phones: the number sits under the name (its column is hidden). */}
-                                <span class="sm:hidden block text-[11px] font-mono text-[#00a884]">
+                                <span class="sm:hidden block text-[11px] font-mono text-accent">
                                   <MaskedPhone value={row.phone || row.jid} />
                                 </span>
                               </td>
                               <td class="hidden sm:table-cell">
-                                <span class="text-xs font-mono text-[#00a884]">
+                                <span class="text-xs font-mono text-accent">
                                   <MaskedPhone value={row.phone || row.jid} />
                                 </span>
                               </td>
                               <td class="hidden lg:table-cell">
-                                <span class="inline-flex items-center gap-1.5 text-xs text-[#d1d7db] whitespace-nowrap">
-                                  <Smartphone size={12} class="text-[#8696a0] shrink-0" />
+                                <span class="inline-flex items-center gap-1.5 text-xs text-text-secondary whitespace-nowrap">
+                                  <Smartphone size={12} class="text-text-muted shrink-0" />
                                   {row.sender ||
                                     (props.campaignAccountId.includes(',')
                                       ? 'Pool'
@@ -829,12 +837,12 @@ export default function CampaignRunLogsTab(props: {
                                 <StatusChip status={row.status} />
                                 {/* Phones: time and any error under the status (their columns are hidden). */}
                                 <Show when={row.timestamp}>
-                                  <span class="sm:hidden block text-[11px] text-[#8696a0] mt-1 whitespace-nowrap tabular-nums">
+                                  <span class="sm:hidden block text-[11px] text-text-muted mt-1 whitespace-nowrap tabular-nums">
                                     {row.timestamp}
                                   </span>
                                 </Show>
                                 <Show when={row.status === 'failed' && row.detail}>
-                                  <span class="md:hidden block text-[11px] text-[#f15c6d] mt-0.5 max-w-44 truncate">
+                                  <span class="md:hidden block text-[11px] text-danger mt-0.5 max-w-44 truncate">
                                     {row.detail}
                                   </span>
                                 </Show>
@@ -843,24 +851,25 @@ export default function CampaignRunLogsTab(props: {
                                 {/* A sent message's WhatsApp ID, a failure's reason, or nothing yet. */}
                                 <Show
                                   when={row.detail}
-                                  fallback={<span class="text-xs text-[#8696a0]">-</span>}
+                                  fallback={<span class="text-xs text-text-muted">-</span>}
                                 >
                                   <Show
                                     when={row.detail.startsWith('ID: ')}
                                     fallback={
                                       <span
-                                        class={`text-xs block max-w-72 ${
+                                        class={[
+                                          'text-xs block max-w-72',
                                           row.status === 'failed'
-                                            ? 'text-[#f15c6d]'
-                                            : 'text-[#8696a0]'
-                                        }`}
+                                            ? 'text-danger'
+                                            : 'text-text-muted'
+                                        ]}
                                       >
                                         {row.detail}
                                       </span>
                                     }
                                   >
                                     <code
-                                      class="text-[11px] font-mono text-[#8696a0] block max-w-44 truncate"
+                                      class="text-[11px] font-mono text-text-muted block max-w-44 truncate"
                                       title={row.detail.slice(4)}
                                     >
                                       {row.detail.slice(4)}
@@ -871,9 +880,9 @@ export default function CampaignRunLogsTab(props: {
                               <td class="hidden sm:table-cell">
                                 <Show
                                   when={row.timestamp}
-                                  fallback={<span class="text-xs text-[#8696a0]">-</span>}
+                                  fallback={<span class="text-xs text-text-muted">-</span>}
                                 >
-                                  <span class="text-xs text-[#d1d7db] tabular-nums whitespace-nowrap">
+                                  <span class="text-xs text-text-secondary tabular-nums whitespace-nowrap">
                                     {row.timestamp}
                                   </span>
                                 </Show>
@@ -883,7 +892,7 @@ export default function CampaignRunLogsTab(props: {
                                   <Show when={isResendable(row.status)}>
                                     <button
                                       type="button"
-                                      class="h-7! px-2.5! text-xs! font-medium rounded-lg flex items-center gap-1 cursor-pointer bg-[#182229]! border! border-[#2a3942]! hover:border-[#00a884]! text-[#00a884]! transition-colors ml-auto outline-none focus-visible:ring-2 focus-visible:ring-accent/70"
+                                      class="h-7 px-2.5 text-xs bg-card border border-border-light hover:border-accent text-accent ml-auto outline-none focus-visible:ring-2 focus-visible:ring-accent/70"
                                       aria-label={`Resend to ${row.name || 'this recipient'}`}
                                       title="Resend this message"
                                       onClick={() =>

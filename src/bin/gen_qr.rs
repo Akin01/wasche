@@ -1,5 +1,5 @@
-use qrcode::render::svg;
 use qrcode::QrCode;
+use qrcode::render::svg;
 use std::env;
 
 fn main() {
@@ -12,10 +12,7 @@ fn main() {
     let output_path = args.get(2).map(|s| s.as_str()).unwrap_or("qr.html");
 
     let code = QrCode::new(data.as_bytes()).expect("Failed to build QR");
-    let svg = code
-        .render::<svg::Color>()
-        .min_dimensions(320, 320)
-        .build();
+    let svg = code.render::<svg::Color>().min_dimensions(320, 320).build();
 
     let html = format!(
         r#"<!DOCTYPE html>

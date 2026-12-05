@@ -10,7 +10,9 @@ use tokio_util::sync::CancellationToken;
 use tracing::{error, info};
 
 use crate::account::AccountManager;
+use crate::archive::{ChatKind, MessageAround, MessageSearchSort, chat_kind};
 use crate::sidecar::SidecarHandle;
+use crate::whatsapp::{DeleteScope, MediaQuality};
 
 /// ffmpeg filter for standard-quality (non-HD) video trims: the short side is capped at
 /// WhatsApp's 480p, keeping the aspect ratio and even dimensions; smaller videos are untouched.
@@ -263,7 +265,8 @@ impl WebDashboard {
                 || clean_path == "/index.html"
                 || clean_path == "/campaign"
                 || clean_path == "/devices"
-                || clean_path == "/contacts")
+                || clean_path == "/contacts"
+                || clean_path == "/chats")
         {
             let index_file = self.dist_dir.join("index.html");
             if index_file.exists() {
@@ -573,6 +576,8 @@ impl WebDashboard {
                     format!(r#"{{"error":"{}"}}"#, e).into_bytes(),
                 ),
             }
+        } else if path == "/api/chats" || path.starts_with("/api/chats/") {
+            self.route_chats(method, uri, path, request_str).await
         } else if path == "/api/contact-groups" || path.starts_with("/api/contact-groups/") {
             self.route_contact_groups(method, path, request_str)
         } else if method == "POST" && path == "/api/contacts/import" {
@@ -945,6 +950,9 @@ impl WebDashboard {
                                             last_msg_id = msg_id;
                                         }
                                         Err(e) => {
+                                            if let Some(resp) = chat_error_response(&e) {
+                                                return resp;
+                                            }
                                             return (
                                                 "500 Internal Error",
                                                 "application/json",
@@ -983,14 +991,16 @@ impl WebDashboard {
                                         serde_json::to_vec(&res).unwrap(),
                                     )
                                 }
-                                Err(e) => (
-                                    "500 Internal Error",
-                                    "application/json",
-                                    serde_json::to_vec(
-                                        &serde_json::json!({ "error": e.to_string() }),
+                                Err(e) => chat_error_response(&e).unwrap_or_else(|| {
+                                    (
+                                        "500 Internal Error",
+                                        "application/json",
+                                        serde_json::to_vec(
+                                            &serde_json::json!({ "error": e.to_string() }),
+                                        )
+                                        .unwrap_or_default(),
                                     )
-                                    .unwrap_or_default(),
-                                ),
+                                }),
                             }
                         }
                         Err(e) => (
@@ -2829,6 +2839,296 @@ impl WebDashboard {
 type ApiResponse = (&'static str, &'static str, Vec<u8>);
 
 impl WebDashboard {
+    /// `/api/chats[/search | /:account_id/:jid[/messages[/:message_id/(media|preview|receipts)]
+    /// | /history/sync | /read | /unread | /avatar | /avatar-image]]` for group (`…@g.us`) and
+    /// personal chats. `media?quality=sd` serves the standard file of a photo or video sent in HD.
+    async fn route_chats(
+        &self,
+        method: &str,
+        uri: &str,
+        path: &str,
+        request_str: &str,
+    ) -> ApiResponse {
+        let rest = path.trim_start_matches("/api/chats").trim_matches('/');
+        let segments: Vec<String> = rest
+            .split('/')
+            .filter(|s| !s.is_empty())
+            .map(percent_decode_str)
+            .collect();
+        let refresh = query_param(uri, &["refresh"])
+            .is_some_and(|v| v == "1" || v.eq_ignore_ascii_case("true"));
+        if let [only] = segments.as_slice()
+            && only == "search"
+        {
+            if method != "GET" {
+                return error_response("405 Method Not Allowed", "Method not allowed");
+            }
+            return self.search_chat_messages(uri).await;
+        }
+        let [account_id, jid, tail @ ..] = segments.as_slice() else {
+            if !segments.is_empty() {
+                return error_response("404 Not Found", "Not Found");
+            }
+            if method != "GET" {
+                return error_response("405 Method Not Allowed", "Method not allowed");
+            }
+            let kind = match chat_kind_param(uri) {
+                Ok(kind) => kind,
+                Err(response) => return response,
+            };
+            let account_id = query_param(uri, &["account_id", "account"]);
+            let query = query_param(uri, &["query", "q"]);
+            return match self
+                .account_manager
+                .list_chats(account_id.as_deref(), kind, query.as_deref(), refresh)
+                .await
+            {
+                Ok(list) => json_response("200 OK", &serde_json::json!(list)),
+                Err(e) => error_response("500 Internal Server Error", &e.to_string()),
+            };
+        };
+        if chat_kind(jid).is_none() {
+            return error_response(
+                "400 Bad Request",
+                "Invalid chat JID (expected …@g.us, …@s.whatsapp.net or …@lid)",
+            );
+        }
+        // A LID chat already merged into the person's phone-number chat lives under that.
+        let jid = &self
+            .account_manager
+            .resolve_chat_jid(account_id, jid)
+            .await
+            .unwrap_or_else(|| jid.clone());
+        let tail: Vec<&str> = tail.iter().map(String::as_str).collect();
+        match (method, tail.as_slice()) {
+            ("GET", []) => match self
+                .account_manager
+                .chat_detail(account_id, jid, refresh)
+                .await
+            {
+                Ok(detail) => json_response("200 OK", &serde_json::json!(detail)),
+                Err(e) => chat_error_response(&e)
+                    .unwrap_or_else(|| error_response("500 Internal Server Error", &e.to_string())),
+            },
+            ("GET", ["messages", message_id, kind @ ("media" | "preview")]) => {
+                // `quality=sd`: the standard file of a photo or video sent in HD.
+                let quality = match query_param(uri, &["quality"]).as_deref().map(str::trim) {
+                    None | Some("" | "hd") => MediaQuality::Hd,
+                    Some("sd") => MediaQuality::Sd,
+                    Some(_) => {
+                        return error_response(
+                            "400 Bad Request",
+                            "Invalid quality (expected hd or sd)",
+                        );
+                    }
+                };
+                match self
+                    .account_manager
+                    .chat_media(account_id, jid, message_id, *kind == "preview", quality)
+                    .await
+                {
+                    Ok((bytes, mime)) => ("200 OK", static_mime(&mime), bytes),
+                    Err(e) => chat_error_response(&e).unwrap_or_else(|| {
+                        error_response("500 Internal Server Error", &e.to_string())
+                    }),
+                }
+            }
+            ("GET", ["messages", message_id, "receipts"]) => {
+                match self
+                    .sidecar
+                    .archive()
+                    .message_receipts(account_id, jid, message_id)
+                {
+                    Ok(Some(receipts)) => json_response("200 OK", &serde_json::json!(receipts)),
+                    Ok(None) => error_response("404 Not Found", "No own message with this id"),
+                    Err(e) => archive_error_response(e),
+                }
+            }
+            ("POST", ["messages", message_id, "delete"]) => {
+                let body = request_json(request_str).unwrap_or_default();
+                let Some(scope) = body
+                    .get("scope")
+                    .and_then(|v| v.as_str())
+                    .and_then(DeleteScope::parse)
+                else {
+                    return error_response("400 Bad Request", "scope must be 'everyone' or 'me'");
+                };
+                match self
+                    .account_manager
+                    .delete_chat_message(account_id, jid, message_id, scope)
+                    .await
+                {
+                    Ok(deletion) => json_response("200 OK", &serde_json::json!(deletion)),
+                    Err(e) => chat_error_response(&e).unwrap_or_else(|| {
+                        error_response("500 Internal Server Error", &e.to_string())
+                    }),
+                }
+            }
+            ("POST", ["messages", message_id, "edit"]) => {
+                let body = request_json(request_str).unwrap_or_default();
+                let Some(text) = body.get("text").and_then(|v| v.as_str()) else {
+                    return error_response("400 Bad Request", "text must be a string");
+                };
+                match self
+                    .account_manager
+                    .edit_chat_message(account_id, jid, message_id, text)
+                    .await
+                {
+                    Ok(message) => {
+                        json_response("200 OK", &serde_json::json!({ "message": message }))
+                    }
+                    Err(e) => chat_error_response(&e).unwrap_or_else(|| {
+                        error_response("500 Internal Server Error", &e.to_string())
+                    }),
+                }
+            }
+            ("POST", [action @ ("read" | "unread")]) => match self
+                .account_manager
+                .mark_chat_read(account_id, jid, *action == "read")
+                .await
+            {
+                Ok(outcome) => json_response("200 OK", &serde_json::json!(outcome)),
+                Err(e) => chat_error_response(&e)
+                    .unwrap_or_else(|| error_response("500 Internal Server Error", &e.to_string())),
+            },
+            ("GET", ["messages"]) => {
+                let bound = |name: &str| match query_param(uri, &[name]) {
+                    Some(raw) if !raw.trim().is_empty() => raw.trim().parse::<i64>().map(Some),
+                    _ => Ok(None),
+                };
+                let (Ok(before), Ok(after), Ok(around_ms), Ok(changed_since)) = (
+                    bound("before"),
+                    bound("after"),
+                    bound("around_ms"),
+                    bound("changed_since"),
+                ) else {
+                    return error_response(
+                        "400 Bad Request",
+                        "Invalid before, after, around_ms or changed_since timestamp",
+                    );
+                };
+                let around_id = query_param(uri, &["around"])
+                    .map(|id| id.trim().to_string())
+                    .filter(|id| !id.is_empty());
+                let limit = match query_param(uri, &["limit"]) {
+                    Some(raw) if !raw.trim().is_empty() => match raw.trim().parse::<usize>() {
+                        Ok(limit) => limit.clamp(1, 200),
+                        Err(_) => return error_response("400 Bad Request", "Invalid limit"),
+                    },
+                    _ => 50,
+                };
+                let around = match (around_id.as_deref(), around_ms) {
+                    (Some(_), Some(_)) => {
+                        return error_response(
+                            "400 Bad Request",
+                            "Use either around or around_ms, not both",
+                        );
+                    }
+                    (Some(id), None) => Some(MessageAround::MessageId(id)),
+                    (None, Some(ms)) => Some(MessageAround::Time(ms)),
+                    (None, None) => None,
+                };
+                let archive = self.sidecar.archive();
+                if let Some(since) = changed_since {
+                    if around.is_some() || before.is_some() || after.is_some() {
+                        return error_response(
+                            "400 Bad Request",
+                            "changed_since cannot be combined with around, around_ms, before or after",
+                        );
+                    }
+                    return match archive.list_chat_message_changes(account_id, jid, since) {
+                        Ok(changes) => json_response("200 OK", &serde_json::json!(changes)),
+                        Err(e) => archive_error_response(e),
+                    };
+                }
+                let page = match around {
+                    Some(_) if before.is_some() || after.is_some() => {
+                        return error_response(
+                            "400 Bad Request",
+                            "around and around_ms cannot be combined with before or after",
+                        );
+                    }
+                    Some(around) => {
+                        archive.list_chat_messages_around(account_id, jid, around, limit)
+                    }
+                    None => archive.list_chat_messages(account_id, jid, before, after, limit),
+                };
+                match page {
+                    Ok(page) => json_response("200 OK", &serde_json::json!(page)),
+                    Err(e) => archive_error_response(e),
+                }
+            }
+            ("POST", ["history", "sync"]) => {
+                let body = request_json(request_str).unwrap_or_default();
+                let count = match body.get("count") {
+                    None | Some(serde_json::Value::Null) => 50,
+                    Some(value) => match json_i64(value) {
+                        Some(count) if (1..=200).contains(&count) => count as i32,
+                        _ => {
+                            return error_response(
+                                "400 Bad Request",
+                                "count must be between 1 and 200",
+                            );
+                        }
+                    },
+                };
+                match self
+                    .account_manager
+                    .request_chat_history(account_id, jid, count)
+                    .await
+                {
+                    Ok(anchor) => json_response(
+                        "202 Accepted",
+                        &serde_json::json!({
+                            "requested": true,
+                            "anchor_message_id": anchor.message_id,
+                            "anchor_timestamp_ms": anchor.timestamp_ms,
+                        }),
+                    ),
+                    Err(e) => chat_error_response(&e)
+                        .unwrap_or_else(|| error_response("502 Bad Gateway", &e.to_string())),
+                }
+            }
+            ("GET", ["avatar"]) => {
+                let avatar = self
+                    .account_manager
+                    .chat_avatar_url(account_id, jid, false)
+                    .await
+                    .unwrap_or(None);
+                json_response(
+                    "200 OK",
+                    &serde_json::json!({ "jid": jid, "avatar_url": avatar }),
+                )
+            }
+            ("GET", ["avatar-image"]) => {
+                // A cached URL that stopped loading has expired: look it up once more.
+                for refresh in [false, true] {
+                    let Some(url) = self
+                        .account_manager
+                        .chat_avatar_url(account_id, jid, refresh)
+                        .await
+                        .unwrap_or(None)
+                    else {
+                        break;
+                    };
+                    // The tree requests many avatars at once: download off the async workers.
+                    let image = tokio::task::spawn_blocking(move || {
+                        let mut bytes = Vec::new();
+                        let mut resp = ureq::get(&url).call().ok()?;
+                        resp.body_mut().as_reader().read_to_end(&mut bytes).ok()?;
+                        Some(bytes)
+                    })
+                    .await;
+                    if let Ok(Some(bytes)) = image {
+                        return ("200 OK", "image/jpeg", bytes);
+                    }
+                }
+                ("404 Not Found", "text/plain", b"Avatar not found".to_vec())
+            }
+            _ => error_response("404 Not Found", "Not Found"),
+        }
+    }
+
     /// `/api/contact-groups[/:id[/members[/delete]]]`
     fn route_contact_groups(&self, method: &str, path: &str, request_str: &str) -> ApiResponse {
         let archive = self.sidecar.archive();
@@ -3020,6 +3320,64 @@ impl WebDashboard {
         }
     }
 
+    /// `GET /api/chats/search?q=…[&account_id=…&kind=…&jid=…&sort=…&limit=…&offset=…]`:
+    /// full-text search over stored messages, best match first, or newest first with
+    /// `sort=recent`.
+    async fn search_chat_messages(&self, uri: &str) -> ApiResponse {
+        let kind = match chat_kind_param(uri) {
+            Ok(kind) => kind,
+            Err(response) => return response,
+        };
+        let sort = match query_param(uri, &["sort"]).filter(|s| !s.trim().is_empty()) {
+            None => MessageSearchSort::default(),
+            Some(raw) => match MessageSearchSort::parse(&raw) {
+                Some(sort) => sort,
+                None => {
+                    return error_response(
+                        "400 Bad Request",
+                        "sort must be 'relevance' or 'recent'",
+                    );
+                }
+            },
+        };
+        let number = |name: &str, default: usize| match query_param(uri, &[name]) {
+            Some(raw) if !raw.trim().is_empty() => raw.trim().parse::<usize>().ok(),
+            _ => Some(default),
+        };
+        let (Some(limit), Some(offset)) = (number("limit", 30), number("offset", 0)) else {
+            return error_response("400 Bad Request", "Invalid limit or offset");
+        };
+        let account_id = query_param(uri, &["account_id", "account"])
+            .map(|a| a.trim().to_string())
+            .filter(|a| !a.is_empty() && a != "all");
+        let jid = query_param(uri, &["jid"])
+            .map(|j| j.trim().to_string())
+            .filter(|j| !j.is_empty());
+        // A LID chat already merged into the person's phone-number chat lives under that.
+        let jid = match (&account_id, jid) {
+            (Some(account_id), Some(jid)) => Some(
+                self.account_manager
+                    .resolve_chat_jid(account_id, &jid)
+                    .await
+                    .unwrap_or(jid),
+            ),
+            (_, jid) => jid,
+        };
+        let query = query_param(uri, &["q"]).unwrap_or_default();
+        match self.sidecar.archive().search_chat_messages(
+            &query,
+            account_id.as_deref(),
+            kind,
+            jid.as_deref(),
+            sort,
+            limit.clamp(1, 100),
+            offset,
+        ) {
+            Ok(page) => json_response("200 OK", &serde_json::json!(page)),
+            Err(e) => archive_error_response(e),
+        }
+    }
+
     /// `POST|PUT /api/campaigns/:id/recipients`: explicit recipients and/or a whole contact group.
     async fn add_campaign_recipients_api(
         &self,
@@ -3141,10 +3499,66 @@ impl WebDashboard {
     }
 }
 
+/// Maps typed chat errors: offline 409, no anchor 422, send blocked 403 (with `reason`), not
+/// found 404, fetch failed 502, a delete or edit WhatsApp does not allow (`not_allowed`) or no
+/// longer allows (`too_old`) 409, an invalid request 400. `None` for any other error.
+fn chat_error_response(err: &anyhow::Error) -> Option<ApiResponse> {
+    use crate::whatsapp::ChatError;
+    let group_err = err.downcast_ref::<ChatError>()?;
+    let error = group_err.to_string();
+    let code = group_err.code();
+    let coded =
+        |status| json_response(status, &serde_json::json!({ "error": error, "code": code }));
+    Some(match group_err {
+        ChatError::Offline | ChatError::NotAllowed(_) | ChatError::TooOld(_) => {
+            coded("409 Conflict")
+        }
+        ChatError::NoAnchor => coded("422 Unprocessable Entity"),
+        ChatError::Invalid(_) => coded("400 Bad Request"),
+        ChatError::SendBlocked(reason) => json_response(
+            "403 Forbidden",
+            &serde_json::json!({ "error": error, "code": code, "reason": reason.as_str() }),
+        ),
+        ChatError::NotFound(_) => error_response("404 Not Found", &error),
+        ChatError::FetchFailed(_) => error_response("502 Bad Gateway", &error),
+    })
+}
+
+/// The `Content-Type` for a stored attachment's MIME type (responses need a static string).
+fn static_mime(mime: &str) -> &'static str {
+    match mime.split(';').next().unwrap_or("").trim() {
+        "image/jpeg" => "image/jpeg",
+        "image/png" => "image/png",
+        "image/webp" => "image/webp",
+        "image/gif" => "image/gif",
+        "video/mp4" => "video/mp4",
+        "video/3gpp" => "video/3gpp",
+        "video/quicktime" => "video/quicktime",
+        "video/webm" => "video/webm",
+        "audio/ogg" => "audio/ogg",
+        "audio/mpeg" => "audio/mpeg",
+        "audio/mp4" => "audio/mp4",
+        "application/pdf" => "application/pdf",
+        other if other.starts_with("image/") => "image/jpeg",
+        other if other.starts_with("video/") => "video/mp4",
+        _ => "application/octet-stream",
+    }
+}
+
 /// The JSON request body (everything after the header block), if it parses.
 fn request_json(request_str: &str) -> Option<serde_json::Value> {
     let (_, body) = request_str.split_once("\r\n\r\n")?;
     serde_json::from_str(body.trim_end_matches('\0')).ok()
+}
+
+/// The optional `kind` query parameter (`group` or `personal`); a 400 response for others.
+fn chat_kind_param(uri: &str) -> Result<Option<ChatKind>, ApiResponse> {
+    match query_param(uri, &["kind"]).filter(|k| !k.trim().is_empty()) {
+        None => Ok(None),
+        Some(raw) => ChatKind::parse(&raw)
+            .map(Some)
+            .ok_or_else(|| error_response("400 Bad Request", "kind must be 'group' or 'personal'")),
+    }
 }
 
 /// First query-string value among `names`, percent-decoded.
@@ -3619,5 +4033,689 @@ mod tests {
         )
         .await;
         assert_eq!(status, "400 Bad Request");
+    }
+
+    #[tokio::test]
+    async fn test_group_chat_routes() {
+        use crate::archive::{
+            ChatMessageRow, Contact, GroupChatMetadata, GroupChatOverview, GroupChatParticipantRow,
+            MessageOrigin, MessageStatus, ReceiptKind,
+        };
+
+        let (web, archive, _dir) = dashboard().await;
+        // A managed account without a running engine: disconnected, served from the cache.
+        archive.add_managed_account("work", 1).unwrap();
+        let jid = "120363000000000001@g.us";
+        let meta = GroupChatMetadata {
+            overview: GroupChatOverview {
+                jid: jid.to_string(),
+                subject: Some("Family".to_string()),
+                participant_count: Some(2),
+                ..Default::default()
+            },
+            description: Some("Weekend plans".to_string()),
+            creator: Some("628111@s.whatsapp.net".to_string()),
+            self_role: Some("member"),
+            ..Default::default()
+        };
+        let participant = |jid: &str, phone: &str, role| GroupChatParticipantRow {
+            jid: jid.to_string(),
+            phone_number: Some(phone.to_string()),
+            role,
+        };
+        archive
+            .replace_group_chat_metadata(
+                "work",
+                &meta,
+                &[
+                    participant("628222@s.whatsapp.net", "+628222", "member"),
+                    participant("628111@s.whatsapp.net", "+628111", "superadmin"),
+                ],
+                now_secs(),
+            )
+            .unwrap();
+        archive
+            .upsert_contact(&Contact {
+                id: "628111@s.whatsapp.net".to_string(),
+                full_name: Some("Budi".to_string()),
+                first_name: None,
+                push_name: None,
+                phone_number: Some("+628111".to_string()),
+                avatar_url: None,
+                updated_at: 1,
+                groups: Vec::new(),
+            })
+            .unwrap();
+        let message = |id: &str, ts: i64, thumbnail: Option<Vec<u8>>| ChatMessageRow {
+            chat_jid: jid.to_string(),
+            message_id: id.to_string(),
+            sender_jid: Some("628111@s.whatsapp.net".to_string()),
+            push_name: Some("budi".to_string()),
+            from_me: false,
+            timestamp_ms: ts,
+            kind: if thumbnail.is_some() { "image" } else { "text" },
+            body: Some(format!("hello {id}")),
+            file_name: None,
+            mime_type: None,
+            thumbnail,
+            quoted_id: None,
+            quoted_sender: None,
+            quoted_body: None,
+            raw: None,
+            origin: MessageOrigin::Live,
+            status: None,
+            receipts: Vec::new(),
+            child_of: None,
+            deleted: None,
+            edited_ms: None,
+        };
+        archive
+            .insert_chat_messages(
+                "work",
+                &[
+                    message("m1", 1_000, None),
+                    message("m2", 2_000, Some(vec![1, 2, 3])),
+                ],
+            )
+            .unwrap();
+
+        let (status, list) = call(&web, "GET", "/api/chats?refresh=1", None).await;
+        assert_eq!(status, "200 OK");
+        assert_eq!(list["total"], 1);
+        assert_eq!(list["refresh_errors"], json!([]));
+        let group = &list["chats"][0];
+        assert_eq!(group["kind"], "group");
+        assert_eq!(group["account_id"], "work");
+        assert_eq!(group["subject"], "Family");
+        assert_eq!(group["self_role"], "member");
+        assert_eq!(group["message_count"], 2);
+        assert_eq!(group["last_message_at"], 2_000);
+        assert_eq!(group["left_at"], Value::Null);
+        assert_eq!(group["unread_count"], 2);
+        assert_eq!(group["marked_unread"], false);
+        assert_eq!(group["read_upto_ms"], Value::Null);
+        let (_, other) = call(&web, "GET", "/api/chats?account_id=sales", None).await;
+        assert_eq!(other["total"], 0);
+
+        let base = format!("/api/chats/work/{}", percent_encode_str(jid));
+        let (status, _) = call(
+            &web,
+            "GET",
+            &format!("{base}/messages/m2/media?quality=4k"),
+            None,
+        )
+        .await;
+        assert_eq!(status, "400 Bad Request");
+        let (status, detail) = call(&web, "GET", &base, None).await;
+        assert_eq!(status, "200 OK", "{detail}");
+        assert_eq!(detail["jid"], jid);
+        assert_eq!(detail["kind"], "group");
+        assert_eq!(detail["connected"], false);
+        assert_eq!(detail["send_block_reason"], "offline");
+        assert_eq!(detail["fetch_error"], Value::Null);
+        assert_eq!(detail["description"], "Weekend plans");
+        assert_eq!(detail["creator_name"], "Budi");
+        assert_eq!(detail["creator_phone"], "+628111");
+        assert!(detail["metadata_fetched_at"].is_i64());
+        let participants = detail["participants"].as_array().unwrap();
+        assert_eq!(participants.len(), 2);
+        assert_eq!(participants[0]["role"], "superadmin");
+        assert_eq!(participants[0]["display_name"], "Budi");
+        assert_eq!(participants[1]["display_name"], Value::Null);
+        let (status, _) = call(
+            &web,
+            "GET",
+            "/api/chats/work/120363999999999999%40g.us",
+            None,
+        )
+        .await;
+        assert_eq!(status, "404 Not Found");
+        let (status, _) = call(&web, "GET", "/api/chats/work/628111", None).await;
+        assert_eq!(status, "400 Bad Request");
+
+        let (status, page) = call(&web, "GET", &format!("{base}/messages?limit=1"), None).await;
+        assert_eq!(status, "200 OK");
+        assert_eq!(page["has_more"], true);
+        let newest = &page["messages"][0];
+        assert_eq!(newest["message_id"], "m2");
+        assert_eq!(newest["kind"], "image");
+        assert_eq!(newest["thumbnail"], "data:image/jpeg;base64,AQID");
+        assert_eq!(newest["sender_name"], "Budi");
+        assert_eq!(newest["sender_phone"], "+628111");
+        assert_eq!(newest["origin"], "live");
+        assert_eq!(newest["status"], Value::Null);
+        assert_eq!(newest["receipts"], Value::Null);
+        assert!(page["now_ms"].as_i64().unwrap() > 0);
+        let (_, older) = call(&web, "GET", &format!("{base}/messages?before=2000"), None).await;
+        assert_eq!(older["messages"][0]["message_id"], "m1");
+        assert_eq!(older["has_more"], false);
+        let (_, newer) = call(&web, "GET", &format!("{base}/messages?after=1000"), None).await;
+        assert_eq!(newer["messages"].as_array().unwrap().len(), 1);
+        let (status, _) = call(&web, "GET", &format!("{base}/messages?limit=x"), None).await;
+        assert_eq!(status, "400 Bad Request");
+        assert!(!page.as_object().unwrap().contains_key("anchor_id"));
+
+        let (status, around) = call(
+            &web,
+            "GET",
+            &format!("{base}/messages?around=m1&limit=1"),
+            None,
+        )
+        .await;
+        assert_eq!(status, "200 OK", "{around}");
+        assert_eq!(around["messages"][0]["message_id"], "m1");
+        assert_eq!(around["anchor_id"], around["messages"][0]["id"]);
+        assert_eq!(around["has_more_before"], false);
+        assert_eq!(around["has_more_after"], true);
+        let (_, by_time) = call(
+            &web,
+            "GET",
+            &format!("{base}/messages?around_ms=1500&limit=2"),
+            None,
+        )
+        .await;
+        assert_eq!(by_time["messages"][0]["message_id"], "m2");
+        assert_eq!(by_time["anchor_id"], by_time["messages"][1]["id"]);
+        let (status, missing) =
+            call(&web, "GET", &format!("{base}/messages?around=nope"), None).await;
+        assert_eq!(status, "404 Not Found");
+        assert_eq!(missing["error"], "Message not found");
+        for query in [
+            "around=m1&before=2000",
+            "around=m1&around_ms=1",
+            "around_ms=x",
+        ] {
+            let (status, _) = call(&web, "GET", &format!("{base}/messages?{query}"), None).await;
+            assert_eq!(status, "400 Bad Request", "{query}");
+        }
+
+        let (status, found) = call(&web, "GET", "/api/chats/search?q=hello+m1", None).await;
+        assert_eq!(status, "200 OK", "{found}");
+        assert_eq!(found["has_more"], false);
+        let hit = &found["hits"][0];
+        assert_eq!(hit["message_id"], "m1");
+        assert_eq!(hit["account_id"], "work");
+        assert_eq!(hit["chat_jid"], jid);
+        assert_eq!(hit["chat_kind"], "group");
+        assert_eq!(hit["chat_title"], "Family");
+        assert_eq!(hit["sender_name"], "Budi");
+        assert_eq!(hit["snippet"], "\u{2}hello\u{3} \u{2}m1\u{3}");
+        let (_, paged) = call(&web, "GET", "/api/chats/search?q=hello&limit=1", None).await;
+        assert_eq!(paged["hits"].as_array().unwrap().len(), 1);
+        assert_eq!(paged["has_more"], true);
+        let in_chat = format!(
+            "/api/chats/search?q=hello&account_id=work&jid={}",
+            percent_encode_str(jid)
+        );
+        let (_, scoped) = call(&web, "GET", &in_chat, None).await;
+        assert_eq!(scoped["hits"].as_array().unwrap().len(), 2);
+        let (status, recent) = call(&web, "GET", &format!("{in_chat}&sort=recent"), None).await;
+        assert_eq!(status, "200 OK", "{recent}");
+        assert_eq!(recent["hits"][0]["message_id"], "m2");
+        assert_eq!(recent["hits"][1]["message_id"], "m1");
+        let (status, _) = call(&web, "GET", &format!("{in_chat}&sort=relevance"), None).await;
+        assert_eq!(status, "200 OK");
+        let (_, personal) =
+            call(&web, "GET", "/api/chats/search?q=hello&kind=personal", None).await;
+        assert_eq!(personal["hits"], json!([]));
+        for uri in [
+            "/api/chats/search",
+            "/api/chats/search?q=h",
+            "/api/chats/search?q=hello&kind=channel",
+            "/api/chats/search?q=hello&limit=x",
+            "/api/chats/search?q=hello&sort=oldest",
+        ] {
+            let (status, _) = call(&web, "GET", uri, None).await;
+            assert_eq!(status, "400 Bad Request", "{uri}");
+        }
+        let (status, _) = call(&web, "POST", "/api/chats/search?q=hello", None).await;
+        assert_eq!(status, "405 Method Not Allowed");
+
+        let sync = format!("{base}/history/sync");
+        let (status, res) = call(&web, "POST", &sync, Some(json!({ "count": 10 }))).await;
+        assert_eq!(status, "409 Conflict");
+        assert_eq!(res["code"], "offline");
+        let (status, _) = call(&web, "POST", &sync, Some(json!({ "count": 500 }))).await;
+        assert_eq!(status, "400 Bad Request");
+        let ghost = format!("/api/chats/ghost/{}/history/sync", percent_encode_str(jid));
+        let (status, _) = call(&web, "POST", &ghost, None).await;
+        assert_eq!(status, "404 Not Found");
+
+        // Own messages show their ticks; a `changed_since` poll gets the ones that changed.
+        let (_, before) = call(&web, "GET", &format!("{base}/messages?limit=1"), None).await;
+        let mut own = message("o1", 3_000, None);
+        own.from_me = true;
+        own.origin = MessageOrigin::Sent;
+        own.status = Some(MessageStatus::Sent);
+        archive.insert_chat_messages("work", &[own]).unwrap();
+        archive
+            .apply_member_receipts(
+                "work",
+                jid,
+                "628222@s.whatsapp.net",
+                &["o1".to_string()],
+                ReceiptKind::Read,
+                4_000,
+            )
+            .unwrap();
+        let (status, changes) = call(
+            &web,
+            "GET",
+            &format!("{base}/messages?changed_since={}", before["now_ms"]),
+            None,
+        )
+        .await;
+        assert_eq!(status, "200 OK", "{changes}");
+        assert_eq!(changes["messages"].as_array().unwrap().len(), 1);
+        let own = &changes["messages"][0];
+        assert_eq!(own["message_id"], "o1");
+        assert_eq!(own["status"], "read");
+        assert_eq!(
+            own["receipts"],
+            json!({ "delivered": 1, "read": 1, "played": 0, "total": 1 })
+        );
+        assert!(changes["now_ms"].as_i64() >= before["now_ms"].as_i64());
+        for query in [
+            "changed_since=1&before=5",
+            "changed_since=1&around=o1",
+            "changed_since=x",
+        ] {
+            let (status, _) = call(&web, "GET", &format!("{base}/messages?{query}"), None).await;
+            assert_eq!(status, "400 Bad Request", "{query}");
+        }
+
+        let (status, receipts) =
+            call(&web, "GET", &format!("{base}/messages/o1/receipts"), None).await;
+        assert_eq!(status, "200 OK", "{receipts}");
+        assert_eq!(receipts["message_id"], "o1");
+        assert_eq!(receipts["total"], 1);
+        assert_eq!(
+            receipts["members"],
+            json!([{
+                "jid": "628222@s.whatsapp.net",
+                "phone": "+628222",
+                "name": null,
+                "delivered_ms": null,
+                "read_ms": 4_000,
+                "played_ms": null,
+            }])
+        );
+        for message_id in ["m1", "nope"] {
+            let (status, res) = call(
+                &web,
+                "GET",
+                &format!("{base}/messages/{message_id}/receipts"),
+                None,
+            )
+            .await;
+            assert_eq!(status, "404 Not Found", "{message_id}");
+            assert!(res["error"].is_string());
+        }
+
+        // Marking read or unread needs the account online; nothing changes without it.
+        for action in ["read", "unread"] {
+            let (status, res) = call(&web, "POST", &format!("{base}/{action}"), None).await;
+            assert_eq!(status, "409 Conflict", "{action}");
+            assert_eq!(res["code"], "offline");
+            let ghost = format!("/api/chats/ghost/{}/{action}", percent_encode_str(jid));
+            let (status, _) = call(&web, "POST", &ghost, None).await;
+            assert_eq!(status, "404 Not Found", "{action}");
+        }
+        // The own message read the chat up to it; neither offline action changed it.
+        let (_, list) = call(&web, "GET", "/api/chats", None).await;
+        let group = &list["chats"][0];
+        assert_eq!(group["unread_count"], 0);
+        assert_eq!(group["read_upto_ms"], 3_000);
+        assert_eq!(group["marked_unread"], false);
+    }
+
+    #[tokio::test]
+    async fn test_personal_chat_routes() {
+        use crate::archive::{
+            ChatMessageRow, Contact, GroupChatOverview, MessageOrigin, MessageStatus,
+        };
+
+        let (web, archive, _dir) = dashboard().await;
+        archive.add_managed_account("work", 1).unwrap();
+        let budi = "628111@s.whatsapp.net";
+        let siti = "628222@s.whatsapp.net";
+        archive
+            .sync_group_chat_overviews(
+                "work",
+                &[GroupChatOverview {
+                    jid: "120363000000000001@g.us".to_string(),
+                    subject: Some("Family".to_string()),
+                    ..Default::default()
+                }],
+                1,
+            )
+            .unwrap();
+        archive
+            .upsert_contact(&Contact {
+                id: budi.to_string(),
+                full_name: Some("Budi".to_string()),
+                first_name: None,
+                push_name: None,
+                phone_number: Some("+628111".to_string()),
+                avatar_url: None,
+                updated_at: 1,
+                groups: Vec::new(),
+            })
+            .unwrap();
+        let vip = archive.create_contact_group("VIP", None, None, 1).unwrap();
+        archive
+            .add_contacts_to_group(vip.id, &[budi.to_string()], 1)
+            .unwrap();
+        let message = |chat: &str, id: &str, ts: i64, origin: MessageOrigin| ChatMessageRow {
+            chat_jid: chat.to_string(),
+            message_id: id.to_string(),
+            sender_jid: Some(chat.to_string()),
+            push_name: None,
+            from_me: origin == MessageOrigin::Sent,
+            timestamp_ms: ts,
+            kind: "text",
+            body: Some(format!("hello {id}")),
+            file_name: None,
+            mime_type: None,
+            thumbnail: None,
+            quoted_id: None,
+            quoted_sender: None,
+            quoted_body: None,
+            raw: None,
+            origin,
+            status: (origin == MessageOrigin::Sent).then_some(MessageStatus::Sent),
+            receipts: Vec::new(),
+            child_of: None,
+            deleted: None,
+            edited_ms: None,
+        };
+        archive
+            .insert_chat_messages(
+                "work",
+                &[
+                    // What a campaign sent, then the reply.
+                    message(budi, "c1", 1_000, MessageOrigin::Sent),
+                    message(budi, "r1", 2_000, MessageOrigin::Live),
+                    message(siti, "s1", 3_000, MessageOrigin::Live),
+                ],
+            )
+            .unwrap();
+
+        let (status, all) = call(&web, "GET", "/api/chats", None).await;
+        assert_eq!(status, "200 OK");
+        assert_eq!(all["total"], 3);
+        let kinds: Vec<&str> = all["chats"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|c| c["kind"].as_str().unwrap())
+            .collect();
+        assert_eq!(kinds, ["group", "personal", "personal"]);
+
+        let (status, personal) = call(&web, "GET", "/api/chats?kind=personal", None).await;
+        assert_eq!(status, "200 OK");
+        assert_eq!(personal["total"], 2);
+        assert_eq!(personal["refresh_errors"], json!([]));
+        assert_eq!(
+            personal["chats"][0],
+            json!({
+                "kind": "personal",
+                "account_id": "work",
+                "jid": siti,
+                "phone_number": "+628222",
+                "name": null,
+                "avatar_url": null,
+                "last_message_at": 3_000,
+                "message_count": 1,
+                "updated_at": personal["chats"][0]["updated_at"],
+                "unread_count": 1,
+                "marked_unread": false,
+                "read_upto_ms": null,
+            })
+        );
+        assert_eq!(personal["chats"][1]["name"], "Budi");
+        let (_, groups) = call(&web, "GET", "/api/chats?kind=group", None).await;
+        assert_eq!(groups["total"], 1);
+        assert_eq!(groups["chats"][0]["kind"], "group");
+        let (_, found) = call(&web, "GET", "/api/chats?kind=personal&query=bud", None).await;
+        assert_eq!(found["total"], 1);
+        let (status, _) = call(&web, "GET", "/api/chats?kind=channel", None).await;
+        assert_eq!(status, "400 Bad Request");
+
+        let base = format!("/api/chats/work/{}", percent_encode_str(budi));
+        let (status, detail) = call(&web, "GET", &base, None).await;
+        assert_eq!(status, "200 OK", "{detail}");
+        assert_eq!(detail["kind"], "personal");
+        assert_eq!(detail["name"], "Budi");
+        assert_eq!(detail["phone_number"], "+628111");
+        assert_eq!(detail["message_count"], 2);
+        assert_eq!(
+            detail["contact_groups"],
+            json!([{ "id": vip.id, "name": "VIP", "color": null }])
+        );
+        assert_eq!(detail["connected"], false);
+        assert_eq!(detail["send_block_reason"], "offline");
+
+        let (_, page) = call(&web, "GET", &format!("{base}/messages"), None).await;
+        let origins: Vec<(&str, &str)> = page["messages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|m| {
+                (
+                    m["message_id"].as_str().unwrap(),
+                    m["origin"].as_str().unwrap(),
+                )
+            })
+            .collect();
+        assert_eq!(origins, [("r1", "live"), ("c1", "sent")]);
+        assert_eq!(page["messages"][1]["status"], "sent");
+        assert_eq!(page["messages"][1]["receipts"], Value::Null);
+        // The campaign message read the chat up to it: only the reply is unread.
+        assert_eq!(personal["chats"][1]["unread_count"], 1);
+        assert_eq!(personal["chats"][1]["read_upto_ms"], 1_000);
+        let (status, receipts) =
+            call(&web, "GET", &format!("{base}/messages/c1/receipts"), None).await;
+        assert_eq!(status, "200 OK");
+        assert_eq!(receipts["total"], 1);
+        assert_eq!(receipts["members"], json!([]));
+        let (status, res) = call(&web, "POST", &format!("{base}/read"), None).await;
+        assert_eq!(status, "409 Conflict");
+        assert_eq!(res["code"], "offline");
+        let (status, res) = call(&web, "POST", &format!("{base}/history/sync"), None).await;
+        assert_eq!(status, "409 Conflict");
+        assert_eq!(res["code"], "offline");
+
+        // A person with nothing stored yet still has an empty chat.
+        let (status, empty) =
+            call(&web, "GET", "/api/chats/work/628333%40s.whatsapp.net", None).await;
+        assert_eq!(status, "200 OK");
+        assert_eq!(empty["message_count"], 0);
+        assert_eq!(empty["last_message_at"], Value::Null);
+        for (uri, expected) in [
+            ("/api/chats/work/status%40broadcast", "400 Bad Request"),
+            ("/api/chats/work/1234%40broadcast", "400 Bad Request"),
+            ("/api/chats/work/1%40newsletter", "400 Bad Request"),
+            ("/api/chats/ghost/628111%40s.whatsapp.net", "404 Not Found"),
+        ] {
+            let (status, _) = call(&web, "GET", uri, None).await;
+            assert_eq!(status, expected, "{uri}");
+        }
+    }
+
+    #[tokio::test]
+    async fn test_message_delete_and_edit_routes() {
+        use crate::archive::{
+            ChatMessageRow, GroupChatMetadata, GroupChatOverview, MessageOrigin, MessageStatus,
+        };
+
+        let (web, archive, _dir) = dashboard().await;
+        // A managed account without a running engine: offline.
+        archive.add_managed_account("work", 1).unwrap();
+        let member_of = "120363000000000001@g.us";
+        let admin_of = "120363000000000002@g.us";
+        for (jid, role) in [(member_of, "member"), (admin_of, "admin")] {
+            let meta = GroupChatMetadata {
+                overview: GroupChatOverview {
+                    jid: jid.to_string(),
+                    subject: Some("Family".to_string()),
+                    participant_count: Some(2),
+                    ..Default::default()
+                },
+                self_role: Some(role),
+                ..Default::default()
+            };
+            archive
+                .replace_group_chat_metadata("work", &meta, &[], now_secs())
+                .unwrap();
+        }
+        let now = now_secs() * 1000;
+        let message = |chat: &str, id: &str, ts: i64, from_me: bool| ChatMessageRow {
+            chat_jid: chat.to_string(),
+            message_id: id.to_string(),
+            sender_jid: Some(
+                if from_me {
+                    "628999@s.whatsapp.net"
+                } else {
+                    "628111@s.whatsapp.net"
+                }
+                .to_string(),
+            ),
+            push_name: None,
+            from_me,
+            timestamp_ms: ts,
+            kind: "text",
+            body: Some(format!("hello {id}")),
+            file_name: None,
+            mime_type: None,
+            thumbnail: None,
+            quoted_id: None,
+            quoted_sender: None,
+            quoted_body: None,
+            raw: None,
+            origin: if from_me {
+                MessageOrigin::Sent
+            } else {
+                MessageOrigin::Live
+            },
+            status: from_me.then_some(MessageStatus::Sent),
+            receipts: Vec::new(),
+            child_of: None,
+            deleted: None,
+            edited_ms: None,
+        };
+        archive
+            .insert_chat_messages(
+                "work",
+                &[
+                    message(member_of, "theirs", now, false),
+                    // Sent three days ago: past both windows.
+                    message(member_of, "old", now - 72 * 3600 * 1000, true),
+                    message(member_of, "own", now, true),
+                    message(admin_of, "member_wrote", now, false),
+                ],
+            )
+            .unwrap();
+        let base = format!("/api/chats/work/{}", percent_encode_str(member_of));
+        let post = |path: String, body: Value| {
+            let web = &web;
+            async move { call(web, "POST", &path, Some(body)).await }
+        };
+        let delete = |id: &str, scope: &str| {
+            post(
+                format!("{base}/messages/{id}/delete"),
+                json!({ "scope": scope }),
+            )
+        };
+        let edit = |id: &str, body: Value| post(format!("{base}/messages/{id}/edit"), body);
+
+        for scope in ["everyone", "me"] {
+            let (status, _) = delete("nope", scope).await;
+            assert_eq!(status, "404 Not Found", "{scope}");
+        }
+        let (status, _) = delete("own", "all").await;
+        assert_eq!(status, "400 Bad Request");
+        for (id, code) in [("theirs", "not_allowed"), ("old", "too_old")] {
+            let (status, res) = delete(id, "everyone").await;
+            assert_eq!(
+                (status.as_str(), res["code"].as_str()),
+                ("409 Conflict", Some(code))
+            );
+            assert!(res["error"].is_string());
+        }
+        // Allowed: the account is needed online, as for sending.
+        for (id, scope) in [("own", "everyone"), ("theirs", "me"), ("old", "me")] {
+            let (status, res) = delete(id, scope).await;
+            assert_eq!(status, "409 Conflict", "{id} {scope}");
+            assert_eq!(res["code"], "offline", "{id} {scope}");
+        }
+        // An admin may delete other members' messages for everyone.
+        let (status, res) = call(
+            &web,
+            "POST",
+            &format!(
+                "/api/chats/work/{}/messages/member_wrote/delete",
+                percent_encode_str(admin_of)
+            ),
+            Some(json!({ "scope": "everyone" })),
+        )
+        .await;
+        assert_eq!(
+            (status.as_str(), &res["code"]),
+            ("409 Conflict", &json!("offline"))
+        );
+        let (_, detail) = call(
+            &web,
+            "GET",
+            &format!("/api/chats/work/{}", percent_encode_str(admin_of)),
+            None,
+        )
+        .await;
+        assert_eq!(detail["is_admin"], true);
+        let (_, detail) = call(&web, "GET", &base, None).await;
+        assert_eq!(detail["is_admin"], false);
+
+        let (status, res) = edit("own", json!({ "text": "  " })).await;
+        assert_eq!(
+            (status.as_str(), &res["code"]),
+            ("400 Bad Request", &json!("invalid"))
+        );
+        let (status, _) = edit("own", json!({})).await;
+        assert_eq!(status, "400 Bad Request");
+        let (status, _) = edit("nope", json!({ "text": "hi" })).await;
+        assert_eq!(status, "404 Not Found");
+        for (id, code) in [
+            ("theirs", "not_allowed"),
+            ("old", "too_old"),
+            ("own", "offline"),
+        ] {
+            let (status, res) = edit(id, json!({ "text": "fixed" })).await;
+            assert_eq!(
+                (status.as_str(), res["code"].as_str()),
+                ("409 Conflict", Some(code))
+            );
+        }
+        let ghost = format!(
+            "/api/chats/ghost/{}/messages/own/delete",
+            percent_encode_str(member_of)
+        );
+        let (status, _) = call(&web, "POST", &ghost, Some(json!({ "scope": "me" }))).await;
+        assert_eq!(status, "404 Not Found");
+
+        // Nothing changed; polls carry the removed rows, none here.
+        let (_, page) = call(&web, "GET", &format!("{base}/messages"), None).await;
+        for m in page["messages"].as_array().unwrap() {
+            assert_eq!(m["deleted"], Value::Null);
+            assert_eq!(m["edited_ms"], Value::Null);
+            assert!(m["body"].is_string());
+        }
+        let (_, changes) = call(
+            &web,
+            "GET",
+            &format!("{base}/messages?changed_since=0"),
+            None,
+        )
+        .await;
+        assert_eq!(changes["removed"], json!([]));
     }
 }

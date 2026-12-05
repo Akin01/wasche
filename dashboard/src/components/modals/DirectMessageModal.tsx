@@ -18,7 +18,10 @@ import {
   setDmTab,
   wrapText,
   insertToken,
-  processAttachmentFile,
+  readAttachmentFiles,
+  toSendAttachments,
+  trimStagedVideo,
+  withEditedPhoto,
   composerBtn,
   COMPOSER_BADGE
 } from './shared';
@@ -97,19 +100,19 @@ export default function DirectMessageModal(props: {
   return (
     <div class="space-y-4">
       <div>
-        <label class="block text-xs font-semibold text-[#8696a0] mb-1.5">
+        <label class="block text-xs font-semibold text-text-muted mb-1.5">
           To (phone number or JID)
         </label>
         <input
           type="text"
-          class="w-full bg-[#111b21] border border-[#2a3942] rounded-xl px-3.5 py-2.5 text-sm text-[#e9edef] focus:outline-none focus:border-[#00a884]"
+          class="w-full bg-panel border border-border-light rounded-xl px-3.5 py-2.5 text-sm text-text-main focus:outline-none focus:border-accent"
           placeholder="e.g. 6281234567890 or 6281234567890@s.whatsapp.net"
           value={dmJid()}
           onInput={(e) => setDmJid(e.currentTarget.value)}
         />
       </div>
       <div>
-        <label class="block text-xs font-semibold text-[#8696a0] mb-1.5">Send from</label>
+        <label class="block text-xs font-semibold text-text-muted mb-1.5">Send from</label>
         <Select<Account>
           options={accounts()}
           optionValue="account_id"
@@ -123,17 +126,17 @@ export default function DirectMessageModal(props: {
             return (
               <Select.Item
                 item={props.item}
-                class="px-3 py-2 text-xs rounded-lg cursor-pointer flex items-center justify-between text-[#e9edef] hover:bg-[#202c33] transition-colors focus:bg-[#202c33] focus:outline-none"
+                class="px-3 py-2 text-xs rounded-lg cursor-pointer flex items-center justify-between text-text-main hover:bg-surface transition-colors focus:bg-surface focus:outline-none"
               >
                 <div class="flex items-center gap-2.5 min-w-0">
-                  <div class="w-6 h-6 rounded-full bg-[#202c33] border border-[#2a3942] flex items-center justify-center text-[11px] font-bold text-[#00a884] shrink-0">
+                  <div class="w-6 h-6 rounded-full bg-surface border border-border-light flex items-center justify-center text-[11px] font-bold text-accent shrink-0">
                     {props.item.rawValue.account_id.charAt(0).toUpperCase()}
                   </div>
                   <div class="min-w-0">
-                    <Select.ItemLabel class="font-medium text-[#e9edef] block truncate">
+                    <Select.ItemLabel class="font-medium text-text-main block truncate">
                       {props.item.rawValue.account_id}
                     </Select.ItemLabel>
-                    <span class="block text-[11px] text-[#8696a0] tabular-nums truncate">
+                    <span class="block text-[11px] text-text-muted tabular-nums truncate">
                       {props.item.rawValue.phone_number
                         ? phoneText(`+${props.item.rawValue.phone_number}`)
                         : status()}
@@ -142,10 +145,10 @@ export default function DirectMessageModal(props: {
                 </div>
                 <div class="flex items-center gap-2 shrink-0">
                   <span
-                    class={`w-1.5 h-1.5 rounded-full ${isOnline() ? 'bg-[#00a884]' : 'bg-[#f15c6d]'}`}
+                    class={['w-1.5 h-1.5 rounded-full', isOnline() ? 'bg-accent' : 'bg-danger']}
                   />
                   <Select.ItemIndicator>
-                    <Check size={13} class="text-[#00a884]" />
+                    <Check size={13} class="text-accent" />
                   </Select.ItemIndicator>
                 </div>
               </Select.Item>
@@ -154,28 +157,28 @@ export default function DirectMessageModal(props: {
         >
           <Select.Trigger
             style={{
-              border: '1px solid #2a3942',
-              background: '#111b21',
+              border: '1px solid var(--color-border-light)',
+              background: 'var(--color-panel)',
               'justify-content': 'space-between'
             }}
-            class="w-full h-8 px-3 rounded-lg text-xs text-[#e9edef] flex items-center justify-between cursor-pointer hover:border-[#00a884] transition-colors focus:outline-none focus:border-[#00a884]"
+            class="h-8 px-3 leading-(--text-xs--line-height) focus:outline-none"
           >
             <div class="flex items-center gap-2 min-w-0">
-              <Smartphone size={14} class="text-[#00a884] shrink-0" />
+              <Smartphone size={14} class="text-accent shrink-0" />
               <Select.Value<Account>>
                 {(state) => (
-                  <span class="font-medium text-[#e9edef] truncate">
+                  <span class="font-medium text-text-main truncate">
                     {state.selectedOption()?.account_id || 'Select account'}
                   </span>
                 )}
               </Select.Value>
             </div>
             <Select.Icon>
-              <ChevronDown size={14} class="text-[#8696a0] shrink-0" />
+              <ChevronDown size={14} class="text-text-muted shrink-0" />
             </Select.Icon>
           </Select.Trigger>
           <Select.Portal>
-            <Select.Content class="bg-[#182229] border border-[#2a3942] rounded-xl shadow-dropdown p-1.5 z-[100] min-w-[300px] max-h-[220px] overflow-y-auto space-y-1">
+            <Select.Content class="bg-card border border-border-light rounded-xl shadow-dropdown p-1.5 z-[100] min-w-[300px] max-h-[220px] overflow-y-auto space-y-1">
               <Select.Listbox class="space-y-1 focus:outline-none" />
             </Select.Content>
           </Select.Portal>
@@ -183,7 +186,7 @@ export default function DirectMessageModal(props: {
       </div>
       <div>
         <div class="flex items-center justify-between mb-2">
-          <label class="block text-xs font-semibold text-[#8696a0]">Message</label>
+          <label class="block text-xs font-semibold text-text-muted">Message</label>
           <Segmented
             mode="tabs"
             fill
@@ -206,12 +209,10 @@ export default function DirectMessageModal(props: {
           class="hidden"
           ref={dmFileInputMediaRef}
           onChange={async (e) => {
-            const files = Array.from(e.currentTarget.files || []);
-            for (const file of files) {
-              const att = await processAttachmentFile(file, 'media');
-              if (att) setDmAttachmentsList((prev) => [...prev, att]);
-            }
-            e.currentTarget.value = '';
+            const input = e.currentTarget;
+            const added = await readAttachmentFiles(input.files, 'media');
+            setDmAttachmentsList((prev) => [...prev, ...added]);
+            input.value = '';
           }}
         />
         <input
@@ -221,12 +222,10 @@ export default function DirectMessageModal(props: {
           class="hidden"
           ref={dmFileInputDocRef}
           onChange={async (e) => {
-            const files = Array.from(e.currentTarget.files || []);
-            for (const file of files) {
-              const att = await processAttachmentFile(file, 'document');
-              if (att) setDmAttachmentsList((prev) => [...prev, att]);
-            }
-            e.currentTarget.value = '';
+            const input = e.currentTarget;
+            const added = await readAttachmentFiles(input.files, 'document');
+            setDmAttachmentsList((prev) => [...prev, ...added]);
+            input.value = '';
           }}
         />
 
@@ -234,37 +233,37 @@ export default function DirectMessageModal(props: {
         <Show when={dmTab() === 'editor'}>
           {/* Multi-Media / Document Attachment Gallery Card in Direct Message */}
           <Show when={dmAttachmentsList().length > 0}>
-            <div class="mb-3 p-3 bg-[#141f26] border border-[#2a3942] rounded-xl space-y-2.5 animate-fade">
-              <div class="flex items-center justify-between text-xs pb-2 border-b border-[#222d34] flex-wrap gap-2">
-                <span class="font-bold text-[#e9edef] flex items-center gap-2 text-xs">
-                  <Paperclip size={14} class="text-[#00a884]" />
+            <div class="mb-3 p-3 bg-surface-sunken border border-border-light rounded-xl space-y-2.5 animate-fade">
+              <div class="flex items-center justify-between text-xs pb-2 border-b border-border flex-wrap gap-2">
+                <span class="font-bold text-text-main flex items-center gap-2 text-xs">
+                  <Paperclip size={14} class="text-accent" />
                   <span>Attached files</span>
-                  <span class="px-2 py-0.5 rounded-full text-[11px] font-bold tabular-nums bg-[#00a884]/20 text-[#00a884] border border-[#00a884]/35">
+                  <span class="px-2 py-0.5 rounded-full text-[11px] font-bold tabular-nums bg-accent/20 text-accent border border-accent/35">
                     {dmAttachmentsList().length}
                   </span>
                 </span>
                 <div class="flex items-center gap-1.5">
                   <button
                     type="button"
-                    class="px-2.5 py-1 rounded-lg text-xs font-medium bg-[#00a884]/15 hover:bg-[#00a884]/25 text-[#00a884] border border-[#00a884]/35 flex items-center gap-1.5 transition-all shadow-xs cursor-pointer active:scale-95"
+                    class="px-2.5 py-1 leading-(--text-xs--line-height) shadow-xs active:scale-95"
                     onClick={() => dmFileInputMediaRef?.click()}
                     title="Attach photos and videos to send as inline media"
                   >
-                    <Camera size={12} class="text-[#00a884]" />
+                    <Camera size={12} class="text-accent" />
                     <span>+ Media</span>
                   </button>
                   <button
                     type="button"
-                    class="px-2.5 py-1 rounded-lg text-xs font-medium bg-[#53bdeb]/15 hover:bg-[#53bdeb]/25 text-[#53bdeb] border border-[#53bdeb]/35 flex items-center gap-1.5 transition-all shadow-xs cursor-pointer active:scale-95"
+                    class="px-2.5 py-1 leading-(--text-xs--line-height) shadow-xs active:scale-95"
                     onClick={() => dmFileInputDocRef?.click()}
                     title="Attach any document file (PDF, docx, etc.)"
                   >
-                    <Paperclip size={12} class="text-[#53bdeb]" />
+                    <Paperclip size={12} class="text-info" />
                     <span>+ Attachment</span>
                   </button>
                   <button
                     type="button"
-                    class="px-2.5 py-1 rounded-lg text-xs font-medium bg-[#202c33] hover:bg-[#ef4444]/15 border border-[#2a3942] hover:border-[#ef4444]/40 text-[#8696a0] hover:text-[#ef4444] flex items-center gap-1 transition-all cursor-pointer active:scale-95"
+                    class="px-2.5 py-1 leading-(--text-xs--line-height) active:scale-95"
                     onClick={() => setDmAttachmentsList([])}
                     title="Remove all attached files"
                   >
@@ -281,10 +280,10 @@ export default function DirectMessageModal(props: {
                     const isVid = () => att.mimeType.startsWith('video/');
                     const isDocMode = () => att.sendAs === 'document';
                     return (
-                      <div class="p-2.5 px-3 bg-[#111b21] hover:bg-[#18262f] border border-[#2a3942] hover:border-[#00a884]/40 rounded-xl flex items-center justify-between gap-3 text-xs transition-all shadow-xs group">
+                      <div class="p-2.5 px-3 bg-panel hover:bg-panel-hover border border-border-light hover:border-accent/40 rounded-xl flex items-center justify-between gap-3 text-xs transition-all shadow-xs group">
                         <div class="flex items-center gap-3 min-w-0 flex-1">
                           {/* Media Thumbnail */}
-                          <div class="w-11 h-11 rounded-lg bg-[#202c33] border border-[#2a3942] overflow-hidden flex items-center justify-center shrink-0 shadow-xs">
+                          <div class="w-11 h-11 rounded-lg bg-surface border border-border-light overflow-hidden flex items-center justify-center shrink-0 shadow-xs">
                             <Show
                               when={att.thumbnailB64}
                               fallback={
@@ -293,13 +292,13 @@ export default function DirectMessageModal(props: {
                                   fallback={
                                     <Show
                                       when={isImg()}
-                                      fallback={<FileText size={18} class="text-[#53bdeb]" />}
+                                      fallback={<FileText size={18} class="text-info" />}
                                     >
-                                      <ImageIcon size={18} class="text-[#00a884]" />
+                                      <ImageIcon size={18} class="text-accent" />
                                     </Show>
                                   }
                                 >
-                                  <Video size={18} class="text-[#53bdeb]" />
+                                  <Video size={18} class="text-info" />
                                 </Show>
                               }
                             >
@@ -321,24 +320,25 @@ export default function DirectMessageModal(props: {
                           {/* File Name & Delivery Details */}
                           <div class="min-w-0 flex-1">
                             <strong
-                              class="text-xs font-semibold text-[#e9edef] block truncate max-w-[200px] sm:max-w-[300px] tracking-tight leading-snug"
+                              class="text-xs font-semibold text-text-main block truncate max-w-[200px] sm:max-w-[300px] tracking-tight leading-snug"
                               title={att.fileName}
                             >
                               {att.fileName}
                             </strong>
                             <div class="flex items-center gap-2 mt-1 flex-wrap">
-                              <span class="text-[11px] text-[#8696a0] tabular-nums">
+                              <span class="text-[11px] text-text-muted tabular-nums">
                                 {(att.fileSize / 1024).toFixed(1)} KB
                               </span>
-                              <span class="text-[#2a3942]">&bull;</span>
+                              <span class="text-border-light">&bull;</span>
                               {/* Delivery Mode Toggle Pill */}
                               <button
                                 type="button"
-                                class={`px-2 py-0.5 rounded-full text-[11px] font-semibold flex items-center gap-1 transition-colors cursor-pointer border ${
+                                class={[
+                                  'px-2 py-0.5 rounded-full text-[11px] font-semibold flex items-center gap-1 transition-colors cursor-pointer border',
                                   isDocMode()
-                                    ? 'bg-[#53bdeb]/15 text-[#53bdeb] border-[#53bdeb]/40 hover:bg-[#53bdeb]/30'
-                                    : 'bg-[#00a884]/15 text-[#00a884] border-[#00a884]/40 hover:bg-[#00a884]/30'
-                                }`}
+                                    ? 'bg-info/15 text-info border-info/40 hover:bg-info/30'
+                                    : 'bg-accent/15 text-accent border-accent/40 hover:bg-accent/30'
+                                ]}
                                 title={
                                   isDocMode()
                                     ? 'Sent as a document in original quality, up to 100 MB. Switch to media.'
@@ -371,53 +371,24 @@ export default function DirectMessageModal(props: {
                           <Show when={isImg()}>
                             <button
                               type="button"
-                              class="h-7 px-2.5 rounded-lg bg-[#202c33] hover:bg-[#00a884]/20 border border-[#2a3942] hover:border-[#00a884] text-[#00a884] flex items-center gap-1.5 text-xs font-medium transition-all shadow-xs cursor-pointer active:scale-95"
+                              class="h-7 px-2.5 leading-(--text-xs--line-height) shadow-xs active:scale-95"
                               title="Edit photo"
                               onClick={() => {
                                 setActiveModal({
                                   type: 'edit_photo',
                                   fileName: att.fileName,
-                                  imageUrl: att.fileDataB64
-                                    ? `data:${att.mimeType};base64,${att.fileDataB64}`
-                                    : att.blobUrl || '',
+                                  imageUrl:
+                                    att.blobUrl || `data:${att.mimeType};base64,${att.fileDataB64}`,
                                   returnToDirectMessage: true,
-                                  onSave: async (
-                                    editedDataUrl: string,
-                                    passedThumbB64?: string
-                                  ) => {
-                                    const base64 = editedDataUrl.split(',')[1];
-                                    let thumbB64 = passedThumbB64;
-                                    if (!thumbB64) {
-                                      try {
-                                        const canvas = document.createElement('canvas');
-                                        canvas.width = 120;
-                                        canvas.height = 120;
-                                        const img = document.createElement('img');
-                                        img.src = editedDataUrl;
-                                        await new Promise((r) => {
-                                          img.onload = r;
-                                          setTimeout(r, 500);
-                                        });
-                                        const ctx = canvas.getContext('2d');
-                                        ctx?.drawImage(img, 0, 0, 120, 120);
-                                        thumbB64 = canvas
-                                          .toDataURL('image/jpeg', 0.8)
-                                          .split(',')[1];
-                                      } catch {}
-                                    }
+                                  onSave: async (editedDataUrl, thumbnailB64) => {
+                                    const edited = await withEditedPhoto(
+                                      att,
+                                      editedDataUrl,
+                                      thumbnailB64
+                                    );
+                                    const at = idx();
                                     setDmAttachmentsList((prev) =>
-                                      prev.map((item, i) =>
-                                        i === idx()
-                                          ? {
-                                              ...item,
-                                              fileDataB64: base64,
-                                              blobUrl: editedDataUrl,
-                                              mimeType: 'image/jpeg',
-                                              thumbnailB64: thumbB64 || item.thumbnailB64,
-                                              fileSize: Math.round((base64.length * 3) / 4)
-                                            }
-                                          : item
-                                      )
+                                      prev.map((item, i) => (i === at ? edited : item))
                                     );
                                     showToast('Photo updated', 'success');
                                     setActiveModal({
@@ -437,7 +408,7 @@ export default function DirectMessageModal(props: {
                           <Show when={isVid()}>
                             <button
                               type="button"
-                              class="h-7 px-2.5 rounded-lg bg-[#202c33] hover:bg-[#00a884]/20 border border-[#2a3942] hover:border-[#00a884] text-[#00a884] flex items-center gap-1.5 text-xs font-medium transition-all shadow-xs cursor-pointer active:scale-95"
+                              class="h-7 px-2.5 leading-(--text-xs--line-height) shadow-xs active:scale-95"
                               title="Trim video"
                               onClick={() => {
                                 setActiveModal({
@@ -447,68 +418,19 @@ export default function DirectMessageModal(props: {
                                     att.blobUrl || `data:${att.mimeType};base64,${att.fileDataB64}`,
                                   fileSize: att.fileSize,
                                   returnToDirectMessage: true,
-                                  onTrim: async (params) => {
-                                    const controller = new AbortController();
-                                    const timeoutId = setTimeout(() => controller.abort(), 65000);
+                                  onTrim: async (selection) => {
                                     try {
-                                      const res = await fetch('/api/trim-video', {
-                                        method: 'POST',
-                                        headers: { 'Content-Type': 'application/json' },
-                                        signal: controller.signal,
-                                        body: JSON.stringify({
-                                          file_name: att.fileName,
-                                          file_data: att.fileDataB64,
-                                          start_time: params.startTime,
-                                          end_time: params.endTime,
-                                          mute: params.mute,
-                                          preserve_hd: params.preserveHd
-                                        })
-                                      });
-                                      clearTimeout(timeoutId);
-                                      const resData = await res.json();
-                                      if (resData.success && resData.file_data) {
-                                        let newBlobUrl = att.blobUrl;
-                                        try {
-                                          const byteChars = atob(resData.file_data);
-                                          const byteArray = Uint8Array.from(byteChars, (c) =>
-                                            c.charCodeAt(0)
-                                          );
-                                          const blob = new Blob([byteArray], {
-                                            type: 'video/mp4'
-                                          });
-                                          newBlobUrl = URL.createObjectURL(blob);
-                                        } catch {}
-
-                                        setDmAttachmentsList((prev) =>
-                                          prev.map((item, i) =>
-                                            i === idx()
-                                              ? {
-                                                  ...item,
-                                                  fileName: resData.file_name || item.fileName,
-                                                  fileDataB64: resData.file_data,
-                                                  fileSize: resData.file_size || item.fileSize,
-                                                  thumbnailB64:
-                                                    resData.thumbnail_data || item.thumbnailB64,
-                                                  blobUrl: newBlobUrl,
-                                                  mimeType: 'video/mp4'
-                                                }
-                                              : item
-                                          )
-                                        );
-                                        showToast('Video trimmed', 'success');
-                                      } else {
-                                        showToast(
-                                          resData.error || 'Could not trim the video',
-                                          'error'
-                                        );
-                                      }
-                                    } catch (e: any) {
-                                      clearTimeout(timeoutId);
-                                      const msg =
-                                        e?.name === 'AbortError'
-                                          ? 'Trimming timed out'
-                                          : e?.message || String(e);
-                                      showToast(`Could not trim the video: ${msg}`, 'error');
+                                      const trimmed = await trimStagedVideo(att, selection);
+                                      const at = idx();
+                                      setDmAttachmentsList((prev) =>
+                                        prev.map((item, i) => (i === at ? trimmed : item))
+                                      );
+                                      showToast('Video trimmed', 'success');
+                                    } catch (e) {
+                                      showToast(
+                                        `Could not trim the video: ${e instanceof Error ? e.message : String(e)}`,
+                                        'error'
+                                      );
                                     }
                                   }
                                 });
@@ -520,7 +442,7 @@ export default function DirectMessageModal(props: {
                           </Show>
                           <button
                             type="button"
-                            class="w-7 h-7 rounded-lg bg-[#202c33] hover:bg-[#ef4444]/20 border border-[#2a3942] hover:border-[#ef4444]/40 text-[#8696a0] hover:text-[#ef4444] flex items-center justify-center p-0 transition-colors cursor-pointer"
+                            class="w-7 h-7 justify-center p-0"
                             title={`Remove ${att.fileName}`}
                             onClick={() => {
                               setDmAttachmentsList((prev) => prev.filter((_, i) => i !== idx()));
@@ -540,7 +462,7 @@ export default function DirectMessageModal(props: {
           <div class="relative w-full">
             <textarea
               id="dmMessageTextarea"
-              class="w-full bg-[#111b21] border border-[#2a3942] rounded-xl p-3.5 pb-11 text-sm text-[#e9edef] focus:outline-none focus:border-[#00a884] h-[260px] min-h-[260px] resize-y font-sans leading-relaxed transition-colors"
+              class="w-full bg-panel border border-border-light rounded-xl p-3.5 pb-11 text-sm text-text-main focus:outline-none focus:border-accent h-[260px] min-h-[260px] resize-y font-sans leading-relaxed transition-colors"
               placeholder="Type your WhatsApp message…"
               value={dmMessage()}
               onInput={(e) => setDmMessage(e.currentTarget.value)}
@@ -574,7 +496,7 @@ export default function DirectMessageModal(props: {
                 </Show>
               </button>
 
-              <div class="w-[1px] h-3.5 bg-[#2a3942] mx-0.5" />
+              <div class="w-[1px] h-3.5 bg-surface-hover mx-0.5" />
 
               {/* 3. Emoji Popover */}
               <div class="relative" ref={dmEmojiWrapRef}>
@@ -592,8 +514,8 @@ export default function DirectMessageModal(props: {
                 </button>
 
                 <Show when={dmEmojiOpen()}>
-                  <div class="absolute right-0 bottom-full mb-2 bg-[#182229] border border-[#2a3942] rounded-xl shadow-popover p-2.5 z-40 w-64 animate-popover">
-                    <div class="text-[11px] font-bold text-[#8696a0] mb-2 pb-1 border-b border-[#222d34]">
+                  <div class="absolute right-0 bottom-full mb-2 bg-card border border-border-light rounded-xl shadow-popover p-2.5 z-40 w-64 animate-popover">
+                    <div class="text-[11px] font-bold text-text-muted mb-2 pb-1 border-b border-border">
                       Emoji
                     </div>
                     <div class="grid grid-cols-6 gap-1 max-h-40 overflow-y-auto p-0.5">
@@ -602,7 +524,7 @@ export default function DirectMessageModal(props: {
                           <button
                             type="button"
                             style={{ border: 'none', background: 'transparent' }}
-                            class="w-7 h-7 flex items-center justify-center text-base rounded-lg hover:bg-[#202c33] cursor-pointer p-0"
+                            class="w-7 h-7 justify-center leading-(--text-base--line-height) p-0"
                             onClick={() => {
                               insertToken('dmMessageTextarea', dmMessage, setDmMessage, em);
                               setDmEmojiOpen(false);
@@ -633,49 +555,49 @@ export default function DirectMessageModal(props: {
                 </button>
 
                 <Show when={dmFormatOpen()}>
-                  <div class="absolute right-0 bottom-full mb-2 bg-[#182229] border border-[#2a3942] rounded-xl shadow-popover p-2 z-40 w-64 animate-popover space-y-1">
-                    <div class="text-[11px] font-bold text-[#8696a0] mb-1.5 px-1 pb-1 border-b border-[#222d34]">
+                  <div class="absolute right-0 bottom-full mb-2 bg-card border border-border-light rounded-xl shadow-popover p-2 z-40 w-64 animate-popover space-y-1">
+                    <div class="text-[11px] font-bold text-text-muted mb-1.5 px-1 pb-1 border-b border-border">
                       Formatting
                     </div>
                     <div
-                      class="flex items-center justify-between p-1.5 px-2 rounded-lg hover:bg-[#202c33] cursor-pointer text-xs transition-colors"
+                      class="flex items-center justify-between p-1.5 px-2 rounded-lg hover:bg-surface cursor-pointer text-xs transition-colors"
                       onClick={() => {
                         wrapText('dmMessageTextarea', dmMessage, setDmMessage, '*');
                         setDmFormatOpen(false);
                       }}
                     >
-                      <code class="text-[#00a884] font-mono font-semibold">*text*</code>
-                      <strong class="text-[#e9edef]">Bold</strong>
+                      <code class="text-accent font-mono font-semibold">*text*</code>
+                      <strong class="text-text-main">Bold</strong>
                     </div>
                     <div
-                      class="flex items-center justify-between p-1.5 px-2 rounded-lg hover:bg-[#202c33] cursor-pointer text-xs transition-colors"
+                      class="flex items-center justify-between p-1.5 px-2 rounded-lg hover:bg-surface cursor-pointer text-xs transition-colors"
                       onClick={() => {
                         wrapText('dmMessageTextarea', dmMessage, setDmMessage, '_');
                         setDmFormatOpen(false);
                       }}
                     >
-                      <code class="text-[#00a884] font-mono font-semibold">_text_</code>
-                      <em class="text-[#e9edef]">Italic</em>
+                      <code class="text-accent font-mono font-semibold">_text_</code>
+                      <em class="text-text-main">Italic</em>
                     </div>
                     <div
-                      class="flex items-center justify-between p-1.5 px-2 rounded-lg hover:bg-[#202c33] cursor-pointer text-xs transition-colors"
+                      class="flex items-center justify-between p-1.5 px-2 rounded-lg hover:bg-surface cursor-pointer text-xs transition-colors"
                       onClick={() => {
                         wrapText('dmMessageTextarea', dmMessage, setDmMessage, '~');
                         setDmFormatOpen(false);
                       }}
                     >
-                      <code class="text-[#00a884] font-mono font-semibold">~text~</code>
-                      <span class="line-through text-[#e9edef]">Strikethrough</span>
+                      <code class="text-accent font-mono font-semibold">~text~</code>
+                      <span class="line-through text-text-main">Strikethrough</span>
                     </div>
                     <div
-                      class="flex items-center justify-between p-1.5 px-2 rounded-lg hover:bg-[#202c33] cursor-pointer text-xs transition-colors"
+                      class="flex items-center justify-between p-1.5 px-2 rounded-lg hover:bg-surface cursor-pointer text-xs transition-colors"
                       onClick={() => {
                         wrapText('dmMessageTextarea', dmMessage, setDmMessage, '```');
                         setDmFormatOpen(false);
                       }}
                     >
-                      <code class="text-[#00a884] font-mono font-semibold">```text```</code>
-                      <span class="font-mono text-[#e9edef] text-[11px]">Monospace</span>
+                      <code class="text-accent font-mono font-semibold">```text```</code>
+                      <span class="font-mono text-text-main text-[11px]">Monospace</span>
                     </div>
                   </div>
                 </Show>
@@ -684,7 +606,7 @@ export default function DirectMessageModal(props: {
           </div>
 
           {/* Metadata Word & Character Count Bar */}
-          <div class="flex items-center text-[11px] text-[#8696a0] mt-1.5 px-1 tabular-nums">
+          <div class="flex items-center text-[11px] text-text-muted mt-1.5 px-1 tabular-nums">
             <span>
               {dmMessage().length} characters •{' '}
               {dmMessage().trim() ? dmMessage().trim().split(/\s+/).length : 0} words
@@ -694,10 +616,10 @@ export default function DirectMessageModal(props: {
 
         {/* 2. AUTHENTIC WHATSAPP CHAT PREVIEW TAB */}
         <Show when={dmTab() === 'preview'}>
-          <div class="rounded-xl border border-[#2a3942] bg-[#0b141a] overflow-hidden flex flex-col min-h-[260px] max-h-[380px] relative p-3">
+          <div class="rounded-xl border border-border-light bg-bg overflow-hidden flex flex-col min-h-[260px] max-h-[380px] relative p-3">
             <div class="flex-1 flex flex-col justify-between overflow-y-auto pr-1">
               {/* Centered Date Badge */}
-              <div class="self-center my-1 px-3 py-0.5 rounded-md bg-[#182229]/90 border border-[#2a3942] text-[11px] text-[#8696a0] font-medium shadow-xs">
+              <div class="self-center my-1 px-3 py-0.5 rounded-md bg-card/90 border border-border-light text-[11px] text-text-muted font-medium shadow-xs">
                 Today
               </div>
 
@@ -706,12 +628,12 @@ export default function DirectMessageModal(props: {
                 <Show
                   when={dmAttachmentsList().length > 0 || dmMessage().trim().length > 0}
                   fallback={
-                    <div class="bg-[#182229] border border-[#2a3942] text-[#8696a0] p-4 rounded-xl text-xs text-center italic w-full">
+                    <div class="bg-card border border-border-light text-text-muted p-4 rounded-xl text-xs text-center italic w-full">
                       Nothing to preview yet. Write a message or attach a file in Editor.
                     </div>
                   }
                 >
-                  <div class="bg-[#005c4b] text-[#e9edef] p-2.5 px-3 rounded-2xl rounded-tr-xs shadow-md text-xs leading-relaxed break-words space-y-1.5 max-w-full">
+                  <div class="bg-wa-bubble text-text-main p-2.5 px-3 rounded-2xl rounded-tr-xs shadow-md text-xs leading-relaxed break-words space-y-1.5 max-w-full">
                     {/* Photos Grid in Chat Bubble */}
                     <Show
                       when={dmAttachmentsList().some(
@@ -719,13 +641,14 @@ export default function DirectMessageModal(props: {
                       )}
                     >
                       <div
-                        class={`rounded-xl overflow-hidden mb-1 gap-1 bg-black/20 border border-black/10 ${
+                        class={[
+                          'rounded-xl overflow-hidden mb-1 gap-1 bg-black/20 border border-black/10',
                           dmAttachmentsList().filter(
                             (a) => a.sendAs !== 'document' && a.mimeType.startsWith('image/')
                           ).length === 1
                             ? 'flex items-center justify-center max-h-52'
                             : 'grid grid-cols-2 max-h-56'
-                        }`}
+                        ]}
                       >
                         <For
                           each={dmAttachmentsList().filter(
@@ -735,11 +658,7 @@ export default function DirectMessageModal(props: {
                           {(att) => (
                             <div class="relative overflow-hidden aspect-square flex items-center justify-center bg-black/20">
                               <img
-                                src={
-                                  att.fileDataB64
-                                    ? `data:${att.mimeType};base64,${att.fileDataB64}`
-                                    : att.blobUrl || ''
-                                }
+                                src={att.previewUrl ?? att.blobUrl}
                                 alt="Attached photo"
                                 class="w-full h-full object-cover"
                               />
@@ -758,11 +677,7 @@ export default function DirectMessageModal(props: {
                       {(att) => (
                         <div class="relative rounded-xl overflow-hidden max-h-52 bg-black flex items-center justify-center border border-black/20 mb-1 shadow-md">
                           <video
-                            src={
-                              att.fileDataB64
-                                ? `data:${att.mimeType};base64,${att.fileDataB64}`
-                                : att.blobUrl || ''
-                            }
+                            src={att.blobUrl}
                             poster={
                               att.thumbnailB64
                                 ? `data:image/jpeg;base64,${att.thumbnailB64}`
@@ -786,15 +701,15 @@ export default function DirectMessageModal(props: {
                       )}
                     >
                       {(att) => (
-                        <div class="p-2 px-2.5 rounded-xl bg-[#182229]/90 border border-[#2a3942] flex items-center gap-2 mb-1">
-                          <div class="w-8 h-8 rounded-lg bg-[#202c33] border border-[#2a3942] flex items-center justify-center text-[#53bdeb] shrink-0">
+                        <div class="p-2 px-2.5 rounded-xl bg-card/90 border border-border-light flex items-center gap-2 mb-1">
+                          <div class="w-8 h-8 rounded-lg bg-surface border border-border-light flex items-center justify-center text-info shrink-0">
                             <FileText size={16} />
                           </div>
                           <div class="min-w-0 flex-1">
-                            <strong class="text-xs text-[#e9edef] block truncate leading-tight">
+                            <strong class="text-xs text-text-main block truncate leading-tight">
                               {att.fileName}
                             </strong>
-                            <span class="text-[11px] text-[#8696a0] block mt-0.5 tabular-nums">
+                            <span class="text-[11px] text-text-muted block mt-0.5 tabular-nums">
                               {(att.fileSize / 1024).toFixed(1)} KB &bull;{' '}
                               {att.fileName.split('.').pop()?.toUpperCase()}
                             </span>
@@ -807,19 +722,20 @@ export default function DirectMessageModal(props: {
                     <Show when={dmMessage().trim().length > 0}>
                       <div
                         class="leading-relaxed m-0 text-xs break-words"
+                        // eslint-disable-next-line solid/no-innerhtml -- formatWhatsAppText escapes &, < and > before adding its markup
                         innerHTML={formatWhatsAppText(dmMessage())}
                       />
                     </Show>
 
                     {/* Outgoing Message Timestamp & Double Blue Ticks */}
-                    <div class="flex items-center justify-end gap-1.5 mt-1 text-[11px] text-[#d1d7db] tabular-nums">
+                    <div class="flex items-center justify-end gap-1.5 mt-1 text-[11px] text-text-secondary tabular-nums">
                       <span>
                         {new Date().toLocaleTimeString([], {
                           hour: '2-digit',
                           minute: '2-digit'
                         })}
                       </span>
-                      <CheckCheck size={14} class="text-[#53bdeb]" />
+                      <CheckCheck size={14} class="text-info" />
                     </div>
                   </div>
                 </Show>
@@ -828,19 +744,19 @@ export default function DirectMessageModal(props: {
           </div>
         </Show>
       </div>
-      <div class="flex items-center justify-end gap-2.5 pt-4 border-t border-[#222d34]">
+      <div class="flex items-center justify-end gap-2.5 pt-4 border-t border-border">
         <button
           type="button"
           disabled={isSendingDm()}
-          class="btn-cancel h-8 px-3.5 text-xs font-medium rounded-lg cursor-pointer disabled:opacity-50"
-          onClick={props.onClose}
+          class="btn-cancel leading-(--text-xs--line-height) disabled:opacity-50"
+          onClick={() => props.onClose()}
         >
           Cancel
         </button>
         <button
           type="button"
           disabled={isSendingDm()}
-          class="btn-accent h-8 px-3.5 text-xs font-medium rounded-lg flex items-center gap-1.5 cursor-pointer shadow-sm active:scale-95 transition-all disabled:opacity-50 disabled:cursor-not-allowed"
+          class="btn-accent leading-(--text-xs--line-height) shadow-sm active:scale-95"
           onClick={async () => {
             const jid = dmJid().trim();
             const acc = dmAccount();
@@ -856,15 +772,7 @@ export default function DirectMessageModal(props: {
                 jid,
                 acc,
                 msg,
-                atts.length > 0
-                  ? atts.map((a) => ({
-                      file_name: a.fileName,
-                      file_data: a.fileDataB64,
-                      mime_type: a.mimeType,
-                      send_as: a.sendAs,
-                      thumbnail_data: a.thumbnailB64
-                    }))
-                  : null
+                atts.length > 0 ? toSendAttachments(atts) : null
               );
             } finally {
               setIsSendingDm(false);

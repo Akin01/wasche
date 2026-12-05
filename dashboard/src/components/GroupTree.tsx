@@ -1,4 +1,4 @@
-import { createSignal, Show, For } from 'solid-js';
+import { createSignal, onSettled, Show, For } from 'solid-js';
 import { Popover } from '@kobalte/core/popover';
 import type { ContactGroup } from './types';
 import {
@@ -33,20 +33,30 @@ function readOpenState(): boolean {
   }
 }
 
-const ROW_CLASS =
-  'w-full flex items-center gap-2 h-10 sm:h-8 px-2 rounded-lg text-xs text-left cursor-pointer outline-none transition-colors focus-visible:ring-2 focus-visible:ring-accent/70';
-const ICON_BTN_CLASS =
-  'w-8 h-8 sm:w-6 sm:h-6 p-0! shrink-0 rounded-md! flex items-center justify-center text-text-muted hover:text-text-main bg-transparent! hover:bg-[#2a3942]! border-none! cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-accent/70';
-const INPUT_CLASS =
-  'flex-1 min-w-0 h-7 bg-[#0b141a] border border-accent rounded-md px-2 text-xs text-text-main placeholder-text-muted outline-none';
+const ICON_BTN_CLASS = 'icon-btn w-8 h-8 sm:w-6 sm:h-6 shrink-0 rounded-md text-text-main';
 const SWATCH_CLASS =
-  'w-7 h-7 p-0! rounded-full! border-none! cursor-pointer outline-none flex items-center justify-center text-[#0b141a]! transition-transform hover:scale-110 focus-visible:ring-2 focus-visible:ring-white/80 focus-visible:ring-offset-2 focus-visible:ring-offset-[#182229] disabled:opacity-60 disabled:hover:scale-100';
-const SWATCH_CHOSEN_CLASS = 'ring-2 ring-white/90 ring-offset-2 ring-offset-[#182229]';
+  'w-7 h-7 p-0 rounded-full border-none outline-none justify-center text-bg hover:scale-110 focus-visible:ring-2 focus-visible:ring-white/80 focus-visible:ring-offset-2 focus-visible:ring-offset-card disabled:opacity-60 disabled:hover:scale-100';
+const SWATCH_CHOSEN_CLASS = 'ring-2 ring-white/90 ring-offset-2 ring-offset-card';
 const OPTION_ROW_CLASS =
-  'w-full h-8 px-2 flex items-center gap-2.5 rounded-md text-xs! font-normal! text-[#d1d7db] bg-transparent! hover:bg-[#202c33]! border-none! cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-accent/70';
+  'w-full h-8 px-2 text-xs font-normal bg-transparent hover:bg-surface border-none outline-none focus-visible:ring-2 focus-visible:ring-accent/70';
 /** Marks the "custom color" option until one is chosen. */
 const RAINBOW =
   'conic-gradient(#f15c6d, #ffbc38, #facc15, #06cf9c, #38bdf8, #a78bfa, #f472b6, #f15c6d)';
+
+/**
+ * Ref that focuses the field, and selects its text with `select`, once it is on the page: a ref
+ * runs before the element is attached.
+ */
+function focusOnSettle(select: boolean) {
+  let el: HTMLInputElement | undefined;
+  onSettled(() => {
+    el?.focus();
+    if (select) el?.select();
+  });
+  return (next: HTMLInputElement) => {
+    el = next;
+  };
+}
 
 /** Wraps Tab / Shift+Tab inside a popover (Kobalte's non-modal popover does not trap focus). */
 function keepTabInside(e: KeyboardEvent & { currentTarget: HTMLElement }) {
@@ -270,8 +280,8 @@ export default function GroupTree(props: {
 
   const rowStateClass = (selected: boolean) =>
     selected
-      ? 'bg-[#2a3942] text-text-main font-semibold'
-      : 'text-[#d1d7db] hover:bg-[#202c33] font-normal';
+      ? 'bg-surface-hover text-text-main font-semibold'
+      : 'text-text-secondary hover:bg-surface font-normal';
 
   return (
     <div class="flex flex-col min-h-0">
@@ -299,6 +309,7 @@ export default function GroupTree(props: {
               <button
                 type="button"
                 class={ICON_BTN_CLASS}
+                data-panel-collapse
                 aria-label="Collapse groups panel"
                 title="Collapse groups panel"
                 onClick={() => collapse()()}
@@ -324,7 +335,7 @@ export default function GroupTree(props: {
             aria-expanded={open() ? 'true' : 'false'}
             aria-selected={props.selectedId === null ? 'true' : 'false'}
             tabindex={tabStop() === ROOT_KEY ? 0 : -1}
-            class={`${ROW_CLASS} ${rowStateClass(props.selectedId === null)}`}
+            class={['tree-row h-10 sm:h-8 px-2 text-xs', rowStateClass(props.selectedId === null)]}
             onClick={() => {
               setFocusKey(ROOT_KEY);
               props.onSelect(null);
@@ -335,7 +346,7 @@ export default function GroupTree(props: {
               type="button"
               tabindex={-1}
               aria-hidden="true"
-              class="w-4 h-4 shrink-0 flex items-center justify-center text-text-muted hover:text-text-main cursor-pointer border-none! bg-transparent! p-0!"
+              class="w-4 h-4 shrink-0 justify-center border-none bg-transparent p-0"
               onClick={(e) => {
                 e.stopPropagation();
                 setOpenPersisted(!open());
@@ -343,7 +354,7 @@ export default function GroupTree(props: {
             >
               <ChevronDown
                 size={13}
-                class={`transition-transform duration-150 ${open() ? '' : '-rotate-90'}`}
+                class={['transition-transform duration-150', { '-rotate-90': !open() }]}
               />
             </button>
             <Users size={13} class="shrink-0 text-text-muted" />
@@ -352,16 +363,16 @@ export default function GroupTree(props: {
           </div>
 
           <Show when={open()}>
-            <ul role="group" class="mt-0.5 ml-[15px] pl-2 border-l border-[#2a3942] space-y-0.5">
+            <ul role="group" class="mt-0.5 ml-[15px] pl-2 border-l border-border-light space-y-0.5">
               <Show when={creating()}>
                 <li role="none" class="flex items-center gap-1 h-8 px-1">
                   <input
-                    class={INPUT_CLASS}
+                    class="input-field flex-1 min-w-0 w-auto h-7 bg-bg border-accent rounded-md px-2"
                     placeholder="Group name"
                     aria-label="New group name"
                     value={newName()}
                     disabled={busy()}
-                    ref={(el) => queueMicrotask(() => el.focus())}
+                    ref={focusOnSettle(false)}
                     onInput={(e) => setNewName(e.currentTarget.value)}
                     onKeyDown={(e) => {
                       if (e.key === 'Enter') submitCreate();
@@ -395,52 +406,58 @@ export default function GroupTree(props: {
                 </li>
               </Show>
 
-              <For each={props.groups}>
+              {/* Keyed by id: a refetch brings new objects for the same groups, and the rows
+                  (focus, an open popover, a rename) must survive it. */}
+              <For each={props.groups} keyed={(g) => g.id}>
                 {(g) => {
-                  const key = groupKey(g.id);
-                  const selected = () => props.selectedId === g.id;
-                  const popoverOpen = () => confirmDeleteId() === g.id || colorPickId() === g.id;
+                  const key = () => groupKey(g().id);
+                  const selected = () => props.selectedId === g().id;
+                  const popoverOpen = () =>
+                    confirmDeleteId() === g().id || colorPickId() === g().id;
                   let rowEl: HTMLDivElement | undefined;
                   return (
                     <li role="none">
                       <Show
-                        when={renamingId() === g.id}
+                        when={renamingId() === g().id}
                         fallback={
                           <>
                             <div
                               ref={rowEl}
-                              data-key={key}
+                              data-key={key()}
                               role="treeitem"
                               aria-level={2}
                               aria-selected={selected() ? 'true' : 'false'}
-                              tabindex={tabStop() === key ? 0 : -1}
-                              class={`group/row ${ROW_CLASS} ${rowStateClass(selected())} ${
-                                popoverOpen() && !selected() ? 'bg-[#202c33]' : ''
-                              }`}
-                              title={g.description || undefined}
+                              tabindex={tabStop() === key() ? 0 : -1}
+                              class={[
+                                'group/row',
+                                'tree-row h-10 sm:h-8 px-2 text-xs',
+                                rowStateClass(selected()),
+                                { 'bg-surface': popoverOpen() && !selected() }
+                              ]}
+                              title={g().description || undefined}
                               onClick={() => {
-                                setFocusKey(key);
-                                props.onSelect(g.id);
+                                setFocusKey(key());
+                                props.onSelect(g().id);
                               }}
-                              onKeyDown={(e) => handleKeyDown(e, key)}
+                              onKeyDown={(e) => handleKeyDown(e, key())}
                             >
                               <span
                                 class="w-2 h-2 rounded-[3px] shrink-0 ring-1 ring-inset ring-white/15"
-                                style={{ background: groupColor(g) }}
+                                style={{ background: groupColor(g()) }}
                               />
-                              <span class="flex-1 min-w-0 truncate">{g.name}</span>
+                              <span class="flex-1 min-w-0 truncate">{g().name}</span>
                               <Show when={props.manageable}>
                                 <span class="hidden items-center gap-0.5 group-hover/row:flex group-focus-within/row:flex">
                                   <button
                                     type="button"
                                     tabindex={-1}
                                     class={ICON_BTN_CLASS}
-                                    aria-label={`Change color of ${g.name}`}
+                                    aria-label={`Change color of ${g().name}`}
                                     aria-haspopup="dialog"
                                     title="Color (C)"
                                     onClick={(e) => {
                                       e.stopPropagation();
-                                      openColorPicker(g.id);
+                                      openColorPicker(g().id);
                                     }}
                                   >
                                     <Palette size={12} />
@@ -449,11 +466,11 @@ export default function GroupTree(props: {
                                     type="button"
                                     tabindex={-1}
                                     class={ICON_BTN_CLASS}
-                                    aria-label={`Rename ${g.name}`}
+                                    aria-label={`Rename ${g().name}`}
                                     title="Rename (F2)"
                                     onClick={(e) => {
                                       e.stopPropagation();
-                                      startRename(g);
+                                      startRename(g());
                                     }}
                                   >
                                     <Pencil size={12} />
@@ -461,13 +478,13 @@ export default function GroupTree(props: {
                                   <button
                                     type="button"
                                     tabindex={-1}
-                                    class={`${ICON_BTN_CLASS} hover:text-danger!`}
-                                    aria-label={`Delete ${g.name}`}
+                                    class={[ICON_BTN_CLASS, 'hover:text-danger']}
+                                    aria-label={`Delete ${g().name}`}
                                     aria-haspopup="dialog"
                                     title="Delete (Del)"
                                     onClick={(e) => {
                                       e.stopPropagation();
-                                      openDeleteConfirm(g.id);
+                                      openDeleteConfirm(g().id);
                                     }}
                                   >
                                     <Trash2 size={12} />
@@ -475,13 +492,15 @@ export default function GroupTree(props: {
                                 </span>
                               </Show>
                               <span
-                                class={`tabular-nums text-[11px] text-text-muted min-w-4 text-right ${
-                                  props.manageable
-                                    ? 'group-hover/row:hidden group-focus-within/row:hidden'
-                                    : ''
-                                }`}
+                                class={[
+                                  'tabular-nums text-[11px] text-text-muted min-w-4 text-right',
+                                  {
+                                    'group-hover/row:hidden group-focus-within/row:hidden':
+                                      props.manageable
+                                  }
+                                ]}
                               >
-                                {g.member_count}
+                                {g().member_count}
                               </span>
                             </div>
 
@@ -504,13 +523,13 @@ export default function GroupTree(props: {
                               >
                                 <Popover.Portal>
                                   <Popover.Content
-                                    role={confirmDeleteId() === g.id ? 'alertdialog' : 'dialog'}
+                                    role={confirmDeleteId() === g().id ? 'alertdialog' : 'dialog'}
                                     aria-label={
-                                      confirmDeleteId() === g.id
-                                        ? `Delete group ${g.name}`
-                                        : `Color for ${g.name}`
+                                      confirmDeleteId() === g().id
+                                        ? `Delete group ${g().name}`
+                                        : `Color for ${g().name}`
                                     }
-                                    class="z-50 w-56 rounded-xl border border-[#2a3942] bg-[#182229] shadow-dropdown p-3 space-y-3 outline-none animate-popover"
+                                    class="z-50 w-56 rounded-xl border border-border-light bg-card shadow-dropdown p-3 space-y-3 outline-none animate-popover"
                                     data-group-popover=""
                                     // Focus is placed by focusPopover() once the content renders.
                                     onOpenAutoFocus={(e) => e.preventDefault()}
@@ -519,19 +538,19 @@ export default function GroupTree(props: {
                                     onKeyDown={keepTabInside}
                                   >
                                     <Show
-                                      when={confirmDeleteId() === g.id}
+                                      when={confirmDeleteId() === g().id}
                                       fallback={
                                         <>
                                           <div class="flex items-center gap-2 min-w-0">
                                             <span
                                               aria-hidden="true"
                                               class="w-2.5 h-2.5 rounded-[3px] shrink-0 ring-1 ring-inset ring-white/15"
-                                              style={{ background: groupColor(g) }}
+                                              style={{ background: groupColor(g()) }}
                                             />
                                             <p class="text-xs text-text-muted leading-snug m-0 truncate">
                                               Color for{' '}
                                               <strong class="font-semibold text-text-main">
-                                                {g.name}
+                                                {g().name}
                                               </strong>
                                             </p>
                                           </div>
@@ -542,7 +561,7 @@ export default function GroupTree(props: {
                                           >
                                             <For each={GROUP_PALETTE}>
                                               {(swatch) => {
-                                                const chosen = () => g.color === swatch.value;
+                                                const chosen = () => g().color === swatch.value;
                                                 return (
                                                   <button
                                                     type="button"
@@ -551,9 +570,12 @@ export default function GroupTree(props: {
                                                     title={swatch.name}
                                                     data-autofocus={chosen() ? '' : undefined}
                                                     disabled={busy()}
-                                                    class={`${SWATCH_CLASS} ${chosen() ? SWATCH_CHOSEN_CLASS : ''}`}
+                                                    class={[
+                                                      SWATCH_CLASS,
+                                                      chosen() ? SWATCH_CHOSEN_CLASS : ''
+                                                    ]}
                                                     style={{ background: swatch.value }}
-                                                    onClick={() => submitColor(g, swatch.value)}
+                                                    onClick={() => submitColor(g(), swatch.value)}
                                                   >
                                                     <Show when={chosen()}>
                                                       <Check size={13} strokeWidth={3} />
@@ -563,29 +585,29 @@ export default function GroupTree(props: {
                                               }}
                                             </For>
                                           </div>
-                                          <div class="border-t border-[#2a3942] pt-2 -mx-1 space-y-0.5">
+                                          <div class="border-t border-border-light pt-2 -mx-1 space-y-0.5">
                                             <button
                                               type="button"
-                                              aria-pressed={g.color ? 'false' : 'true'}
-                                              data-autofocus={g.color ? undefined : ''}
+                                              aria-pressed={g().color ? 'false' : 'true'}
+                                              data-autofocus={g().color ? undefined : ''}
                                               disabled={busy()}
                                               class={OPTION_ROW_CLASS}
-                                              onClick={() => submitColor(g, null)}
+                                              onClick={() => submitColor(g(), null)}
                                             >
                                               <span
                                                 aria-hidden="true"
                                                 class="w-4 h-4 rounded-full shrink-0 border-2 border-dashed"
-                                                style={{ 'border-color': autoGroupColor(g.id) }}
+                                                style={{ 'border-color': autoGroupColor(g().id) }}
                                               />
                                               <span class="flex-1 text-left">Automatic</span>
-                                              <Show when={!g.color}>
+                                              <Show when={!g().color}>
                                                 <Check size={13} class="text-accent" />
                                               </Show>
                                             </button>
                                             {(() => {
                                               const custom = () =>
-                                                !!g.color &&
-                                                !GROUP_PALETTE.some((s) => s.value === g.color);
+                                                !!g().color &&
+                                                !GROUP_PALETTE.some((s) => s.value === g().color);
                                               return (
                                                 <>
                                                   <button
@@ -598,13 +620,15 @@ export default function GroupTree(props: {
                                                   >
                                                     <span
                                                       aria-hidden="true"
-                                                      class={`w-4 h-4 rounded-full shrink-0 ${
-                                                        custom()
-                                                          ? 'ring-2 ring-white/90 ring-offset-1 ring-offset-[#182229]'
-                                                          : ''
-                                                      }`}
+                                                      class={[
+                                                        'w-4 h-4 rounded-full shrink-0',
+                                                        {
+                                                          'ring-2 ring-white/90 ring-offset-1 ring-offset-card':
+                                                            custom()
+                                                        }
+                                                      ]}
                                                       style={{
-                                                        background: custom() ? g.color! : RAINBOW
+                                                        background: custom() ? g().color! : RAINBOW
                                                       }}
                                                     />
                                                     <span class="flex-1 text-left">
@@ -612,16 +636,16 @@ export default function GroupTree(props: {
                                                     </span>
                                                     <Show when={custom()}>
                                                       <span class="font-mono text-[11px] text-text-muted">
-                                                        {g.color}
+                                                        {g().color}
                                                       </span>
                                                     </Show>
                                                   </button>
                                                   <Show when={customOpen()}>
                                                     <div class="px-1">
                                                       <ColorPicker
-                                                        value={groupColor(g)}
+                                                        value={groupColor(g())}
                                                         disabled={busy()}
-                                                        onApply={(hex) => submitColor(g, hex)}
+                                                        onApply={(hex) => submitColor(g(), hex)}
                                                         onCancel={() => setCustomOpen(false)}
                                                       />
                                                     </div>
@@ -636,7 +660,7 @@ export default function GroupTree(props: {
                                       <div class="flex gap-2.5">
                                         <span
                                           aria-hidden="true"
-                                          class="w-8 h-8 rounded-lg bg-[#f15c6d]/12 border border-[#f15c6d]/30 text-[#f15c6d] flex items-center justify-center shrink-0"
+                                          class="w-8 h-8 rounded-lg bg-danger/12 border border-danger/30 text-danger flex items-center justify-center shrink-0"
                                         >
                                           <Trash2 size={14} />
                                         </span>
@@ -647,31 +671,31 @@ export default function GroupTree(props: {
                                             <span
                                               aria-hidden="true"
                                               class="inline-block w-2 h-2 mx-0.5 rounded-[3px] align-middle ring-1 ring-inset ring-white/15"
-                                              style={{ background: groupColor(g) }}
+                                              style={{ background: groupColor(g()) }}
                                             />{' '}
-                                            {g.name}?
+                                            {g().name}?
                                           </p>
                                           <p class="text-[11px] text-text-muted leading-snug m-0">
-                                            {g.member_count === 0
+                                            {g().member_count === 0
                                               ? 'The group is empty.'
-                                              : `${g.member_count} contact${g.member_count === 1 ? ' leaves' : 's leave'} the group but stay${g.member_count === 1 ? 's' : ''} in the archive.`}
+                                              : `${g().member_count} contact${g().member_count === 1 ? ' leaves' : 's leave'} the group but stay${g().member_count === 1 ? 's' : ''} in the archive.`}
                                           </p>
                                         </div>
                                       </div>
-                                      <div class="flex justify-end gap-1.5 pt-2.5 -mx-3 px-3 border-t border-[#2a3942]">
+                                      <div class="flex justify-end gap-1.5 pt-2.5 -mx-3 px-3 border-t border-border-light">
                                         <button
                                           type="button"
                                           data-autofocus=""
-                                          class="h-7 px-2.5 rounded-md! text-xs! font-medium! border! border-[#2a3942]! bg-[#202c33]! text-[#d1d7db]! hover:text-[#e9edef]! hover:bg-[#2a3942]! cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-accent/70"
+                                          class="h-7 px-2.5 rounded-md text-xs font-medium border border-border-light bg-surface text-text-secondary hover:text-text-main hover:bg-surface-hover outline-none focus-visible:ring-2 focus-visible:ring-accent/70"
                                           onClick={() => closePopovers()}
                                         >
                                           Keep
                                         </button>
                                         <button
                                           type="button"
-                                          class="h-7 px-2.5 rounded-md! text-xs! font-semibold! flex items-center gap-1.5 border! border-[#f15c6d]! bg-[#f15c6d]! text-[#0b141a]! hover:bg-[#e0475a]! cursor-pointer disabled:opacity-50 disabled:cursor-default outline-none focus-visible:ring-2 focus-visible:ring-white/70"
+                                          class="h-7 px-2.5 rounded-md text-xs font-semibold border border-danger bg-danger text-bg hover:bg-danger-dark disabled:opacity-50 outline-none focus-visible:ring-2 focus-visible:ring-white/70"
                                           disabled={busy()}
-                                          onClick={() => submitDelete(g)}
+                                          onClick={() => submitDelete(g())}
                                         >
                                           <Trash2 size={12} />
                                           {busy() ? 'Deleting…' : 'Delete group'}
@@ -687,23 +711,18 @@ export default function GroupTree(props: {
                       >
                         <div class="flex items-center gap-1 h-8 px-1">
                           <input
-                            class={INPUT_CLASS}
-                            aria-label={`New name for ${g.name}`}
+                            class="input-field flex-1 min-w-0 w-auto h-7 bg-bg border-accent rounded-md px-2"
+                            aria-label={`New name for ${g().name}`}
                             value={renameValue()}
                             disabled={busy()}
-                            ref={(el) =>
-                              queueMicrotask(() => {
-                                el.focus();
-                                el.select();
-                              })
-                            }
+                            ref={focusOnSettle(true)}
                             onInput={(e) => setRenameValue(e.currentTarget.value)}
                             onKeyDown={(e) => {
-                              if (e.key === 'Enter') submitRename(g);
+                              if (e.key === 'Enter') submitRename(g());
                               if (e.key === 'Escape') {
                                 e.stopPropagation();
                                 setRenamingId(null);
-                                focusItem(key);
+                                focusItem(key());
                               }
                             }}
                           />
@@ -712,7 +731,7 @@ export default function GroupTree(props: {
                             class={ICON_BTN_CLASS}
                             aria-label="Save name"
                             disabled={busy()}
-                            onClick={() => submitRename(g)}
+                            onClick={() => submitRename(g())}
                           >
                             <Check size={13} />
                           </button>
@@ -737,7 +756,7 @@ export default function GroupTree(props: {
                     <span>No groups yet. </span>
                     <button
                       type="button"
-                      class="text-accent hover:underline cursor-pointer border-none! bg-transparent! p-0! text-[11px]! font-normal!"
+                      class="text-accent hover:underline border-none bg-transparent p-0 text-[11px] font-normal"
                       onClick={() => setCreating(true)}
                     >
                       Create the first group

@@ -6,11 +6,14 @@ use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
 use crate::account::AccountManager;
-use crate::archive::{ContactGroup, ContactImportEntry, InvalidPhoneEntry, NewRecipient};
+use crate::archive::{
+    ChatKind, ContactGroup, ContactImportEntry, InvalidPhoneEntry, MessageAround,
+    MessageSearchSort, NewRecipient, SNIPPET_MATCH_END, SNIPPET_MATCH_START,
+};
 use crate::import::{ColumnOverrides, ParsedSheet};
 use crate::pacing::normalize_phone_number;
 use crate::sidecar::SidecarHandle;
-use crate::whatsapp::ConnectionStatus;
+use crate::whatsapp::{ConnectionStatus, DeleteScope};
 
 #[derive(Clone)]
 pub struct WascheMcpServer {
@@ -281,7 +284,9 @@ pub struct RenameAccountParams {
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub struct SendDirectParams {
-    #[schemars(description = "Target phone number (e.g. +628123456789 or 628123456789) or JID")]
+    #[schemars(
+        description = "Target phone number (e.g. +628123456789 or 628123456789) or JID; a group chat JID (…@g.us) from whatsapp_list_chats sends to that group"
+    )]
     pub recipient: String,
     #[schemars(
         description = "Optional text content of the message, or caption when sending an attachment"
@@ -301,7 +306,9 @@ pub struct SendDirectParams {
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub struct SendMediaParams {
-    #[schemars(description = "Target phone number (e.g. +628123456789 or 628123456789) or JID")]
+    #[schemars(
+        description = "Target phone number (e.g. +628123456789 or 628123456789) or JID; a group chat JID (…@g.us) from whatsapp_list_chats sends to that group"
+    )]
     pub recipient: String,
     #[schemars(
         description = "Local file path to photo, video, or audio file to send (e.g. 'photo.jpg', 'video.mp4')"
@@ -315,7 +322,9 @@ pub struct SendMediaParams {
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub struct SendDocumentParams {
-    #[schemars(description = "Target phone number (e.g. +628123456789 or 628123456789) or JID")]
+    #[schemars(
+        description = "Target phone number (e.g. +628123456789 or 628123456789) or JID; a group chat JID (…@g.us) from whatsapp_list_chats sends to that group"
+    )]
     pub recipient: String,
     #[schemars(
         description = "Local file path to document or raw uncompressed file (e.g. 'invoice.pdf', 'raw_video.mp4')"
@@ -775,6 +784,171 @@ pub struct ImportCampaignRecipientsParams {
     pub default_country_code: Option<String>,
 }
 
+#[derive(Debug, Deserialize, schemars::JsonSchema, Default)]
+pub struct ListChatsParams {
+    #[schemars(
+        description = "Optional account ID; omit (or 'all') to list the chats of every account"
+    )]
+    #[serde(default)]
+    pub account_id: Option<String>,
+    #[schemars(
+        description = "Optional chat kind: 'group' for group chats, 'personal' for 1:1 chats; omit for both"
+    )]
+    #[serde(default)]
+    pub kind: Option<String>,
+    #[schemars(
+        description = "Optional search text matched against group subjects, contact names, phone numbers and JIDs"
+    )]
+    #[serde(default)]
+    pub query: Option<String>,
+    #[schemars(
+        description = "Refresh the group chat list from WhatsApp first (connected accounts only; others are served from the local cache)"
+    )]
+    #[serde(default)]
+    pub refresh: Option<bool>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct GetGroupChatParams {
+    #[schemars(description = "Optional account ID. Defaults to the active account.")]
+    #[serde(default)]
+    pub account_id: Option<String>,
+    #[schemars(description = "Group chat JID (…@g.us) from whatsapp_list_chats")]
+    pub group_jid: String,
+    #[schemars(
+        description = "Fetch the metadata from WhatsApp even when the cached copy is younger than 10 minutes"
+    )]
+    #[serde(default)]
+    pub refresh: Option<bool>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct GetChatMessagesParams {
+    #[schemars(description = "Optional account ID. Defaults to the active account.")]
+    #[serde(default)]
+    pub account_id: Option<String>,
+    #[schemars(
+        description = "Chat JID from whatsapp_list_chats (group …@g.us or personal …@s.whatsapp.net), or a phone number for a personal chat"
+    )]
+    pub chat: String,
+    #[schemars(
+        description = "Optional unix-millisecond timestamp; only messages older than it are returned (page with the oldest timestamp_ms of the previous page)"
+    )]
+    #[serde(default)]
+    pub before_ms: Option<i64>,
+    #[schemars(description = "Optional page size, 1-200 (default 50)")]
+    #[serde(default)]
+    pub limit: Option<usize>,
+    #[schemars(
+        description = "Optional message_id (from a page or a whatsapp_search_messages hit); returns the messages around it, about half older and half newer. Cannot be combined with before_ms or around_ms"
+    )]
+    #[serde(default)]
+    pub around_message_id: Option<String>,
+    #[schemars(
+        description = "Optional unix-millisecond time; returns the messages around the last one sent at or before it (else the first one after it). Cannot be combined with before_ms or around_message_id"
+    )]
+    #[serde(default)]
+    pub around_ms: Option<i64>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct SearchMessagesParams {
+    #[schemars(
+        description = "Words to find, at least 2 characters. Every word must match the start of a word in the message or file name, accents ignored: 'meet tom' finds 'Meeting tomorrow'"
+    )]
+    pub q: String,
+    #[schemars(
+        description = "Optional account ID; omit (or 'all') to search every account. With `chat`, defaults to the active account."
+    )]
+    #[serde(default)]
+    pub account_id: Option<String>,
+    #[schemars(
+        description = "Optional chat kind: 'group' for group chats, 'personal' for 1:1 chats; omit for both"
+    )]
+    #[serde(default)]
+    pub kind: Option<String>,
+    #[schemars(
+        description = "Optional chat JID from whatsapp_list_chats, or a phone number for a personal chat, to search that chat only"
+    )]
+    #[serde(default)]
+    pub chat: Option<String>,
+    #[schemars(
+        description = "Optional hit order: 'relevance' (default) for best match first, 'recent' for newest message first"
+    )]
+    #[serde(default)]
+    pub sort: Option<String>,
+    #[schemars(description = "Optional page size, 1-100 (default 30)")]
+    #[serde(default)]
+    pub limit: Option<usize>,
+    #[schemars(description = "Optional number of hits to skip, for paging (default 0)")]
+    #[serde(default)]
+    pub offset: Option<usize>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct SyncChatHistoryParams {
+    #[schemars(description = "Optional account ID. Defaults to the active account.")]
+    #[serde(default)]
+    pub account_id: Option<String>,
+    #[schemars(
+        description = "Chat JID from whatsapp_list_chats (group …@g.us or personal …@s.whatsapp.net), or a phone number for a personal chat"
+    )]
+    pub chat: String,
+    #[schemars(description = "Optional number of older messages to request, 1-200 (default 50)")]
+    #[serde(default)]
+    pub count: Option<i64>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct MarkChatReadParams {
+    #[schemars(description = "Optional account ID. Defaults to the active account.")]
+    #[serde(default)]
+    pub account_id: Option<String>,
+    #[schemars(
+        description = "Chat JID from whatsapp_list_chats (group …@g.us or personal …@s.whatsapp.net), or a phone number for a personal chat"
+    )]
+    pub jid: String,
+    #[schemars(
+        description = "true (default) marks the chat read and sends read receipts; false marks it unread"
+    )]
+    #[serde(default)]
+    pub read: Option<bool>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct DeleteMessageParams {
+    #[schemars(description = "Optional account ID. Defaults to the active account.")]
+    #[serde(default)]
+    pub account_id: Option<String>,
+    #[schemars(
+        description = "Chat JID from whatsapp_list_chats (group …@g.us or personal …@s.whatsapp.net), or a phone number for a personal chat"
+    )]
+    pub jid: String,
+    #[schemars(description = "The message's `message_id` from whatsapp_get_chat_messages")]
+    pub message_id: String,
+    #[schemars(
+        description = "'everyone' deletes it for everyone in the chat; 'me' deletes it for this number only, on all its devices"
+    )]
+    pub scope: String,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct EditMessageParams {
+    #[schemars(description = "Optional account ID. Defaults to the active account.")]
+    #[serde(default)]
+    pub account_id: Option<String>,
+    #[schemars(
+        description = "Chat JID from whatsapp_list_chats (group …@g.us or personal …@s.whatsapp.net), or a phone number for a personal chat"
+    )]
+    pub jid: String,
+    #[schemars(description = "The message's `message_id` from whatsapp_get_chat_messages")]
+    pub message_id: String,
+    #[schemars(
+        description = "The new text, or the new caption of a photo, video or document. Must not be empty."
+    )]
+    pub text: String,
+}
+
 #[tool_router(server_handler)]
 impl WascheMcpServer {
     #[tool(
@@ -1009,7 +1183,7 @@ impl WascheMcpServer {
     }
 
     #[tool(
-        description = "Send an immediate direct message, media (photo/video), or document attachment to a phone number or WhatsApp JID from a specific account."
+        description = "Send an immediate direct message, media (photo/video), or document attachment to a phone number or WhatsApp JID from a specific account. The recipient may be a group chat JID from whatsapp_list_chats; sending is refused when the number has left the group, is not a participant, or is a plain member of an announcement-only group."
     )]
     pub async fn whatsapp_send_direct(
         &self,
@@ -1126,7 +1300,7 @@ impl WascheMcpServer {
     }
 
     #[tool(
-        description = "Send an immediate photo, video, or audio file directly to a recipient with an optional caption. Delivered as inline media (compressed by WhatsApp, max 16MB)."
+        description = "Send an immediate photo, video, or audio file directly to a recipient (phone number, JID, or a group chat JID from whatsapp_list_chats) with an optional caption. Delivered as inline media (compressed by WhatsApp, max 16MB). Group chat sends follow the same participation and announcement-only rules as whatsapp_send_direct."
     )]
     pub async fn whatsapp_send_media(
         &self,
@@ -1217,7 +1391,7 @@ impl WascheMcpServer {
     }
 
     #[tool(
-        description = "Send an immediate document or raw uncompressed file attachment (PDF, spreadsheet, or raw 4K video/photo up to 100MB) directly to a recipient with an optional caption."
+        description = "Send an immediate document or raw uncompressed file attachment (PDF, spreadsheet, or raw 4K video/photo up to 100MB) directly to a recipient (phone number, JID, or a group chat JID from whatsapp_list_chats) with an optional caption. Group chat sends follow the same participation and announcement-only rules as whatsapp_send_direct."
     )]
     pub async fn whatsapp_send_document(
         &self,
@@ -2776,9 +2950,422 @@ impl WascheMcpServer {
         }
         Ok(summary)
     }
+
+    #[tool(
+        description = "List the WhatsApp chats of each account: group chats (subject, member count, community parent/sub-group, own role; groups the number left have `left_at` set) and personal 1:1 chats (contact name, phone number), each with `kind`, last message time, stored message count, `unread_count` (incoming messages not read yet) and `marked_unread`. Personal chats are newest first. Use the returned `jid` with the other chat tools or as `recipient` of whatsapp_send_direct."
+    )]
+    pub async fn whatsapp_list_chats(
+        &self,
+        Parameters(params): Parameters<ListChatsParams>,
+    ) -> Result<String, String> {
+        let refresh = params.refresh.unwrap_or(false);
+        let kind = parse_chat_kind(params.kind.as_deref())?;
+        if self.bridge_port.is_some() {
+            let mut path = format!(
+                "/api/chats?account_id={}&query={}",
+                crate::web::percent_encode_str(params.account_id.as_deref().unwrap_or("")),
+                crate::web::percent_encode_str(params.query.as_deref().unwrap_or(""))
+            );
+            if let Some(kind) = kind {
+                path.push_str(&format!("&kind={}", chat_kind_name(kind)));
+            }
+            if refresh {
+                path.push_str("&refresh=1");
+            }
+            return self.bridge_get(&path);
+        }
+        let list = self
+            .account_manager
+            .as_ref()
+            .unwrap()
+            .list_chats(
+                params.account_id.as_deref(),
+                kind,
+                params.query.as_deref(),
+                refresh,
+            )
+            .await
+            .map_err(|e| e.to_string())?;
+        serde_json::to_string_pretty(&list).map_err(|e| e.to_string())
+    }
+
+    #[tool(
+        description = "Get a WhatsApp group chat's metadata (subject, description, creator, creation time, announcement/locked/disappearing settings, parent community) and its members with roles and contact names. Fetched from WhatsApp when the cache is missing or older than 10 minutes and the account is connected; otherwise served from the local cache."
+    )]
+    pub async fn whatsapp_get_group_chat(
+        &self,
+        Parameters(params): Parameters<GetGroupChatParams>,
+    ) -> Result<String, String> {
+        let account_id = self.chat_account(params.account_id.as_deref()).await?;
+        let group_jid = params.group_jid.trim();
+        if !group_jid.ends_with("@g.us") {
+            return Err(format!("'{group_jid}' is not a group chat JID (…@g.us)"));
+        }
+        let refresh = params.refresh.unwrap_or(false);
+        if self.bridge_port.is_some() {
+            return self.bridge_get(&format!(
+                "{}{}",
+                chat_path(&account_id, group_jid),
+                if refresh { "?refresh=1" } else { "" }
+            ));
+        }
+        let detail = self
+            .account_manager
+            .as_ref()
+            .unwrap()
+            .group_chat_detail(&account_id, group_jid, refresh)
+            .await
+            .map_err(|e| e.to_string())?;
+        serde_json::to_string_pretty(&crate::archive::ChatDetail::Group(Box::new(detail)))
+            .map_err(|e| e.to_string())
+    }
+
+    #[tool(
+        description = "Read the locally stored history of a WhatsApp chat (group or personal), newest first. Page backwards with before_ms set to the oldest timestamp_ms of the previous page while `has_more_before` (same as `has_more`) is true; `has_more_after` tells whether newer messages exist. With around_message_id (e.g. a message_id from whatsapp_search_messages) or around_ms, returns the messages around that point, about half older and half newer, and `anchor_id` (the row `id` of the anchor message). Own messages carry `status` (`pending`, `sent`, `delivered`, `read`, `played` or `error`; null when unknown) and, in group chats, `receipts` with how many members got, read and played them out of `total`. Photos and videos sent in HD or original quality have `hd` true. Reading messages does not mark them read. Use whatsapp_sync_chat_history to fetch older messages from the phone. `history_sync` reports the last phone request: `answered_at_ms` (null while the phone has not answered), `received` (new messages) and `status` (`more_available`: request again for older ones, `complete`, or `no_access`: the phone keeps the older messages to itself)."
+    )]
+    pub async fn whatsapp_get_chat_messages(
+        &self,
+        Parameters(params): Parameters<GetChatMessagesParams>,
+    ) -> Result<String, String> {
+        let around_id = params
+            .around_message_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|id| !id.is_empty());
+        let around = match (around_id, params.around_ms) {
+            (Some(_), Some(_)) => {
+                return Err("Use either around_message_id or around_ms, not both".to_string());
+            }
+            (Some(id), None) => Some(MessageAround::MessageId(id)),
+            (None, Some(ms)) => Some(MessageAround::Time(ms)),
+            (None, None) => None,
+        };
+        if around.is_some() && params.before_ms.is_some() {
+            return Err(
+                "around_message_id and around_ms cannot be combined with before_ms".to_string(),
+            );
+        }
+        let account_id = self.chat_account(params.account_id.as_deref()).await?;
+        let limit = params.limit.unwrap_or(50).clamp(1, 200);
+        let chat = self.chat_jid(&account_id, &params.chat).await?;
+        if self.bridge_port.is_some() {
+            let mut path = format!("{}/messages?limit={limit}", chat_path(&account_id, &chat));
+            match around {
+                Some(MessageAround::MessageId(id)) => {
+                    path.push_str(&format!("&around={}", crate::web::percent_encode_str(id)))
+                }
+                Some(MessageAround::Time(ms)) => path.push_str(&format!("&around_ms={ms}")),
+                None => {
+                    if let Some(before) = params.before_ms {
+                        path.push_str(&format!("&before={before}"));
+                    }
+                }
+            }
+            return self.bridge_get(&path);
+        }
+        let archive = self.sidecar.as_ref().unwrap().archive();
+        let page = match around {
+            Some(around) => archive.list_chat_messages_around(&account_id, &chat, around, limit),
+            None => archive.list_chat_messages(&account_id, &chat, params.before_ms, None, limit),
+        }
+        .map_err(|e| match e.downcast_ref::<crate::archive::ArchiveError>() {
+            Some(_) => e.to_string(),
+            None => format!("Database error reading chat messages: {e}"),
+        })?;
+        serde_json::to_string_pretty(&page).map_err(|e| e.to_string())
+    }
+
+    #[tool(
+        description = "Search the stored messages of the WhatsApp chats (group and personal) by text, best match first, or newest first with sort = 'recent'. Every word must match the start of a word in the message text or file name, accents ignored. Returns `hits`, each with `account_id`, `chat_jid`, `chat_kind`, `chat_title` (group subject or contact name), `message_id`, `row_id`, `timestamp_ms`, `from_me`, `sender_name` and `snippet`: the text around the match, matched words in **bold**, `…` where text was cut. `has_more` is true when more hits follow (page with `offset`). To read a hit in context, call whatsapp_get_chat_messages with `chat` = chat_jid and `around_message_id` = message_id."
+    )]
+    pub async fn whatsapp_search_messages(
+        &self,
+        Parameters(params): Parameters<SearchMessagesParams>,
+    ) -> Result<String, String> {
+        let kind = parse_chat_kind(params.kind.as_deref())?;
+        let sort = match params
+            .sort
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            None => MessageSearchSort::default(),
+            Some(raw) => MessageSearchSort::parse(raw)
+                .ok_or_else(|| "sort must be 'relevance' or 'recent'".to_string())?,
+        };
+        let limit = params.limit.unwrap_or(30).clamp(1, 100);
+        let offset = params.offset.unwrap_or(0);
+        let (account_id, chat) = match params.chat.as_deref().map(str::trim) {
+            Some(chat) if !chat.is_empty() => {
+                let account_id = self.chat_account(params.account_id.as_deref()).await?;
+                let chat = self.chat_jid(&account_id, chat).await?;
+                (Some(account_id), Some(chat))
+            }
+            _ => (
+                params
+                    .account_id
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|a| !a.is_empty() && *a != "all")
+                    .map(str::to_string),
+                None,
+            ),
+        };
+        let mut page: serde_json::Value = if self.bridge_port.is_some() {
+            let mut path = format!(
+                "/api/chats/search?q={}&limit={limit}&offset={offset}",
+                crate::web::percent_encode_str(&params.q)
+            );
+            if let Some(account_id) = &account_id {
+                path.push_str(&format!(
+                    "&account_id={}",
+                    crate::web::percent_encode_str(account_id)
+                ));
+            }
+            if let Some(kind) = kind {
+                path.push_str(&format!("&kind={}", chat_kind_name(kind)));
+            }
+            if let Some(chat) = &chat {
+                path.push_str(&format!("&jid={}", crate::web::percent_encode_str(chat)));
+            }
+            if sort == MessageSearchSort::Recent {
+                path.push_str("&sort=recent");
+            }
+            serde_json::from_str(&self.bridge_get(&path)?).map_err(|e| e.to_string())?
+        } else {
+            let page = self
+                .sidecar
+                .as_ref()
+                .unwrap()
+                .archive()
+                .search_chat_messages(
+                    &params.q,
+                    account_id.as_deref(),
+                    kind,
+                    chat.as_deref(),
+                    sort,
+                    limit,
+                    offset,
+                )
+                .map_err(|e| e.to_string())?;
+            serde_json::to_value(page).map_err(|e| e.to_string())?
+        };
+        // Bold reads better in tool output than the dashboard's control-character markers.
+        if let Some(hits) = page.get_mut("hits").and_then(|h| h.as_array_mut()) {
+            for hit in hits {
+                let bold = hit["snippet"]
+                    .as_str()
+                    .map(|s| s.replace([SNIPPET_MATCH_START, SNIPPET_MATCH_END], "**"));
+                if let Some(bold) = bold {
+                    hit["snippet"] = bold.into();
+                }
+            }
+        }
+        serde_json::to_string_pretty(&page).map_err(|e| e.to_string())
+    }
+
+    #[tool(
+        description = "Ask the account's primary phone for up to `count` messages (default 50) older than the oldest stored message of a WhatsApp chat (group or personal). Returns once the request is sent; the phone usually answers within seconds, so read whatsapp_get_chat_messages shortly after and check its `history_sync`. Call again to page further back while `status` is `more_available`. Needs the phone online, the account connected, and at least one stored message of that chat (history becomes syncable after the first new message arrives)."
+    )]
+    pub async fn whatsapp_sync_chat_history(
+        &self,
+        Parameters(params): Parameters<SyncChatHistoryParams>,
+    ) -> Result<String, String> {
+        let account_id = self.chat_account(params.account_id.as_deref()).await?;
+        let count = params.count.unwrap_or(50);
+        if !(1..=200).contains(&count) {
+            return Err("count must be between 1 and 200".to_string());
+        }
+        let chat = self.chat_jid(&account_id, &params.chat).await?;
+        if self.bridge_port.is_some() {
+            return self.bridge_post_json(
+                &format!("{}/history/sync", chat_path(&account_id, &chat)),
+                &serde_json::json!({ "count": count }),
+            );
+        }
+        let anchor = self
+            .account_manager
+            .as_ref()
+            .unwrap()
+            .request_chat_history(&account_id, &chat, count as i32)
+            .await
+            .map_err(|e| e.to_string())?;
+        serde_json::to_string_pretty(&serde_json::json!({
+            "requested": true,
+            "anchor_message_id": anchor.message_id,
+            "anchor_timestamp_ms": anchor.timestamp_ms,
+        }))
+        .map_err(|e| e.to_string())
+    }
+
+    #[tool(
+        description = "Mark a WhatsApp chat (group or personal) read or unread on every device of the account. Marking read sends read receipts (blue ticks) for its unread incoming messages, so their senders see them read; nothing else in wasche sends read receipts. Marking unread sends none. Needs the account connected. Returns the chat's `unread_count` and `marked_unread`, plus `receipts_sent` when marked read."
+    )]
+    pub async fn whatsapp_mark_chat_read(
+        &self,
+        Parameters(params): Parameters<MarkChatReadParams>,
+    ) -> Result<String, String> {
+        let account_id = self.chat_account(params.account_id.as_deref()).await?;
+        let chat = self.chat_jid(&account_id, &params.jid).await?;
+        let read = params.read.unwrap_or(true);
+        if self.bridge_port.is_some() {
+            return self.bridge_post_empty(&format!(
+                "{}/{}",
+                chat_path(&account_id, &chat),
+                if read { "read" } else { "unread" }
+            ));
+        }
+        let outcome = self
+            .account_manager
+            .as_ref()
+            .unwrap()
+            .mark_chat_read(&account_id, &chat, read)
+            .await
+            .map_err(|e| e.to_string())?;
+        serde_json::to_string_pretty(&outcome).map_err(|e| e.to_string())
+    }
+
+    #[tool(
+        description = "Delete a message of a WhatsApp chat (group or personal). scope 'everyone' works like WhatsApp's Delete for everyone: your own messages up to 2 days and 12 hours after sending and, in a group where this number is an admin, other members' messages too. The message's text, media and link preview are erased from the local archive as well, and it shows as deleted (`deleted` is `sender`, or `admin` when an admin deleted someone else's message). scope 'me' works like Delete for me: the message is deleted for this number only, on all its devices, and removed from the archive; everyone else still sees it. Needs the account connected. Returns `message` (the deleted message) for 'everyone', or `removed` (its row `id`) for 'me'. Deleting cannot be undone."
+    )]
+    pub async fn whatsapp_delete_message(
+        &self,
+        Parameters(params): Parameters<DeleteMessageParams>,
+    ) -> Result<String, String> {
+        let scope = DeleteScope::parse(&params.scope)
+            .ok_or_else(|| "scope must be 'everyone' or 'me'".to_string())?;
+        let message_id = params.message_id.trim();
+        if message_id.is_empty() {
+            return Err("message_id cannot be empty".to_string());
+        }
+        let account_id = self.chat_account(params.account_id.as_deref()).await?;
+        let chat = self.chat_jid(&account_id, &params.jid).await?;
+        if self.bridge_port.is_some() {
+            return self.bridge_post_json(
+                &format!(
+                    "{}/messages/{}/delete",
+                    chat_path(&account_id, &chat),
+                    crate::web::percent_encode_str(message_id)
+                ),
+                &serde_json::json!({ "scope": params.scope.trim() }),
+            );
+        }
+        let deletion = self
+            .account_manager
+            .as_ref()
+            .unwrap()
+            .delete_chat_message(&account_id, &chat, message_id, scope)
+            .await
+            .map_err(|e| e.to_string())?;
+        serde_json::to_string_pretty(&deletion).map_err(|e| e.to_string())
+    }
+
+    #[tool(
+        description = "Edit one of your own messages in a WhatsApp chat (group or personal), like WhatsApp's Edit: the text of a text message, or the caption of a photo, video or document, up to 15 minutes after sending. Messages deleted for everyone cannot be edited. The other people in the chat see the new text marked as edited. Needs the account connected. Returns `message`, the edited message with its new `body` and `edited_ms`."
+    )]
+    pub async fn whatsapp_edit_message(
+        &self,
+        Parameters(params): Parameters<EditMessageParams>,
+    ) -> Result<String, String> {
+        let message_id = params.message_id.trim();
+        if message_id.is_empty() {
+            return Err("message_id cannot be empty".to_string());
+        }
+        let text = params.text.trim();
+        if text.is_empty() {
+            return Err("text cannot be empty".to_string());
+        }
+        let account_id = self.chat_account(params.account_id.as_deref()).await?;
+        let chat = self.chat_jid(&account_id, &params.jid).await?;
+        if self.bridge_port.is_some() {
+            return self.bridge_post_json(
+                &format!(
+                    "{}/messages/{}/edit",
+                    chat_path(&account_id, &chat),
+                    crate::web::percent_encode_str(message_id)
+                ),
+                &serde_json::json!({ "text": text }),
+            );
+        }
+        let message = self
+            .account_manager
+            .as_ref()
+            .unwrap()
+            .edit_chat_message(&account_id, &chat, message_id, text)
+            .await
+            .map_err(|e| e.to_string())?;
+        serde_json::to_string_pretty(&serde_json::json!({ "message": message }))
+            .map_err(|e| e.to_string())
+    }
+}
+
+/// An optional chat kind argument: `group`, `personal`, or blank for both.
+fn parse_chat_kind(kind: Option<&str>) -> Result<Option<ChatKind>, String> {
+    match kind.map(str::trim).filter(|k| !k.is_empty()) {
+        None => Ok(None),
+        Some(raw) => ChatKind::parse(raw)
+            .map(Some)
+            .ok_or_else(|| "kind must be 'group' or 'personal'".to_string()),
+    }
+}
+
+/// The `kind` query value of a chat kind.
+fn chat_kind_name(kind: ChatKind) -> &'static str {
+    match kind {
+        ChatKind::Group => "group",
+        ChatKind::Personal => "personal",
+    }
+}
+
+/// `/api/chats/{account_id}/{jid}` with both segments percent-encoded.
+fn chat_path(account_id: &str, jid: &str) -> String {
+    format!(
+        "/api/chats/{}/{}",
+        crate::web::percent_encode_str(account_id),
+        crate::web::percent_encode_str(jid.trim())
+    )
 }
 
 impl WascheMcpServer {
+    /// The given account, else the active one (asked from the daemon in bridge mode).
+    async fn chat_account(&self, account_id: Option<&str>) -> Result<String, String> {
+        if let Some(id) = account_id.map(str::trim).filter(|a| !a.is_empty()) {
+            return Ok(id.to_string());
+        }
+        if self.bridge_port.is_some() {
+            let json = self.bridge_get("/api/accounts")?;
+            let accounts: Vec<crate::account::AccountSummary> =
+                serde_json::from_str(&json).map_err(|e| e.to_string())?;
+            return accounts
+                .iter()
+                .find(|a| a.is_active)
+                .or_else(|| accounts.first())
+                .map(|a| a.account_id.clone())
+                .ok_or_else(|| "No WhatsApp account is configured".to_string());
+        }
+        Ok(self
+            .account_manager
+            .as_ref()
+            .unwrap()
+            .get_active_account_id()
+            .await)
+    }
+
+    /// The chat `raw` names (a chat JID or a phone number), with a LID resolved to the phone
+    /// number when the account knows it (by the daemon in bridge mode).
+    async fn chat_jid(&self, account_id: &str, raw: &str) -> Result<String, String> {
+        let not_a_chat = || format!("'{}' is not a chat JID or phone number", raw.trim());
+        if self.bridge_port.is_some() {
+            return crate::whatsapp::chat_jid_from_input(raw).ok_or_else(not_a_chat);
+        }
+        self.account_manager
+            .as_ref()
+            .unwrap()
+            .resolve_chat_jid(account_id, raw)
+            .await
+            .ok_or_else(not_a_chat)
+    }
+
     fn change_group_members(
         &self,
         params: ContactGroupMembersParams,

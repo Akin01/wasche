@@ -12,6 +12,44 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 use tracing::warn;
 
+/// What makes a stored message (`m`) count as unread once it is newer than its chat's read
+/// point: incoming, and neither a reaction nor a history notice, which WhatsApp does not count
+/// either. A macro so `concat!` can splice it into SQL constants.
+macro_rules! unread_message_filter {
+    () => {
+        "m.from_me = 0 AND m.kind NOT IN ('reaction', 'system')"
+    };
+}
+
+mod group_chats;
+mod media_children;
+mod message_changes;
+mod message_search;
+mod personal_chats;
+mod read_state;
+
+pub use group_chats::{
+    ChatHistorySync, ChatKind, ChatMessage, ChatMessageChanges, ChatMessagePage, ChatMessageRow,
+    GroupChat, GroupChatDetail, GroupChatHistoryInfo, GroupChatMetadata, GroupChatOverview,
+    GroupChatParticipant, GroupChatParticipantRow, GroupSendBlock, HdMedia, MessageAnchor,
+    MessageAround, MessageOrigin, ShownContent, StoredMedia, chat_kind, shown_content,
+    shown_message,
+};
+#[cfg(test)]
+pub(crate) use media_children::fixtures as media_fixtures;
+pub use media_children::{ChildOf, MediaAssociation, media_child_of};
+pub use message_changes::{ChangeAuthor, ChangeKind, Deletion, MessageChange, MessageTarget};
+pub use message_search::{
+    MessageSearchHit, MessageSearchPage, MessageSearchSort, SNIPPET_MATCH_END, SNIPPET_MATCH_START,
+};
+pub use personal_chats::{
+    ChatContactGroup, ChatDetail, ChatListItem, PersonalChat, PersonalChatDetail,
+};
+pub use read_state::{
+    ChatReadState, HistoryReadState, LatestMessage, MemberReceipt, MessageReceiptMember,
+    MessageReceipts, MessageStatus, ReceiptCounts, ReceiptKind, UnreadMessage,
+};
+
 pub const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS broadcast_campaigns (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -130,6 +168,115 @@ CREATE TABLE IF NOT EXISTS contact_group_members (
 );
 
 CREATE INDEX IF NOT EXISTS idx_group_members_contact ON contact_group_members(contact_id);
+
+CREATE TABLE IF NOT EXISTS wa_group_chats (
+    account_id          TEXT NOT NULL,
+    jid                 TEXT NOT NULL,
+    subject             TEXT,
+    description         TEXT,
+    description_owner   TEXT,
+    description_time    INTEGER,
+    creator             TEXT,
+    creation_time       INTEGER,
+    participant_count   INTEGER,
+    is_announcement     INTEGER NOT NULL DEFAULT 0,
+    is_locked           INTEGER NOT NULL DEFAULT 0,
+    ephemeral_secs      INTEGER,
+    is_parent           INTEGER NOT NULL DEFAULT 0,
+    parent_jid          TEXT,
+    subgroup_kind       TEXT,
+    self_role           TEXT,
+    avatar_url          TEXT,
+    metadata_fetched_at INTEGER,
+    left_at             INTEGER,
+    history_requested_at INTEGER,                   -- ms; last on-demand history request
+    history_answered_at INTEGER,                    -- ms; the phone's answer to it, if any
+    history_received    INTEGER NOT NULL DEFAULT 0, -- new messages in that answer
+    history_status      TEXT,                       -- end-of-history state of that answer
+    read_upto_ms        INTEGER,                    -- incoming messages newer than this are unread; NULL: all are
+    marked_unread       INTEGER NOT NULL DEFAULT 0, -- marked unread here or on the phone
+    updated_at          INTEGER NOT NULL,
+    PRIMARY KEY (account_id, jid)
+);
+
+CREATE TABLE IF NOT EXISTS wa_group_participants (
+    account_id      TEXT NOT NULL,
+    group_jid       TEXT NOT NULL,
+    participant_jid TEXT NOT NULL,
+    phone_number    TEXT,
+    role            TEXT NOT NULL CHECK (role IN ('member','admin','superadmin')),
+    PRIMARY KEY (account_id, group_jid, participant_jid),
+    FOREIGN KEY (account_id, group_jid) REFERENCES wa_group_chats(account_id, jid)
+        ON UPDATE CASCADE ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS chat_messages (
+    id            INTEGER PRIMARY KEY AUTOINCREMENT,
+    account_id    TEXT NOT NULL,
+    chat_jid      TEXT NOT NULL,
+    message_id    TEXT NOT NULL,
+    sender_jid    TEXT,
+    push_name     TEXT,
+    from_me       INTEGER NOT NULL,
+    timestamp_ms  INTEGER NOT NULL,
+    kind          TEXT NOT NULL,
+    body          TEXT,
+    file_name     TEXT,
+    mime_type     TEXT,
+    thumbnail     BLOB,
+    quoted_id     TEXT,
+    quoted_sender TEXT,
+    quoted_body   TEXT,
+    origin        TEXT NOT NULL CHECK (origin IN ('live','history','sent')),
+    status        INTEGER, -- own messages: see read_state::MessageStatus; NULL when unknown
+    status_ms     INTEGER, -- when the status, the receipts, the HD file, the deletion or an edit of this message last changed
+    deleted       TEXT CHECK (deleted IN ('sender', 'admin')), -- deleted for everyone, by whom; content erased
+    edited_ms     INTEGER, -- when the newest edit of its text or caption that is applied was made
+    UNIQUE (account_id, chat_jid, message_id)
+);
+
+-- Pages walk a chat newest first by (timestamp_ms, id): this order needs no sort step.
+CREATE INDEX IF NOT EXISTS idx_chat_messages_page
+    ON chat_messages (account_id, chat_jid, timestamp_ms DESC, id DESC);
+
+-- The stored protobuf of a message (link previews, media keys), kept apart so page scans
+-- do not read it.
+CREATE TABLE IF NOT EXISTS chat_message_raw (
+    message_id INTEGER PRIMARY KEY REFERENCES chat_messages(id) ON DELETE CASCADE,
+    raw        BLOB NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS wa_personal_chats (
+    account_id           TEXT NOT NULL,
+    jid                  TEXT NOT NULL,   -- canonical: <digits>@s.whatsapp.net, or …@lid until resolved
+    display_name         TEXT,            -- history sync conversation name, else a push name
+    last_message_ms      INTEGER,         -- newest stored message, for sorting
+    history_requested_at INTEGER,                   -- ms; last on-demand history request
+    history_answered_at  INTEGER,                   -- ms; the phone's answer to it, if any
+    history_received     INTEGER NOT NULL DEFAULT 0, -- new messages in that answer
+    history_status       TEXT,                       -- end-of-history state of that answer
+    read_upto_ms         INTEGER,                    -- incoming messages newer than this are unread; NULL: all are
+    marked_unread        INTEGER NOT NULL DEFAULT 0, -- marked unread here or on the phone
+    updated_at           INTEGER NOT NULL,
+    PRIMARY KEY (account_id, jid)
+);
+
+CREATE INDEX IF NOT EXISTS idx_personal_chats_recent
+    ON wa_personal_chats (account_id, last_message_ms DESC);
+
+-- Who got, read and played this number's own messages, one row per member (the person of a
+-- personal chat, or each member of a group chat). Keyed by the message's WhatsApp id rather
+-- than its row, so a receipt that arrives before its message is kept for it.
+CREATE TABLE IF NOT EXISTS chat_message_receipts (
+    account_id   TEXT NOT NULL,
+    chat_jid     TEXT NOT NULL,
+    message_id   TEXT NOT NULL,
+    member_jid   TEXT NOT NULL,
+    delivered_ms INTEGER,
+    read_ms      INTEGER,
+    played_ms    INTEGER,
+    PRIMARY KEY (account_id, chat_jid, message_id, member_jid)
+) WITHOUT ROWID;
 ";
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -424,6 +571,15 @@ impl Archive {
         )?;
 
         connection.execute_batch(SCHEMA)?;
+        group_chats::migrate_chat_messages(&connection)?;
+        read_state::migrate(&connection)?;
+        message_changes::migrate(&connection)?;
+        group_chats::reclassify_other_chat_messages(&connection)?;
+        media_children::migrate(&connection)?;
+        message_changes::migrate_history_stubs(&connection)?;
+        read_state::prune_receipts(&connection)?;
+        media_children::prune_pending(&connection)?;
+        message_changes::prune(&connection)?;
 
         let _ = connection.execute(
             "ALTER TABLE broadcast_campaigns ADD COLUMN account_id TEXT NOT NULL DEFAULT 'default'",
@@ -529,6 +685,11 @@ impl Archive {
         let connection = Connection::open_in_memory()?;
         connection.execute_batch("PRAGMA foreign_keys = ON;")?;
         connection.execute_batch(SCHEMA)?;
+        group_chats::migrate_chat_messages(&connection)?;
+        read_state::migrate(&connection)?;
+        message_changes::migrate(&connection)?;
+        media_children::migrate(&connection)?;
+        message_changes::migrate_history_stubs(&connection)?;
         Ok(Self {
             conn: Arc::new(Mutex::new(connection)),
         })
@@ -2075,15 +2236,47 @@ impl Archive {
     }
 
     pub fn remove_managed_account(&self, account_id: &str) -> Result<()> {
-        let conn = self.conn.lock().unwrap();
-        conn.execute(
+        let mut conn = self.conn.lock().unwrap();
+        let tx = conn.transaction()?;
+        tx.execute(
             "DELETE FROM managed_accounts WHERE account_id = ?1",
             params![account_id],
         )?;
-        let _ = conn.execute(
+        tx.execute(
             "DELETE FROM account_contacts WHERE account_id = ?1",
             params![account_id],
-        );
+        )?;
+        // Participants go with their group chats (ON DELETE CASCADE).
+        tx.execute(
+            "DELETE FROM wa_group_chats WHERE account_id = ?1",
+            params![account_id],
+        )?;
+        tx.execute(
+            "DELETE FROM wa_personal_chats WHERE account_id = ?1",
+            params![account_id],
+        )?;
+        tx.execute(
+            "DELETE FROM chat_messages WHERE account_id = ?1",
+            params![account_id],
+        )?;
+        tx.execute(
+            "DELETE FROM chat_message_receipts WHERE account_id = ?1",
+            params![account_id],
+        )?;
+        // Chat-message tables keyed by account: waiting second messages and changes, removal
+        // tombstones, and cached media to delete (the account folder goes with the account).
+        for table in [
+            "chat_message_pending_children",
+            "chat_message_pending_changes",
+            "chat_message_removals",
+            "chat_media_purges",
+        ] {
+            tx.execute(
+                &format!("DELETE FROM {table} WHERE account_id = ?1"),
+                params![account_id],
+            )?;
+        }
+        tx.commit()?;
         Ok(())
     }
 
@@ -2105,6 +2298,39 @@ impl Archive {
             "UPDATE account_contacts SET account_id = ?1 WHERE account_id = ?2",
             params![new_id, old_id],
         )?;
+
+        // Participants follow their group chats (ON UPDATE CASCADE).
+        tx.execute(
+            "UPDATE wa_group_chats SET account_id = ?1 WHERE account_id = ?2",
+            params![new_id, old_id],
+        )?;
+
+        tx.execute(
+            "UPDATE wa_personal_chats SET account_id = ?1 WHERE account_id = ?2",
+            params![new_id, old_id],
+        )?;
+
+        tx.execute(
+            "UPDATE chat_messages SET account_id = ?1 WHERE account_id = ?2",
+            params![new_id, old_id],
+        )?;
+
+        tx.execute(
+            "UPDATE chat_message_receipts SET account_id = ?1 WHERE account_id = ?2",
+            params![new_id, old_id],
+        )?;
+
+        for table in [
+            "chat_message_pending_children",
+            "chat_message_pending_changes",
+            "chat_message_removals",
+            "chat_media_purges",
+        ] {
+            tx.execute(
+                &format!("UPDATE {table} SET account_id = ?1 WHERE account_id = ?2"),
+                params![new_id, old_id],
+            )?;
+        }
 
         tx.commit()?;
         Ok(())

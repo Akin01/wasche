@@ -199,7 +199,7 @@ export default function AddContactsModal(props: { campaignId: number; onClose: (
           <input
             type="text"
             placeholder="Search name, number or JID"
-            class="search-input w-full!"
+            class="search-input w-full"
             aria-label="Search contacts"
             value={contactSearchFilter()}
             onInput={(e) => onSearchInput(e.currentTarget.value)}
@@ -210,41 +210,44 @@ export default function AddContactsModal(props: { campaignId: number; onClose: (
         <div class="relative sm:shrink-0" ref={dropdownWrapRef}>
           <button
             type="button"
-            style={{ border: '1px solid #2a3942', background: '#111b21' }}
-            class="h-8 px-3 rounded-lg text-xs text-[#e9edef] flex items-center justify-between gap-2.5 cursor-pointer hover:border-[#00a884] transition-colors focus:outline-none focus:border-[#00a884] min-w-[150px]"
+            style={{
+              border: '1px solid var(--color-border-light)',
+              background: 'var(--color-panel)'
+            }}
+            class="h-8 px-3 leading-(--text-xs--line-height) justify-between focus:outline-none min-w-[150px]"
             onClick={() => setAccountDropdownOpen(!accountDropdownOpen())}
           >
             <div class="flex items-center gap-2 truncate">
               {selectedAccountFilter() === 'all' ? (
-                <Users size={13} class="text-[#00a884] shrink-0" />
+                <Users size={13} class="text-accent shrink-0" />
               ) : (
-                <Smartphone size={13} class="text-[#00a884] shrink-0" />
+                <Smartphone size={13} class="text-accent shrink-0" />
               )}
-              <span class="font-medium text-[#e9edef] truncate">
+              <span class="font-medium text-text-main truncate">
                 {selectedAccountFilter() === 'all' ? 'All accounts' : selectedAccountFilter()}
               </span>
             </div>
             <ChevronDown
               size={14}
-              class={`text-[#8696a0] shrink-0 transition-transform duration-200 ${
-                accountDropdownOpen() ? 'rotate-180 text-[#00a884]' : ''
-              }`}
+              class={[
+                'text-text-muted shrink-0 transition-transform duration-200',
+                { 'rotate-180 text-accent': accountDropdownOpen() }
+              ]}
             />
           </button>
 
           <Show when={accountDropdownOpen()}>
-            <div class="absolute right-0 top-full mt-1.5 bg-[#182229] border border-[#2a3942] rounded-xl shadow-dropdown p-1.5 z-50 min-w-[230px] max-h-[240px] overflow-y-auto space-y-1 animate-popover">
+            <div class="absolute right-0 top-full mt-1.5 bg-card border border-border-light rounded-xl shadow-dropdown p-1.5 z-50 min-w-[230px] max-h-[240px] overflow-y-auto space-y-1 animate-popover">
               <For each={accountOptions()}>
                 {(opt) => {
                   const isSelected = () => opt.value === selectedAccountFilter();
                   const isAll = opt.value === 'all';
                   return (
                     <div
-                      class={`px-2.5 py-2 text-xs rounded-lg cursor-pointer flex items-center justify-between transition-colors ${
-                        isSelected()
-                          ? 'bg-[#202c33] text-[#00a884]'
-                          : 'text-[#e9edef] hover:bg-[#202c33]'
-                      }`}
+                      class={[
+                        'px-2.5 py-2 text-xs rounded-lg cursor-pointer flex items-center justify-between transition-colors',
+                        isSelected() ? 'bg-surface text-accent' : 'text-text-main hover:bg-surface'
+                      ]}
                       onClick={() => {
                         onAccountSelect(opt.value);
                         setAccountDropdownOpen(false);
@@ -252,19 +255,19 @@ export default function AddContactsModal(props: { campaignId: number; onClose: (
                     >
                       <div class="flex items-center gap-2.5 min-w-0">
                         {isAll ? (
-                          <div class="w-6 h-6 rounded-full bg-[#202c33] border border-[#2a3942] flex items-center justify-center text-[#00a884] shrink-0">
+                          <div class="w-6 h-6 rounded-full bg-surface border border-border-light flex items-center justify-center text-accent shrink-0">
                             <Users size={12} />
                           </div>
                         ) : (
-                          <div class="w-6 h-6 rounded-full bg-[#202c33] border border-[#2a3942] flex items-center justify-center text-[11px] font-bold text-[#00a884] shrink-0">
+                          <div class="w-6 h-6 rounded-full bg-surface border border-border-light flex items-center justify-center text-[11px] font-bold text-accent shrink-0">
                             {opt.label.charAt(0).toUpperCase()}
                           </div>
                         )}
                         <div class="min-w-0">
-                          <strong class="font-medium text-[#e9edef] block truncate">
+                          <strong class="font-medium text-text-main block truncate">
                             {opt.label}
                           </strong>
-                          <span class="block text-[11px] text-[#8696a0] tabular-nums truncate">
+                          <span class="block text-[11px] text-text-muted tabular-nums truncate">
                             {(opt.phone && phoneText(opt.phone)) ||
                               (isAll ? 'All synced contacts' : 'WhatsApp account')}
                           </span>
@@ -273,12 +276,13 @@ export default function AddContactsModal(props: { campaignId: number; onClose: (
                       <div class="flex items-center gap-2 shrink-0">
                         {!isAll && (
                           <span
-                            class={`w-1.5 h-1.5 rounded-full ${
-                              opt.isOnline ? 'bg-[#00a884]' : 'bg-[#f15c6d]'
-                            }`}
+                            class={[
+                              'w-1.5 h-1.5 rounded-full',
+                              opt.isOnline ? 'bg-accent' : 'bg-danger'
+                            ]}
                           />
                         )}
-                        {isSelected() && <Check size={13} class="text-[#00a884]" />}
+                        {isSelected() && <Check size={13} class="text-accent" />}
                       </div>
                     </div>
                   );
@@ -292,7 +296,7 @@ export default function AddContactsModal(props: { campaignId: number; onClose: (
       <div class="grid gap-3 sm:grid-cols-[210px_minmax(0,1fr)] items-start">
         <aside
           aria-label="Filter by group"
-          class="rounded-xl border border-[#2a3942] bg-[#111b21] p-2 flex flex-col max-h-48 sm:max-h-[min(470px,58vh)]"
+          class="rounded-xl border border-border-light bg-panel p-2 flex flex-col max-h-48 sm:max-h-[min(470px,58vh)]"
         >
           <GroupTree
             groups={contactGroups()}
@@ -305,13 +309,13 @@ export default function AddContactsModal(props: { campaignId: number; onClose: (
 
         <div class="min-w-0 space-y-2.5">
           {/* Quick Action & Count Strip */}
-          <div class="flex items-center justify-between gap-2 flex-wrap text-xs px-1 text-[#8696a0]">
+          <div class="flex items-center justify-between gap-2 flex-wrap text-xs px-1 text-text-muted">
             <div class="flex items-center gap-2">
               <span>
                 Showing {contacts().length} of {contactsTotal()} contacts
               </span>
               <Show when={contactsLoading()}>
-                <span class="text-[#00a884] flex items-center gap-1 text-[11px]">
+                <span class="text-accent flex items-center gap-1 text-[11px]">
                   <RefreshCw size={11} class="animate-spin" /> Loading…
                 </span>
               </Show>
@@ -326,15 +330,18 @@ export default function AddContactsModal(props: { campaignId: number; onClose: (
                     ? 'Clear every contact this filter selected'
                     : 'Select every contact matching the search, account and group, loaded or not'
                 }
-                style={{ border: '1px solid #2a3942', background: '#182229' }}
-                class="h-7 px-2.5 text-xs font-medium rounded-lg flex items-center gap-1.5 cursor-pointer hover:border-[#00a884] hover:text-[#00a884] text-[#e9edef] transition-colors select-none disabled:opacity-60 disabled:cursor-default outline-none focus-visible:ring-2 focus-visible:ring-[#00a884]/60"
+                style={{
+                  border: '1px solid var(--color-border-light)',
+                  background: 'var(--color-card)'
+                }}
+                class="h-7 px-2.5 leading-(--text-xs--line-height) select-none disabled:opacity-60 outline-none focus-visible:ring-2 focus-visible:ring-accent/60"
                 onClick={toggleSelectAll}
               >
                 <Show
                   when={!selectingAll()}
-                  fallback={<RefreshCw size={12} class="animate-spin text-[#00a884]" />}
+                  fallback={<RefreshCw size={12} class="animate-spin text-accent" />}
                 >
-                  <Check size={12} class={isAllSelected() ? 'text-[#00a884]' : 'text-[#8696a0]'} />
+                  <Check size={12} class={isAllSelected() ? 'text-accent' : 'text-text-muted'} />
                 </Show>
                 <span class="tabular-nums">
                   {selectingAll()
@@ -353,13 +360,13 @@ export default function AddContactsModal(props: { campaignId: number; onClose: (
             ref={listRef}
             aria-label="Contacts"
             // Fixed, not max, height: the modal keeps its size when a group has only a few rows.
-            class="h-[min(420px,52vh)] overflow-y-auto overscroll-contain border border-[#2a3942] rounded-xl bg-[#111b21]"
+            class="h-[min(420px,52vh)] overflow-y-auto overscroll-contain border border-border-light rounded-xl bg-panel"
             onScroll={handleScroll}
           >
             <Show
               when={contacts().length > 0}
               fallback={
-                <div class="text-center py-12 text-[#8696a0] text-xs">
+                <div class="text-center py-12 text-text-muted text-xs">
                   {contactsLoading() ? 'Loading contacts…' : 'No contacts found.'}
                 </div>
               }
@@ -378,20 +385,21 @@ export default function AddContactsModal(props: { campaignId: number; onClose: (
                         // A label around a native checkbox: the whole row toggles, Tab and Space
                         // work. Rows have a fixed height so the window math stays exact.
                         <label
-                          class={`relative h-14 px-3 flex items-center gap-3 text-xs border-b border-[#2a3942]/50 transition-colors ${
+                          class={[
+                            'relative h-14 px-3 flex items-center gap-3 text-xs border-b border-border-light/50 transition-colors',
                             added()
-                              ? 'opacity-40 cursor-not-allowed bg-[#141f26]'
+                              ? 'opacity-40 cursor-not-allowed bg-surface-sunken'
                               : isSelected()
-                                ? 'bg-[#202c33]/40 hover:bg-[#202c33]/80 cursor-pointer'
-                                : 'hover:bg-[#202c33]/80 cursor-pointer'
-                          }`}
+                                ? 'bg-surface/40 hover:bg-surface/80 cursor-pointer'
+                                : 'hover:bg-surface/80 cursor-pointer'
+                          ]}
                         >
                           {/* Same-width slot for the checkbox or the "Added" tag keeps avatars aligned. */}
                           <span class="w-12 shrink-0 flex items-center justify-center">
                             <Show
                               when={!added()}
                               fallback={
-                                <span class="text-[11px] text-[#8696a0] bg-[#182229] border border-[#2a3942] px-1.5 py-0.5 rounded-full font-medium shrink-0">
+                                <span class="text-[11px] text-text-muted bg-card border border-border-light px-1.5 py-0.5 rounded-full font-medium shrink-0">
                                   Added
                                 </span>
                               }
@@ -405,10 +413,10 @@ export default function AddContactsModal(props: { campaignId: number; onClose: (
                               />
                               <span
                                 aria-hidden="true"
-                                class="w-4 h-4 rounded border border-[#2a3942] bg-[#182229] flex items-center justify-center shrink-0 peer-focus-visible:ring-2 peer-focus-visible:ring-[#00a884]/60"
+                                class="w-4 h-4 rounded border border-border-light bg-card flex items-center justify-center shrink-0 peer-focus-visible:ring-2 peer-focus-visible:ring-accent/60"
                               >
                                 <Show when={isSelected()}>
-                                  <Check size={11} class="text-[#00a884]" />
+                                  <Check size={11} class="text-accent" />
                                 </Show>
                               </span>
                             </Show>
@@ -425,7 +433,7 @@ export default function AddContactsModal(props: { campaignId: number; onClose: (
                               loading="lazy"
                               decoding="async"
                               referrerpolicy="no-referrer"
-                              class="w-8 h-8 rounded-full object-cover border border-[#2a3942] shrink-0"
+                              class="w-8 h-8 rounded-full object-cover border border-border-light shrink-0"
                               onError={(e) => {
                                 e.currentTarget.style.display = 'none';
                                 const next = e.currentTarget
@@ -435,7 +443,7 @@ export default function AddContactsModal(props: { campaignId: number; onClose: (
                             />
                             <div
                               style={{ display: 'none' }}
-                              class="w-8 h-8 rounded-full bg-[#202c33] border border-[#2a3942] items-center justify-center text-xs font-bold text-[#00a884] shrink-0"
+                              class="w-8 h-8 rounded-full bg-surface border border-border-light items-center justify-center text-xs font-bold text-accent shrink-0"
                             >
                               {(c.full_name || c.first_name || c.push_name || c.phone_number || 'U')
                                 .charAt(0)
@@ -447,11 +455,11 @@ export default function AddContactsModal(props: { campaignId: number; onClose: (
                           <div class="min-w-0 flex-1">
                             <div class="flex items-center gap-1.5 min-w-0 overflow-hidden">
                               {/* The name keeps most of the line; tags shrink and clip after it. */}
-                              <strong class="text-xs text-[#e9edef] truncate shrink-0 max-w-[65%]">
+                              <strong class="text-xs text-text-main truncate shrink-0 max-w-[65%]">
                                 {name}
                               </strong>
                               <Show when={c.business_name}>
-                                <span class="text-[11px] text-[#8696a0] px-1.5 rounded bg-[#202c33] border border-[#2a3942] min-w-0 max-w-32 truncate">
+                                <span class="text-[11px] text-text-muted px-1.5 rounded bg-surface border border-border-light min-w-0 max-w-32 truncate">
                                   {c.business_name}
                                 </span>
                               </Show>
@@ -467,7 +475,7 @@ export default function AddContactsModal(props: { campaignId: number; onClose: (
                               </For>
                             </div>
                             <div class="flex items-center gap-1.5 mt-0.5 min-w-0 whitespace-nowrap overflow-hidden">
-                              <span class="text-xs tabular-nums text-[#00a884]">
+                              <span class="text-xs tabular-nums text-accent">
                                 <MaskedPhone
                                   value={
                                     c.phone_number
@@ -478,7 +486,7 @@ export default function AddContactsModal(props: { campaignId: number; onClose: (
                                   }
                                 />
                               </span>
-                              <span class="text-[11px] font-mono text-[#8696a0] truncate">
+                              <span class="text-[11px] font-mono text-text-muted truncate">
                                 &bull; <MaskedPhone value={c.jid} />
                               </span>
                             </div>
@@ -493,12 +501,12 @@ export default function AddContactsModal(props: { campaignId: number; onClose: (
 
             {/* Infinite Scroll Indicator at Bottom */}
             <Show when={contactsLoading() && contacts().length > 0}>
-              <div class="p-3 text-center text-xs text-[#00a884] flex items-center justify-center gap-1.5">
+              <div class="p-3 text-center text-xs text-accent flex items-center justify-center gap-1.5">
                 <RefreshCw size={12} class="animate-spin" /> Loading more contacts…
               </div>
             </Show>
             <Show when={!contactsHasMore() && contacts().length > 0}>
-              <div class="p-2.5 text-center text-[11px] text-[#8696a0]">
+              <div class="p-2.5 text-center text-[11px] text-text-muted">
                 All {contactsTotal()} contacts loaded
               </div>
             </Show>
@@ -507,13 +515,13 @@ export default function AddContactsModal(props: { campaignId: number; onClose: (
       </div>
 
       {/* Modal Footer */}
-      <div class="modal-footer flex justify-between items-center">
+      <div class="modal-footer">
         <div class="flex items-center gap-2">
-          <span class="text-xs font-medium text-[#e9edef]">{selectedCount()} selected</span>
+          <span class="text-xs font-medium text-text-main">{selectedCount()} selected</span>
           <Show when={selectedCount() > 0}>
             <button
               type="button"
-              class="h-6 px-2.5 text-[11px] font-medium text-[#8696a0] hover:text-[#f15c6d] hover:border-[#f15c6d]/40 hover:bg-[#f15c6d]/10 rounded-md transition-colors cursor-pointer flex items-center justify-center"
+              class="h-6 px-2.5 justify-center"
               onClick={() => setSelectedContactsMap({})}
             >
               Clear selection
@@ -522,13 +530,13 @@ export default function AddContactsModal(props: { campaignId: number; onClose: (
         </div>
         <div class="ml-auto flex items-center gap-2.5">
           <button
-            class="btn-cancel h-8 px-3.5 text-xs font-medium rounded-lg cursor-pointer"
-            onClick={props.onClose}
+            class="btn-cancel leading-(--text-xs--line-height)"
+            onClick={() => props.onClose()}
           >
             Cancel
           </button>
           <button
-            class="btn-accent h-8 px-3.5 text-xs font-medium rounded-lg cursor-pointer"
+            class="btn-accent leading-(--text-xs--line-height)"
             disabled={selectedCount() === 0}
             onClick={() => {
               const selected = Object.values(selectedContactsMap()).filter(
