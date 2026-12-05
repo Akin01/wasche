@@ -118,6 +118,17 @@ export default function Modals() {
               'pointer-events-auto bg-card border border-border-light rounded-2xl shadow-modal w-full max-h-[90vh] overflow-hidden flex flex-col animate-modal',
               getMaxWidthClass()
             ]}
+            // A modal can mark the field to start in with `data-autofocus`: it opens focused
+            // with its text selected. Without one, Kobalte focuses the first focusable.
+            onOpenAutoFocus={(e: Event) => {
+              const field = document.querySelector<HTMLInputElement>(
+                '[role="dialog"] input[data-autofocus]'
+              );
+              if (!field) return;
+              e.preventDefault();
+              field.focus();
+              field.select();
+            }}
           >
             {/* Header */}
             <div class="min-h-14 px-6 py-3 border-b border-border flex items-center justify-between gap-4 shrink-0 bg-panel">

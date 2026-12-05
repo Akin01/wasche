@@ -1,6 +1,6 @@
-import { createSignal, For, untrack } from 'solid-js';
+import { createSignal, For, Show, untrack } from 'solid-js';
 import { duplicateCampaign } from '../store';
-import { Copy } from '../../icons';
+import { Copy, Info } from '../../icons';
 
 const numberFormat = new Intl.NumberFormat();
 
@@ -19,14 +19,19 @@ export default function DuplicateCampaignModal(props: {
   const choices = [
     {
       value: true,
-      title: `With target contacts (${numberFormat.format(source.targets)})`,
-      detail: 'Same numbers and template variables, all queued again.',
+      title: 'Copy the target contacts',
+      detail:
+        source.targets > 0
+          ? 'Same numbers and template variables, queued again.'
+          : 'This campaign has no target contacts yet.',
+      count: source.targets,
       disabled: source.targets === 0
     },
     {
       value: false,
-      title: 'Without target contacts',
-      detail: 'Add or import contacts in the copy before starting it.',
+      title: 'Start without contacts',
+      detail: 'Add or import contacts in the copy before you start it.',
+      count: null,
       disabled: false
     }
   ];
@@ -41,7 +46,7 @@ export default function DuplicateCampaignModal(props: {
 
   return (
     <form
-      class="space-y-4"
+      class="space-y-5"
       onSubmit={(e) => {
         e.preventDefault();
         submit();
@@ -54,47 +59,75 @@ export default function DuplicateCampaignModal(props: {
         <input
           id="duplicate-name"
           type="text"
+          // Opens focused with the suggested name selected, so typing replaces it.
+          data-autofocus
           class="w-full bg-panel border border-border-light rounded-xl px-3.5 py-2.5 text-sm text-text-main focus:outline-none focus:border-accent"
           value={name()}
           onInput={(e) => setName(e.currentTarget.value)}
         />
       </div>
 
-      <fieldset class="space-y-2 border-0 p-0 m-0">
+      <fieldset class="min-w-0 mx-0 border-0 p-0 space-y-2">
         <legend class="text-xs font-medium text-text-muted mb-1.5">Target contacts</legend>
         <For each={choices}>
-          {(choice) => (
-            <label
-              class={[
-                'flex items-start gap-3 rounded-xl border px-3.5 py-3 transition-colors has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-accent/70',
-                choice.disabled
-                  ? 'border-border-light opacity-50 cursor-not-allowed'
-                  : withTargets() === choice.value
-                    ? 'border-accent bg-accent/[0.08] cursor-pointer'
-                    : 'border-border-light hover:border-text-muted cursor-pointer'
-              ]}
-            >
-              <input
-                type="radio"
-                name="duplicate-targets"
-                class="mt-0.5 accent-accent cursor-pointer disabled:cursor-not-allowed"
-                checked={withTargets() === choice.value}
-                disabled={choice.disabled}
-                onChange={() => setWithTargets(choice.value)}
-              />
-              <span class="min-w-0">
-                <span class="block text-sm font-medium text-text-main">{choice.title}</span>
-                <span class="block text-xs text-text-muted mt-0.5">{choice.detail}</span>
-              </span>
-            </label>
-          )}
+          {(choice) => {
+            const selected = () => withTargets() === choice.value;
+            return (
+              <label
+                class={[
+                  'flex items-start gap-3 rounded-xl border px-4 py-3 transition-colors has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-accent/70',
+                  choice.disabled
+                    ? 'border-border-light opacity-50 cursor-not-allowed'
+                    : selected()
+                      ? 'border-accent/70 bg-accent/[0.06] cursor-pointer'
+                      : 'border-border-light hover:border-text-muted/60 hover:bg-surface/40 cursor-pointer'
+                ]}
+              >
+                <input
+                  type="radio"
+                  name="duplicate-targets"
+                  class="sr-only"
+                  checked={selected()}
+                  disabled={choice.disabled}
+                  onChange={() => setWithTargets(choice.value)}
+                />
+                {/* Drawn indicator: the native radio ignores the theme on dark surfaces. */}
+                <span
+                  aria-hidden="true"
+                  class={[
+                    'mt-0.5 w-4 h-4 shrink-0 rounded-full border flex items-center justify-center transition-colors',
+                    selected() ? 'border-accent' : 'border-text-muted/70 bg-card'
+                  ]}
+                >
+                  <Show when={selected()}>
+                    <span class="w-2 h-2 rounded-full bg-accent" />
+                  </Show>
+                </span>
+                <span class="min-w-0 flex-1">
+                  <span class="flex items-baseline justify-between gap-3">
+                    <span class="text-sm font-medium text-text-main">{choice.title}</span>
+                    <Show when={choice.count !== null && choice.count > 0}>
+                      <span class="text-xs text-text-muted tabular-nums whitespace-nowrap">
+                        {numberFormat.format(choice.count ?? 0)}{' '}
+                        {choice.count === 1 ? 'contact' : 'contacts'}
+                      </span>
+                    </Show>
+                  </span>
+                  <span class="block text-xs text-text-muted mt-0.5">{choice.detail}</span>
+                </span>
+              </label>
+            );
+          }}
         </For>
       </fieldset>
 
-      <p class="text-xs text-text-muted leading-relaxed m-0">
-        The template, attachments, senders and delay are copied too. The copy is a draft: nothing is
-        sent until you start it.
-      </p>
+      <div class="flex gap-2.5 rounded-xl bg-surface-sunken px-3.5 py-3 text-xs text-text-muted leading-relaxed">
+        <Info size={14} class="shrink-0 mt-0.5" />
+        <p class="m-0">
+          Template, attachments, senders and delay come along. The copy stays a draft until you
+          start it.
+        </p>
+      </div>
 
       <div class="modal-footer justify-end">
         <button
