@@ -61,7 +61,7 @@ export default function Sidebar() {
         <nav class="flex-1 p-3 flex flex-col gap-1 overflow-y-auto">
           {/* 1. Campaigns Nav Item */}
           <Tooltip openDelay={200} placement="right">
-            <Tooltip.Trigger as="div" class=" ">
+            <Tooltip.Trigger as="div" class="">
               <a
                 href="/campaign"
                 style={{
@@ -109,7 +109,7 @@ export default function Sidebar() {
 
           {/* 2. Devices Nav Item */}
           <Tooltip openDelay={200} placement="right">
-            <Tooltip.Trigger as="div" class=" ">
+            <Tooltip.Trigger as="div" class="">
               <a
                 href="/devices"
                 style={{
@@ -164,7 +164,7 @@ export default function Sidebar() {
 
           {/* 3. Contacts Nav Item (Renamed to Contacts) */}
           <Tooltip openDelay={200} placement="right">
-            <Tooltip.Trigger as="div" class=" ">
+            <Tooltip.Trigger as="div" class="">
               <a
                 href="/contacts"
                 style={{
@@ -212,7 +212,7 @@ export default function Sidebar() {
 
           {/* 4. Chats Nav Item */}
           <Tooltip openDelay={200} placement="right">
-            <Tooltip.Trigger as="div" class=" ">
+            <Tooltip.Trigger as="div" class="">
               <a
                 href="/chats"
                 style={{

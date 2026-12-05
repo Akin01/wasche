@@ -1,4 +1,4 @@
-import { createSignal, createMemo, createUniqueId, onSettled, Show } from 'solid-js';
+import { createSignal, createMemo, createUniqueId, onSettled, Show, untrack } from 'solid-js';
 import {
   accounts,
   contactGroups,
@@ -42,8 +42,9 @@ export default function ImportContactsModal(props: { onClose: () => void }) {
   const [pasteText, setPasteText] = createSignal('');
   const [countryCode, setCountryCode] = createSignal('');
   const [accountId, setAccountId] = createSignal('');
-  // Opening the importer while a group is selected in the tree targets that group.
-  const initialGroupId = selectedGroupForContacts();
+  // Opening the importer while a group is selected in the tree targets that group. Read once:
+  // the choice is the user's from then on.
+  const initialGroupId = untrack(selectedGroupForContacts);
   /** "none", "new", or an existing group id. */
   const [groupChoice, setGroupChoice] = createSignal(
     initialGroupId === null ? 'none' : String(initialGroupId)
@@ -280,14 +281,14 @@ export default function ImportContactsModal(props: { onClose: () => void }) {
             <div class="ml-auto flex items-center gap-2.5">
               <button
                 type="button"
-                class="btn-cancel   leading-(--text-xs--line-height)   "
+                class="btn-cancel leading-(--text-xs--line-height)"
                 onClick={props.onClose}
               >
                 Cancel
               </button>
               <button
                 type="button"
-                class="btn-accent   leading-(--text-xs--line-height)      "
+                class="btn-accent leading-(--text-xs--line-height)"
                 disabled={!canSubmit()}
                 onClick={handleSubmit}
               >
@@ -324,14 +325,14 @@ export default function ImportContactsModal(props: { onClose: () => void }) {
           <div class="modal-footer justify-end">
             <button
               type="button"
-              class="btn-cancel   leading-(--text-xs--line-height)   "
+              class="btn-cancel leading-(--text-xs--line-height)"
               onClick={startOver}
             >
               Import more
             </button>
             <button
               type="button"
-              class="btn-accent   leading-(--text-xs--line-height)   "
+              class="btn-accent leading-(--text-xs--line-height)"
               onClick={props.onClose}
             >
               Done

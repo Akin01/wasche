@@ -66,7 +66,7 @@ const displayPhone = (c: Contact) => {
 const MENU_CLASS =
   'absolute left-0 top-full mt-1.5 bg-card border border-border-light rounded-xl shadow-dropdown p-1.5 z-50 w-64 max-w-[calc(100vw-3rem)] max-h-72 overflow-y-auto animate-popover';
 const MENU_ITEM_CLASS =
-  'w-full px-2.5 py-2 text-xs font-normal rounded-lg      bg-transparent hover:bg-surface focus-visible:bg-surface outline-none border-none text-left';
+  'w-full px-2.5 py-2 text-xs font-normal rounded-lg bg-transparent hover:bg-surface focus-visible:bg-surface outline-none border-none text-left';
 const ROW_CHECKBOX_CONTROL =
   'w-4 h-4 rounded border border-border-light bg-card flex items-center justify-center cursor-pointer';
 
@@ -250,11 +250,12 @@ export default function ContactsView() {
   const assignToNewGroup = () => {
     const name = newGroupName().trim();
     if (!name) return;
+    const ids = selectedIds();
     runBulk(async () => {
       const group = await createContactGroup(name);
       if (!group) return false;
       setNewGroupName('');
-      return addContactsToGroup(group.id, selectedIds());
+      return addContactsToGroup(group.id, ids);
     });
   };
 
@@ -307,7 +308,7 @@ export default function ContactsView() {
         <div class="flex items-center gap-2.5">
           <button
             type="button"
-            class="btn-secondary   leading-(--text-xs--line-height)      "
+            class="btn-secondary leading-(--text-xs--line-height)"
             onClick={() => syncContacts()}
             title="Pull address book names from linked accounts"
           >
@@ -316,7 +317,7 @@ export default function ContactsView() {
           </button>
           <button
             type="button"
-            class="btn-accent   leading-(--text-xs--line-height)      "
+            class="btn-accent leading-(--text-xs--line-height)"
             onClick={() => setActiveModal({ type: 'import_contacts' })}
           >
             <FileUp size={13} />
@@ -351,7 +352,7 @@ export default function ContactsView() {
               <button
                 ref={panel.railToggleRef}
                 type="button"
-                class="w-8 h-8 p-0 shrink-0 rounded-md   justify-center   bg-transparent hover:bg-surface-hover border-none  outline-none focus-visible:ring-2 focus-visible:ring-accent/70"
+                class="w-8 h-8 p-0 shrink-0 rounded-md justify-center bg-transparent hover:bg-surface-hover border-none outline-none focus-visible:ring-2 focus-visible:ring-accent/70"
                 aria-label="Expand groups panel"
                 aria-expanded="false"
                 aria-controls="contacts-group-panel"
@@ -460,7 +461,7 @@ export default function ContactsView() {
                         type="button"
                         aria-label="Show contacts from all devices"
                         title="All devices"
-                        class="w-5 h-5 p-0 rounded   justify-center   bg-transparent hover:bg-surface-hover border-none  outline-none focus-visible:ring-2 focus-visible:ring-accent/70"
+                        class="w-5 h-5 p-0 rounded justify-center bg-transparent hover:bg-surface-hover border-none outline-none focus-visible:ring-2 focus-visible:ring-accent/70"
                         onClick={() => handleAccountChange('all')}
                       >
                         <X size={11} />
@@ -485,7 +486,7 @@ export default function ContactsView() {
                     type="button"
                     aria-label="Clear selection"
                     title="Clear selection"
-                    class="w-8 h-8 p-0 -ml-2 rounded-lg   justify-center   bg-transparent hover:bg-surface-hover border-none  outline-none focus-visible:ring-2 focus-visible:ring-accent/70"
+                    class="w-8 h-8 p-0 -ml-2 rounded-lg justify-center bg-transparent hover:bg-surface-hover border-none outline-none focus-visible:ring-2 focus-visible:ring-accent/70"
                     onClick={() => setSelectedIds([])}
                   >
                     <X size={15} />
@@ -505,7 +506,7 @@ export default function ContactsView() {
                     aria-haspopup="menu"
                     aria-expanded={bulkMenu() === 'assign' ? 'true' : 'false'}
                     disabled={bulkBusy()}
-                    class="btn-accent h-8 px-3 text-xs      "
+                    class="btn-accent h-8 px-3 text-xs"
                     onClick={() => setBulkMenu(bulkMenu() === 'assign' ? null : 'assign')}
                   >
                     <Plus size={12} />
@@ -554,7 +555,7 @@ export default function ContactsView() {
                         />
                         <button
                           type="button"
-                          class="btn-accent h-7 px-2    "
+                          class="btn-accent h-7 px-2"
                           disabled={newGroupName().trim() === ''}
                           onClick={assignToNewGroup}
                         >
@@ -575,7 +576,7 @@ export default function ContactsView() {
                           aria-haspopup="menu"
                           aria-expanded={bulkMenu() === 'remove' ? 'true' : 'false'}
                           disabled={bulkBusy()}
-                          class="btn-secondary h-8 px-3 text-xs      "
+                          class="btn-secondary h-8 px-3 text-xs"
                           onClick={() => setBulkMenu(bulkMenu() === 'remove' ? null : 'remove')}
                         >
                           <UserMinus size={13} />
@@ -614,7 +615,7 @@ export default function ContactsView() {
                       aria-label={`Remove from ${g().name}`}
                       title={`Remove from ${g().name}`}
                       disabled={bulkBusy()}
-                      class="btn-secondary h-8 px-3 text-xs      "
+                      class="btn-secondary h-8 px-3 text-xs"
                       onClick={() => runBulk(() => removeContactsFromGroup(g().id, selectedIds()))}
                     >
                       <UserMinus size={13} />
@@ -637,7 +638,7 @@ export default function ContactsView() {
                   <button
                     type="button"
                     disabled={bulkBusy()}
-                    class="btn-danger h-8 px-3 text-xs       shrink-0"
+                    class="btn-danger h-8 px-3 text-xs shrink-0"
                     onClick={confirmDeleteSelected}
                   >
                     <Trash2 size={13} />
@@ -676,7 +677,7 @@ export default function ContactsView() {
                         border: '1px solid var(--color-border-light)',
                         background: 'var(--color-card)'
                       }}
-                      class="h-8 px-3  leading-(--text-xs--line-height)    justify-between     focus:outline-none  min-w-38.75"
+                      class="h-8 px-3 leading-(--text-xs--line-height) justify-between focus:outline-none min-w-38.75"
                       onClick={() => setAccountDropdownOpen(!accountDropdownOpen())}
                     >
                       <div class="flex items-center gap-2 truncate">
@@ -716,10 +717,10 @@ export default function ContactsView() {
                                 role="option"
                                 aria-selected={isSelected() ? 'true' : 'false'}
                                 class={[
-                                  'w-full px-2.5 py-2 text-xs font-normal rounded-lg    justify-between  border-none outline-none focus-visible:bg-surface',
+                                  'w-full px-2.5 py-2 text-xs font-normal rounded-lg justify-between border-none outline-none focus-visible:bg-surface',
                                   isSelected()
                                     ? 'bg-surface text-accent'
-                                    : 'bg-transparent  hover:bg-surface'
+                                    : 'bg-transparent hover:bg-surface'
                                 ]}
                                 onClick={() => {
                                   handleAccountChange(opt.value);
@@ -835,7 +836,7 @@ export default function ContactsView() {
                                       </p>
                                       <button
                                         type="button"
-                                        class="btn-secondary   leading-(--text-xs--line-height)   "
+                                        class="btn-secondary leading-(--text-xs--line-height)"
                                         onClick={() => handleGroupFilter(null)}
                                       >
                                         Show all contacts
@@ -850,7 +851,7 @@ export default function ContactsView() {
                               </p>
                               <button
                                 type="button"
-                                class="btn-secondary   leading-(--text-xs--line-height)   "
+                                class="btn-secondary leading-(--text-xs--line-height)"
                                 onClick={() => {
                                   setSelectedAccountForContacts('all');
                                   handleSearch('');
@@ -954,7 +955,7 @@ export default function ContactsView() {
                                       type="button"
                                       aria-label="Save name"
                                       style={{ border: 'none', background: 'transparent' }}
-                                      class="text-accent   p-1"
+                                      class="text-accent p-1"
                                       onClick={() => handleSaveEdit(key)}
                                     >
                                       <Check size={13} />
@@ -963,7 +964,7 @@ export default function ContactsView() {
                                       type="button"
                                       aria-label="Cancel editing"
                                       style={{ border: 'none', background: 'transparent' }}
-                                      class="   p-1"
+                                      class="p-1"
                                       onClick={() => setEditingJid(null)}
                                     >
                                       <X size={13} />
@@ -995,7 +996,7 @@ export default function ContactsView() {
                                             type="button"
                                             aria-current={current() ? 'true' : undefined}
                                             class={[
-                                              'h-4.5 px-1.5 gap-0 rounded-md text-[11px]    min-w-0 max-w-full outline-none focus-visible:ring-2 focus-visible:ring-accent/70',
+                                              'h-4.5 px-1.5 gap-0 rounded-md text-[11px] min-w-0 max-w-full outline-none focus-visible:ring-2 focus-visible:ring-accent/70',
                                               current() ? '' : ''
                                             ]}
                                             style={groupChipStyle(g)}

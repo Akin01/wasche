@@ -149,7 +149,7 @@ export default function MessageSearchResults(props: {
                     data-hit
                     aria-keyshortcuts="Control+Enter Meta+Enter"
                     title="Open the chat at this message (Ctrl or Cmd+click: in a new pane)"
-                    class="w-full h-auto flex items-start gap-2 px-2 py-1.5 rounded-lg border-none bg-transparent hover:bg-surface text-left whitespace-normal font-normal  outline-none focus-visible:ring-2 focus-visible:ring-accent/70"
+                    class="w-full h-auto flex items-start gap-2 px-2 py-1.5 rounded-lg border-none bg-transparent hover:bg-surface text-left whitespace-normal font-normal outline-none focus-visible:ring-2 focus-visible:ring-accent/70"
                     onClick={(e) => open(hit(), wantsSplit(e))}
                     onKeyDown={(e) => onKeyDown(e, hit())}
                   >
@@ -157,12 +157,20 @@ export default function MessageSearchResults(props: {
                       <ChatAvatar
                         chat={ref()}
                         size={24}
-                        fallback={(() => {
-                          const chat = listedChat(hit());
-                          if (chat) return <ChatIcon chat={chat} selected={false} />;
-                          const Icon = hit().chat_kind === 'group' ? Users : User;
-                          return <Icon size={13} class="text-text-muted" />;
-                        })()}
+                        fallback={
+                          <Show
+                            when={listedChat(hit())}
+                            fallback={
+                              hit().chat_kind === 'group' ? (
+                                <Users size={13} class="text-text-muted" />
+                              ) : (
+                                <User size={13} class="text-text-muted" />
+                              )
+                            }
+                          >
+                            {(chat) => <ChatIcon chat={chat()} selected={false} />}
+                          </Show>
+                        }
                       />
                     </span>
                     <span class="flex-1 min-w-0 flex flex-col gap-0.5">
@@ -211,7 +219,7 @@ export default function MessageSearchResults(props: {
       <Show when={hasMore() && loading() !== 'first'}>
         <button
           type="button"
-          class="btn-secondary mt-1 mx-2   leading-(--text-xs--line-height)    disabled:opacity-60 "
+          class="btn-secondary mt-1 mx-2 leading-(--text-xs--line-height) disabled:opacity-60"
           disabled={loading() === 'more'}
           onClick={() => search(props.query, props.kind, hits().length)}
         >

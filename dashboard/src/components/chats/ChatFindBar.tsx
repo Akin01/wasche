@@ -212,7 +212,7 @@ export default function ChatFindBar(props: {
             type="text"
             enterkeyhint="search"
             autocomplete="off"
-            spellcheck={false}
+            spellcheck="false"
             placeholder="Search messages"
             aria-label="Search in this chat"
             aria-controls={listId}
@@ -305,7 +305,7 @@ export default function ChatFindBar(props: {
                     data-hit
                     aria-current={current() === i() ? 'true' : undefined}
                     class={[
-                      'w-full h-auto flex flex-col items-stretch gap-0.5 px-3 py-1.5 rounded-none border-none text-left whitespace-normal font-normal  outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent/70',
+                      'w-full h-auto flex flex-col items-stretch gap-0.5 px-3 py-1.5 rounded-none border-none text-left whitespace-normal font-normal outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent/70',
                       current() === i()
                         ? 'bg-surface hover:bg-surface-hover'
                         : 'bg-transparent hover:bg-surface'
@@ -339,7 +339,7 @@ export default function ChatFindBar(props: {
             <div class="px-3 pb-2">
               <button
                 type="button"
-                class="btn-secondary   leading-(--text-xs--line-height)    disabled:opacity-60 "
+                class="btn-secondary leading-(--text-xs--line-height) disabled:opacity-60"
                 disabled={loading() !== null}
                 onClick={() => search(searched, loaded.length)}
               >

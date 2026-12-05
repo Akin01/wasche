@@ -149,8 +149,8 @@ function QuotedBlock(props: { m: ChatMessage; onJump: () => void }) {
     <button
       type="button"
       title="Go to the original message"
-      class="  pl-2 pr-2.5 py-[5px] rounded-md bg-surface hover:bg-surface-hover border-none w-full min-w-0 text-left  outline-none focus-visible:ring-2 focus-visible:ring-accent/70 "
-      onClick={props.onJump}
+      class="pl-2 pr-2.5 py-[5px] rounded-md bg-surface hover:bg-surface-hover border-none w-full min-w-0 text-left outline-none focus-visible:ring-2 focus-visible:ring-accent/70"
+      onClick={() => props.onJump()}
     >
       <span
         aria-hidden="true"
@@ -243,7 +243,7 @@ function VisualPreview(props: { m: ChatMessage; actions: RowActions }) {
         type="button"
         aria-label={label()}
         title={label()}
-        class="relative self-start max-w-full p-0 border-none bg-transparent rounded-lg  outline-none focus-visible:ring-2 focus-visible:ring-accent/70 hover:brightness-110 "
+        class="relative self-start max-w-full p-0 border-none bg-transparent rounded-lg outline-none focus-visible:ring-2 focus-visible:ring-accent/70 hover:brightness-110"
         onClick={() => props.actions.openMedia(m())}
       >
         {visual()}
@@ -636,7 +636,7 @@ function isoDay(ms: number): string {
 }
 
 const HISTORY_BTN =
-  'h-6 px-1.5 gap-1 border-none bg-transparent text-[11px] font-bold   rounded-md outline-none focus-visible:ring-2 focus-visible:ring-accent/70';
+  'h-6 px-1.5 gap-1 border-none bg-transparent text-[11px] font-bold rounded-md outline-none focus-visible:ring-2 focus-visible:ring-accent/70';
 
 /**
  * Stored history of the open chat, newest at the bottom. The pane holds a bounded window of it:
@@ -1128,7 +1128,7 @@ export default function ChatMessages(props: { session: ChatSession }) {
                               type="button"
                               title="Jump to a date"
                               aria-label={`${dayLabel(m().timestamp_ms)}. Jump to a date`}
-                              class="h-auto px-3 py-1 rounded-full bg-card border border-border text-[11px] leading-[14px] font-bold text-text-muted hover:text-text-main hover:border-border-light  outline-none focus-visible:ring-2 focus-visible:ring-accent/70"
+                              class="h-auto px-3 py-1 rounded-full bg-card border border-border text-[11px] leading-[14px] font-bold text-text-muted hover:text-text-main hover:border-border-light outline-none focus-visible:ring-2 focus-visible:ring-accent/70"
                               onClick={(e) => openDatePicker(m().timestamp_ms, e.currentTarget)}
                             >
                               {dayLabel(m().timestamp_ms)}
@@ -1155,7 +1155,7 @@ export default function ChatMessages(props: { session: ChatSession }) {
                                 aria-disabled={readBlocked() ? 'true' : undefined}
                                 class={[
                                   HISTORY_BTN,
-                                  'text-text-main hover:text-accent-hover aria-disabled:opacity-50  aria-disabled:hover:text-text-main'
+                                  'text-text-main hover:text-accent-hover aria-disabled:opacity-50 aria-disabled:hover:text-text-main'
                                 ]}
                                 onClick={() => !readBlocked() && markChatRead(chat())}
                               >
@@ -1224,7 +1224,7 @@ export default function ChatMessages(props: { session: ChatSession }) {
           type="button"
           aria-label={latestLabel()}
           title={latestLabel()}
-          class="absolute right-4 bottom-3 z-10 h-9 min-w-9 px-2.5 gap-1.5 justify-center rounded-full bg-card border border-border-light text-text-main text-xs font-bold shadow-lg hover:bg-surface-hover  outline-none focus-visible:ring-2 focus-visible:ring-accent/70"
+          class="absolute right-4 bottom-3 z-10 h-9 min-w-9 px-2.5 gap-1.5 justify-center rounded-full bg-card border border-border-light text-text-main text-xs font-bold shadow-lg hover:bg-surface-hover outline-none focus-visible:ring-2 focus-visible:ring-accent/70"
           onClick={jumpToLatest}
         >
           <Show when={newCount() > 0}>

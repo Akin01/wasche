@@ -128,7 +128,7 @@ export default function CampaignMacroCards(props: {
       <div class="flex items-center justify-between flex-wrap gap-4">
         <button
           style={{ border: '1px solid var(--color-border-light)', background: 'var(--color-card)' }}
-          class="h-8 px-3 leading-(--text-xs--line-height)         "
+          class="h-8 px-3 leading-(--text-xs--line-height)"
           onClick={() => switchView('campaigns')}
           title="Back to campaigns"
         >
@@ -139,7 +139,7 @@ export default function CampaignMacroCards(props: {
         <div class="flex items-center gap-2 flex-wrap">
           <Show when={props.campaign.status === 'pending' || props.campaign.status === 'draft'}>
             <button
-              class="h-8 px-3.5 leading-(--text-xs--line-height)          shadow-xs  active:scale-95"
+              class="h-8 px-3.5 leading-(--text-xs--line-height) shadow-xs active:scale-95"
               onClick={() => controlCampaign(props.campaign.id, 'resume')}
             >
               <Play size={13} />
@@ -149,7 +149,7 @@ export default function CampaignMacroCards(props: {
 
           <Show when={props.campaign.status === 'running'}>
             <button
-              class="h-8 px-3.5 leading-(--text-xs--line-height)              shadow-xs  active:scale-95"
+              class="h-8 px-3.5 leading-(--text-xs--line-height) shadow-xs active:scale-95"
               onClick={() => controlCampaign(props.campaign.id, 'pause')}
             >
               <Pause size={13} />
@@ -159,7 +159,7 @@ export default function CampaignMacroCards(props: {
 
           <Show when={props.campaign.status === 'paused'}>
             <button
-              class="h-8 px-3.5 leading-(--text-xs--line-height)          shadow-xs  active:scale-95"
+              class="h-8 px-3.5 leading-(--text-xs--line-height) shadow-xs active:scale-95"
               onClick={() => controlCampaign(props.campaign.id, 'resume')}
             >
               <Play size={13} />
@@ -169,7 +169,7 @@ export default function CampaignMacroCards(props: {
 
           <Show when={props.campaign.status === 'running' || props.campaign.status === 'paused'}>
             <button
-              class="h-8 px-3.5 leading-(--text-xs--line-height)             shadow-xs  active:scale-95"
+              class="h-8 px-3.5 leading-(--text-xs--line-height) shadow-xs active:scale-95"
               title="Abort the current run"
               onClick={() =>
                 setActiveModal({
@@ -187,7 +187,7 @@ export default function CampaignMacroCards(props: {
 
           <Show when={props.campaign.status === 'completed' || props.campaign.status === 'aborted'}>
             <button
-              class="h-8 px-3.5 leading-(--text-xs--line-height)             shadow-xs  active:scale-95"
+              class="h-8 px-3.5 leading-(--text-xs--line-height) shadow-xs active:scale-95"
               onClick={() => controlCampaign(props.campaign.id, 'rerun')}
             >
               <RotateCw size={13} />
@@ -197,7 +197,7 @@ export default function CampaignMacroCards(props: {
 
           <Show when={abortedCount() > 0 && props.campaign.status !== 'running'}>
             <button
-              class="h-8 px-3.5 leading-(--text-xs--line-height)             shadow-xs  active:scale-95"
+              class="h-8 px-3.5 leading-(--text-xs--line-height) shadow-xs active:scale-95"
               title="Resend all aborted messages in a new run"
               onClick={() => controlCampaign(props.campaign.id, 'resend_aborted')}
             >
@@ -208,7 +208,7 @@ export default function CampaignMacroCards(props: {
 
           <Show when={props.campaign.failed_count > 0}>
             <button
-              class="h-8 px-3.5 leading-(--text-xs--line-height)             shadow-xs  active:scale-95"
+              class="h-8 px-3.5 leading-(--text-xs--line-height) shadow-xs active:scale-95"
               title="Retry only failed recipients in a new run"
               onClick={() => controlCampaign(props.campaign.id, 'retry_failed')}
             >
@@ -218,7 +218,7 @@ export default function CampaignMacroCards(props: {
           </Show>
 
           <button
-            class="h-8 px-3.5 leading-(--text-xs--line-height)              shadow-xs  active:scale-95"
+            class="h-8 px-3.5 leading-(--text-xs--line-height) shadow-xs active:scale-95"
             onClick={() =>
               setActiveModal({
                 type: 'confirm',
@@ -251,7 +251,7 @@ export default function CampaignMacroCards(props: {
           const isMulti = () => poolList().length > 1;
 
           return (
-            <div class="metric-card  max-sm:p-3 col-span-2 sm:col-span-1  flex-col  relative">
+            <div class="metric-card max-sm:p-3 col-span-2 sm:col-span-1 flex-col relative">
               <div class="flex items-center justify-between w-full mb-1">
                 <span class="text-[11px] font-semibold text-text-muted">
                   {isMulti() ? 'Sender pool' : 'Sender account'}
@@ -273,7 +273,7 @@ export default function CampaignMacroCards(props: {
                           '1px solid color-mix(in oklab, var(--color-accent) 30%, transparent)',
                         color: 'var(--color-accent)'
                       }}
-                      class="h-6 px-2.5           shadow-none"
+                      class="h-6 px-2.5 shadow-none"
                       title="Choose sender accounts"
                       onClick={() => setSenderDropdownOpen(!senderDropdownOpen())}
                     >
@@ -290,7 +290,7 @@ export default function CampaignMacroCards(props: {
                           <Show when={accounts().length > 1}>
                             <button
                               type="button"
-                              class="    "
+                              class=""
                               onClick={async () => {
                                 for (const acc of accounts()) {
                                   if (!poolList().includes(acc.account_id)) {
@@ -450,12 +450,15 @@ export default function CampaignMacroCards(props: {
                           </Show>
                         </div>
                         <span class="text-[11px] text-text-muted font-mono block mt-0.5 truncate">
-                          {(() => {
-                            const phone = accounts().find(
-                              (a) => a.account_id === props.campaign.account_id
-                            )?.phone_number;
-                            return phone ? <MaskedPhone value={`+${phone}`} /> : 'No phone number';
-                          })()}
+                          <Show
+                            when={
+                              accounts().find((a) => a.account_id === props.campaign.account_id)
+                                ?.phone_number
+                            }
+                            fallback="No phone number"
+                          >
+                            {(phone) => <MaskedPhone value={`+${phone()}`} />}
+                          </Show>
                         </span>
                       </div>
                     }
@@ -500,7 +503,7 @@ export default function CampaignMacroCards(props: {
                                 <Show when={poolList().length > 1}>
                                   <button
                                     type="button"
-                                    class="  p-0.5   "
+                                    class="p-0.5"
                                     title={`Remove '${acc}' from campaign`}
                                     onClick={() => removeCampaignSender(props.campaign.id, acc)}
                                   >
@@ -516,7 +519,7 @@ export default function CampaignMacroCards(props: {
                   </Show>
                 </div>
 
-                <div class="metric-icon-wrap max-sm:hidden  shrink-0">
+                <div class="metric-icon-wrap max-sm:hidden shrink-0">
                   <Show when={isMulti()} fallback={<Smartphone size={20} />}>
                     <Users size={20} />
                   </Show>
@@ -533,7 +536,7 @@ export default function CampaignMacroCards(props: {
                 ? `Run #${props.currentRun?.run_number} delivered`
                 : 'Total messages delivered'}
             </div>
-            <div class="metric-val leading-(--text-xl--line-height)  text-text-main flex items-baseline gap-1.5 max-sm:text-xl tabular-nums">
+            <div class="metric-val leading-(--text-xl--line-height) text-text-main flex items-baseline gap-1.5 max-sm:text-xl tabular-nums">
               <span>{currentRunDelivered()}</span>
               <span class="text-xs font-normal text-text-muted">sent</span>
             </div>
@@ -546,7 +549,7 @@ export default function CampaignMacroCards(props: {
               </span>
             </Show>
           </div>
-          <div class="metric-icon-wrap max-sm:hidden ">
+          <div class="metric-icon-wrap max-sm:hidden">
             <CheckCheck size={20} />
           </div>
         </div>
@@ -556,7 +559,7 @@ export default function CampaignMacroCards(props: {
             <div class="metric-label">
               {props.currentRun ? `Run #${props.currentRun?.run_number} failed` : 'Total failed'}
             </div>
-            <div class="metric-val leading-(--text-xl--line-height)  text-text-main flex items-baseline gap-1.5 max-sm:text-xl tabular-nums">
+            <div class="metric-val leading-(--text-xl--line-height) text-text-main flex items-baseline gap-1.5 max-sm:text-xl tabular-nums">
               <span>{currentRunFails()}</span>
               <span class="text-xs font-normal text-text-muted">failed</span>
             </div>
@@ -567,7 +570,7 @@ export default function CampaignMacroCards(props: {
         </div>
 
         {/* 4. Delay between messages card */}
-        <div class="metric-card  max-sm:p-3 col-span-2 sm:col-span-1  flex-col ">
+        <div class="metric-card max-sm:p-3 col-span-2 sm:col-span-1 flex-col">
           <div class="flex items-center justify-between w-full mb-1">
             <span class="text-[11px] font-semibold text-text-muted">Delay between messages</span>
             <button
@@ -580,7 +583,7 @@ export default function CampaignMacroCards(props: {
                 border: '1px solid color-mix(in oklab, var(--color-accent) 30%, transparent)',
                 color: 'var(--color-accent)'
               }}
-              class="h-6 px-2.5           shadow-none outline-none focus-visible:ring-2 focus-visible:ring-accent/70"
+              class="h-6 px-2.5 shadow-none outline-none focus-visible:ring-2 focus-visible:ring-accent/70"
               onClick={() => (editingDelay() ? closeDelay() : openDelay())}
               title="Edit the delay between messages"
             >
@@ -630,7 +633,7 @@ export default function CampaignMacroCards(props: {
                     <div class="flex justify-end gap-1.5 pt-2.5 -mx-3.5 px-3.5 border-t border-border-light">
                       <button
                         type="button"
-                        class="h-7 px-2.5 rounded-md text-xs font-medium border border-border-light bg-surface text-text-secondary hover:text-text-main hover:bg-surface-hover  outline-none focus-visible:ring-2 focus-visible:ring-accent/70"
+                        class="h-7 px-2.5 rounded-md text-xs font-medium border border-border-light bg-surface text-text-secondary hover:text-text-main hover:bg-surface-hover outline-none focus-visible:ring-2 focus-visible:ring-accent/70"
                         onClick={closeDelay}
                       >
                         Cancel
@@ -638,7 +641,7 @@ export default function CampaignMacroCards(props: {
                       <button
                         type="submit"
                         disabled={!!delayError() || savingDelay()}
-                        class="h-7 px-2.5 rounded-md text-xs font-semibold    border border-accent bg-accent text-bg hover:bg-accent-light  disabled:opacity-50  outline-none focus-visible:ring-2 focus-visible:ring-white/70"
+                        class="h-7 px-2.5 rounded-md text-xs font-semibold border border-accent bg-accent text-bg hover:bg-accent-light disabled:opacity-50 outline-none focus-visible:ring-2 focus-visible:ring-white/70"
                       >
                         <Check size={12} stroke-width={2.5} />
                         {savingDelay() ? 'Saving…' : 'Save'}
@@ -652,13 +655,13 @@ export default function CampaignMacroCards(props: {
 
           <div class="flex items-center justify-between w-full gap-3">
             <div class="min-w-0 flex-1">
-              <div class="metric-val leading-(--text-xl--line-height)  text-text-main max-sm:text-xl tabular-nums">
+              <div class="metric-val leading-(--text-xl--line-height) text-text-main max-sm:text-xl tabular-nums">
                 {props.campaign.min_delay_secs}s &ndash; {props.campaign.max_delay_secs}s
               </div>
               <span class="text-[11px] text-text-muted block mt-0.5">Random delay per message</span>
             </div>
 
-            <div class="metric-icon-wrap max-sm:hidden  shrink-0">
+            <div class="metric-icon-wrap max-sm:hidden shrink-0">
               <Clock size={20} />
             </div>
           </div>

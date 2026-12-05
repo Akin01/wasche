@@ -46,7 +46,7 @@ export default function Header() {
       <div class="flex items-center gap-3.5 min-w-0">
         <button
           style={{ border: '1px solid var(--color-border-light)', background: 'var(--color-card)' }}
-          class="w-8 h-8       justify-center p-0   shrink-0"
+          class="w-8 h-8 justify-center p-0 shrink-0"
           onClick={handleToggleSidebar}
           title="Toggle sidebar"
         >
@@ -79,7 +79,7 @@ export default function Header() {
                   'font-size': '14px',
                   'font-weight': '400'
                 }}
-                class="max-sm:hidden leading-(--text-sm--line-height)     "
+                class="max-sm:hidden leading-(--text-sm--line-height)"
                 onClick={() => switchView('campaigns')}
               >
                 Campaigns

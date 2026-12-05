@@ -20,14 +20,14 @@ export default function ConfirmModal(props: {
       <div class="modal-footer justify-end">
         <button
           type="button"
-          class="btn-cancel   leading-(--text-xs--line-height)   "
-          onClick={props.onClose}
+          class="btn-cancel leading-(--text-xs--line-height)"
+          onClick={() => props.onClose()}
         >
           Cancel
         </button>
         <button
           type="button"
-          class="btn-danger   leading-(--text-xs--line-height)      "
+          class="btn-danger leading-(--text-xs--line-height)"
           onClick={async () => {
             await props.onConfirm();
             props.onClose();

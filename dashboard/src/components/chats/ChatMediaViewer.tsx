@@ -72,7 +72,7 @@ export default function ChatMediaViewer(props: {
               </Show>
               <Dialog.CloseButton
                 aria-label="Close preview"
-                class="focus-ring w-9 h-9 shrink-0    justify-center      border-none bg-transparent p-0"
+                class="focus-ring w-9 h-9 shrink-0 justify-center border-none bg-transparent p-0"
               >
                 <X size={20} />
               </Dialog.CloseButton>

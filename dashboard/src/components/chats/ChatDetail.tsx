@@ -161,7 +161,8 @@ export default function ChatDetail(props: {
     const at = chatPanes().findIndex((p) => p.id === props.pane.id);
     // Moving the pane in the DOM can drop focus; put it back where it was.
     const active = document.activeElement as HTMLElement | null;
-    animatePaneMove(() => moveChatPane(props.pane.id, at + (e.key === 'ArrowLeft' ? -1 : 1)));
+    const id = props.pane.id;
+    animatePaneMove(() => moveChatPane(id, at + (e.key === 'ArrowLeft' ? -1 : 1)));
     requestAnimationFrame(() => {
       if (active && document.activeElement !== active) active.focus({ preventScroll: true });
     });
@@ -539,7 +540,7 @@ export default function ChatDetail(props: {
             </span>
             <button
               type="button"
-              class="btn-secondary h-7 px-2.5 text-xs   shrink-0  disabled:opacity-50"
+              class="btn-secondary h-7 px-2.5 text-xs shrink-0 disabled:opacity-50"
               disabled={loading() || (!!detail() && !connected())}
               onClick={() => session().fetchDetail(!!detail())}
             >

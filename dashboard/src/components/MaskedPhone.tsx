@@ -1,7 +1,10 @@
-import { createMemo, createSignal, For, onSettled, Show } from 'solid-js';
+import { createMemo, createSignal, createStore, For, onSettled, Show } from 'solid-js';
 
-/** Numbers the operator chose to reveal this session, keyed by their digits. */
-const [revealed, setRevealed] = createSignal<ReadonlySet<string>>(new Set());
+/**
+ * Numbers the operator chose to reveal this session, keyed by their digits. A store, so revealing
+ * one number re-runs only the masks showing those digits, not every mask on the page.
+ */
+const [revealed, setRevealed] = createStore<Record<string, boolean>>({});
 
 const digitsOf = (value: string) => value.replace(/\D/g, '');
 
@@ -81,7 +84,7 @@ export function maskPhone(value: string): string {
 
 /** The number as plain text: revealed if it was revealed anywhere, masked otherwise. */
 export function phoneText(value: string): string {
-  return revealed().has(digitsOf(value)) ? value : maskPhone(value);
+  return revealed[digitsOf(value)] ? value : maskPhone(value);
 }
 
 /**
@@ -90,7 +93,7 @@ export function phoneText(value: string): string {
  */
 export function MaskedPhone(props: { value: string }) {
   const key = () => digitsOf(props.value);
-  const shown = () => revealed().has(key());
+  const shown = createMemo(() => !!revealed[key()]);
   const seed = createMemo(() => seedOf(key()));
   /** Each character with its digit position, or -1 for characters that are never masked. */
   const chars = createMemo(() => {
@@ -138,13 +141,12 @@ export function MaskedPhone(props: { value: string }) {
   const toggle = (e: MouseEvent) => {
     // Rows around the number select, open or check things on click.
     e.stopPropagation();
-    const next = new Set(revealed());
-    if (shown()) next.delete(key());
-    else {
-      next.add(key());
-      decode();
-    }
-    setRevealed(next);
+    const digits = key();
+    const next = !shown();
+    if (next) decode();
+    setRevealed((r) => {
+      r[digits] = next;
+    });
   };
 
   const showDigit = (digit: number) => {

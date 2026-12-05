@@ -397,7 +397,7 @@ export default function CampaignRunLogsTab(props: {
                 aria-haspopup="listbox"
                 aria-expanded={runDropdownOpen() ? 'true' : 'false'}
                 aria-labelledby="run-picker-label run-picker-value"
-                class="h-8 px-3 rounded-lg bg-surface border border-border-light text-xs font-medium text-text-main     hover:border-accent  outline-none focus-visible:ring-2 focus-visible:ring-accent/70"
+                class="h-8 px-3 rounded-lg bg-surface border border-border-light text-xs font-medium text-text-main hover:border-accent outline-none focus-visible:ring-2 focus-visible:ring-accent/70"
                 onClick={() => setRunDropdownOpen(!runDropdownOpen())}
               >
                 <span class={['w-2 h-2 rounded-full', runTone(currentRun()?.status).dot]} />
@@ -427,7 +427,7 @@ export default function CampaignRunLogsTab(props: {
                         role="option"
                         aria-selected={r.id === currentRun()?.id ? 'true' : 'false'}
                         class={[
-                          'w-full h-auto px-3 py-2 text-xs rounded-lg border-none    justify-between   outline-none focus-visible:ring-2 focus-visible:ring-accent/70',
+                          'w-full h-auto px-3 py-2 text-xs rounded-lg border-none justify-between outline-none focus-visible:ring-2 focus-visible:ring-accent/70',
                           r.id === currentRun()?.id
                             ? 'bg-surface text-accent font-semibold'
                             : 'bg-transparent text-text-main hover:bg-surface font-normal'
@@ -481,7 +481,7 @@ export default function CampaignRunLogsTab(props: {
                 fallback={
                   <button
                     type="button"
-                    class="btn-accent   leading-(--text-xs--line-height)        shadow-md hover:scale-[1.02]"
+                    class="btn-accent leading-(--text-xs--line-height) shadow-md hover:scale-[1.02]"
                     onClick={() =>
                       setActiveModal({ type: 'add_contacts', campaignId: props.campaignId })
                     }
@@ -493,7 +493,7 @@ export default function CampaignRunLogsTab(props: {
               >
                 <button
                   type="button"
-                  class="btn-accent   leading-(--text-xs--line-height)        shadow-md hover:scale-[1.02]"
+                  class="btn-accent leading-(--text-xs--line-height) shadow-md hover:scale-[1.02]"
                   onClick={() => controlCampaign(props.campaignId, 'resume')}
                 >
                   <Play size={14} />
@@ -624,9 +624,9 @@ export default function CampaignRunLogsTab(props: {
                         <span class="text-text-main tabular-nums font-bold">{pct()}%</span>
                       </div>
                       <Progress value={pct()} class="w-full">
-                        <Progress.Track class="mini-progress-bar     border border-border-light">
+                        <Progress.Track class="mini-progress-bar border border-border-light">
                           <Progress.Fill
-                            class="mini-progress-fill    transition-all"
+                            class="mini-progress-fill transition-all"
                             style={{ width: `${pct()}%` }}
                           />
                         </Progress.Track>
@@ -727,7 +727,7 @@ export default function CampaignRunLogsTab(props: {
                           fallback={
                             <button
                               type="button"
-                              class="btn-accent   leading-(--text-xs--line-height)        shadow-xs"
+                              class="btn-accent leading-(--text-xs--line-height) shadow-xs"
                               onClick={() =>
                                 setActiveModal({
                                   type: 'add_contacts',
@@ -742,7 +742,7 @@ export default function CampaignRunLogsTab(props: {
                         >
                           <button
                             type="button"
-                            class="btn-accent   leading-(--text-xs--line-height)        shadow-xs"
+                            class="btn-accent leading-(--text-xs--line-height) shadow-xs"
                             onClick={() => controlCampaign(props.campaignId, 'resume')}
                           >
                             <Play size={13} />
@@ -776,7 +776,7 @@ export default function CampaignRunLogsTab(props: {
                       <tbody>
                         <Show when={filteredRunRows().length === 0}>
                           <tr>
-                            <td colspan="8" class="text-center  text-text-muted text-xs">
+                            <td colspan="8" class="text-center text-text-muted text-xs">
                               <Show
                                 when={logSearchQuery() || logStatusFilter() !== 'all'}
                                 fallback="No delivery logs recorded for this run."
@@ -785,7 +785,7 @@ export default function CampaignRunLogsTab(props: {
                                   <span>No recipients match your search or filter.</span>
                                   <button
                                     type="button"
-                                    class="btn-accent h-7 px-3 text-[11px]      "
+                                    class="btn-accent h-7 px-3 text-[11px]"
                                     onClick={() => {
                                       setLogSearchQuery('');
                                       setLogStatusFilter('all');
@@ -892,7 +892,7 @@ export default function CampaignRunLogsTab(props: {
                                   <Show when={isResendable(row.status)}>
                                     <button
                                       type="button"
-                                      class="h-7 px-2.5 text-xs       bg-card border border-border-light hover:border-accent text-accent  ml-auto outline-none focus-visible:ring-2 focus-visible:ring-accent/70"
+                                      class="h-7 px-2.5 text-xs bg-card border border-border-light hover:border-accent text-accent ml-auto outline-none focus-visible:ring-2 focus-visible:ring-accent/70"
                                       aria-label={`Resend to ${row.name || 'this recipient'}`}
                                       title="Resend this message"
                                       onClick={() =>

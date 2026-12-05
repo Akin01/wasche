@@ -72,7 +72,7 @@ export default function GroupChatInfo(props: {
                 {(p) => (
                   <button
                     type="button"
-                    class="h-6 max-w-full px-2 gap-1.5 rounded-md border-none bg-info-dim text-info text-[11px] font-bold   hover:underline disabled:no-underline   outline-none focus-visible:ring-2 focus-visible:ring-accent/70"
+                    class="h-6 max-w-full px-2 gap-1.5 rounded-md border-none bg-info-dim text-info text-[11px] font-bold hover:underline disabled:no-underline outline-none focus-visible:ring-2 focus-visible:ring-accent/70"
                     disabled={!p().listed}
                     title={p().listed ? 'Open the community in this pane' : undefined}
                     onClick={props.onOpenParent}

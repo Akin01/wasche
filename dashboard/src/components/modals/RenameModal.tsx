@@ -1,4 +1,4 @@
-import { createSignal } from 'solid-js';
+import { createSignal, untrack } from 'solid-js';
 import { renameCampaign, renameAccount, updateContactName } from '../store';
 
 export default function RenameModal(props: {
@@ -7,7 +7,8 @@ export default function RenameModal(props: {
   initialName: string;
   onClose: () => void;
 }) {
-  const [renameInput, setRenameInput] = createSignal(props.initialName);
+  // Seeded once from the name being renamed; the field is the user's from then on.
+  const [renameInput, setRenameInput] = createSignal(untrack(() => props.initialName));
 
   const handleSave = () => {
     const val = renameInput().trim();
@@ -42,14 +43,14 @@ export default function RenameModal(props: {
       <div class="modal-footer justify-end">
         <button
           type="button"
-          class="btn-cancel   leading-(--text-xs--line-height)   "
-          onClick={props.onClose}
+          class="btn-cancel leading-(--text-xs--line-height)"
+          onClick={() => props.onClose()}
         >
           Cancel
         </button>
         <button
           type="button"
-          class="btn-accent   leading-(--text-xs--line-height)   "
+          class="btn-accent leading-(--text-xs--line-height)"
           disabled={!renameInput().trim()}
           onClick={handleSave}
         >

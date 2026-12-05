@@ -1,4 +1,4 @@
-import { createSignal, onSettled, Show, For } from 'solid-js';
+import { createSignal, onSettled, Show, For, untrack } from 'solid-js';
 import { showToast, setActiveModal, saveEditedPhoto, activeModal } from '../store';
 import {
   Paintbrush,
@@ -577,7 +577,7 @@ export default function PhotoStudioModal(props: {
             aria-pressed={activeColor() === c.value ? 'true' : 'false'}
             title={c.name}
             class={[
-              'w-6 h-6 p-0 rounded-full border border-black/30   outline-none focus-visible:ring-2 focus-visible:ring-accent/70',
+              'w-6 h-6 p-0 rounded-full border border-black/30 outline-none focus-visible:ring-2 focus-visible:ring-accent/70',
               activeColor() === c.value
                 ? 'ring-2 ring-white ring-offset-2 ring-offset-panel'
                 : 'hover:scale-110'
@@ -630,7 +630,7 @@ export default function PhotoStudioModal(props: {
             aria-pressed={photoPreserveHd() ? 'true' : 'false'}
             disabled={!canHd()}
             class={[
-              'h-8 px-2.5 rounded-lg text-[11px] font-bold     border  outline-none focus-visible:ring-2 focus-visible:ring-accent/70 disabled:opacity-40 ',
+              'h-8 px-2.5 rounded-lg text-[11px] font-bold border outline-none focus-visible:ring-2 focus-visible:ring-accent/70 disabled:opacity-40',
               toggleState(photoPreserveHd())
             ]}
             title={
@@ -745,7 +745,7 @@ export default function PhotoStudioModal(props: {
                   <>
                     <button
                       type="button"
-                      class="btn-ghost hover:border-danger/40"
+                      class="btn-ghost hover:text-danger hover:border-danger/40"
                       onClick={() => deleteSticker(s().id)}
                     >
                       <Trash2 size={13} />
@@ -880,7 +880,8 @@ export default function PhotoStudioModal(props: {
                 // replacing it, so a drag keeps its pointer capture.
                 <For each={stickers()} keyed={(st) => st.id}>
                   {(s) => {
-                    const id = s().id;
+                    // Rows are keyed by id, so a row's id never changes: read it once.
+                    const id = untrack(() => s().id);
                     const selected = () => editable() && selectedId() === id;
                     return (
                       <div
@@ -920,7 +921,7 @@ export default function PhotoStudioModal(props: {
                             type="button"
                             aria-label="Delete this text"
                             title="Delete"
-                            class="absolute -top-2.5 -right-2.5 w-5 h-5 p-0 rounded-full   justify-center border-none bg-danger text-white  shadow"
+                            class="absolute -top-2.5 -right-2.5 w-5 h-5 p-0 rounded-full justify-center border-none bg-danger text-white shadow"
                             onPointerDown={(e) => e.stopPropagation()}
                             onClick={(e) => {
                               e.stopPropagation();
@@ -1064,14 +1065,14 @@ export default function PhotoStudioModal(props: {
         <div class="flex items-center gap-2.5">
           <button
             type="button"
-            class="btn-cancel   leading-(--text-xs--line-height)   "
-            onClick={props.onClose}
+            class="btn-cancel leading-(--text-xs--line-height)"
+            onClick={() => props.onClose()}
           >
             Cancel
           </button>
           <button
             type="button"
-            class="btn-accent   leading-(--text-xs--line-height)       shadow-sm "
+            class="btn-accent leading-(--text-xs--line-height) shadow-sm"
             disabled={isSavingPhoto()}
             onClick={async () => {
               const canvas = photoCanvasRef();

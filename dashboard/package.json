@@ -22,6 +22,7 @@
     "@solidjs/compiler-win32-x64-msvc": "2.0.3",
     "@solidjs/vite-plugin": "3.0.1",
     "@tailwindcss/vite": "^4.3.3",
+    "eslint-plugin-solid": "0.20.1",
     "oxfmt": "^0.76.0",
     "oxlint": "^1.91.0",
     "tailwindcss": "^4.3.3",

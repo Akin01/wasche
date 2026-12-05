@@ -62,15 +62,15 @@ function MenuItems(props: {
 }) {
   // Read through functions: a delete or edit can arrive while the menu is open.
   const m = () => props.m;
-  const a = props.actions;
-  const offline = () => `${a.accountId} is offline`;
+  const a = () => props.actions;
+  const offline = () => `${a().accountId} is offline`;
   const text = () => (!m().deleted && m().body ? m().body : null);
   const editable = () =>
     m().from_me &&
     !m().deleted &&
     !!EDITABLE[m().kind] &&
     Date.now() - m().timestamp_ms < EDIT_WINDOW_MS &&
-    (a.blocked === null || a.blocked === 'offline');
+    (a().blocked === null || a().blocked === 'offline');
 
   const copy = () => {
     navigator.clipboard.writeText(text() ?? '').then(
@@ -90,15 +90,19 @@ function MenuItems(props: {
       <Show when={editable()}>
         <DropdownMenu.Item
           class="menu-item min-h-8 py-1.5"
-          disabled={!a.connected}
-          onSelect={() => props.afterClose(() => a.startEdit(m()), false)}
+          disabled={!a().connected}
+          onSelect={() => {
+            const msg = m();
+            const actions = a();
+            props.afterClose(() => actions.startEdit(msg), false);
+          }}
         >
-          <Pencil size={14} class={['shrink-0', { 'opacity-40': !a.connected }]} />
+          <Pencil size={14} class={['shrink-0', { 'opacity-40': !a().connected }]} />
           <span class="flex flex-col">
-            <DropdownMenu.ItemLabel class={{ 'opacity-40': !a.connected }}>
+            <DropdownMenu.ItemLabel class={{ 'opacity-40': !a().connected }}>
               Edit
             </DropdownMenu.ItemLabel>
-            <Show when={!a.connected}>
+            <Show when={!a().connected}>
               <DropdownMenu.ItemDescription class="text-[11px] text-text-muted">
                 {offline()}
               </DropdownMenu.ItemDescription>
@@ -108,16 +112,16 @@ function MenuItems(props: {
       </Show>
       <DropdownMenu.Item
         class="menu-item min-h-8 py-1.5"
-        disabled={!a.connected}
+        disabled={!a().connected}
         // The popover takes focus as it opens, so the menu does not hand it to the chevron.
         onSelect={() => props.afterClose(props.askDelete, false)}
       >
-        <Trash2 size={14} class={['shrink-0 text-danger', { 'opacity-40': !a.connected }]} />
+        <Trash2 size={14} class={['shrink-0 text-danger', { 'opacity-40': !a().connected }]} />
         <span class="flex flex-col">
-          <DropdownMenu.ItemLabel class={{ 'opacity-40': !a.connected }}>
+          <DropdownMenu.ItemLabel class={{ 'opacity-40': !a().connected }}>
             Delete
           </DropdownMenu.ItemLabel>
-          <Show when={!a.connected}>
+          <Show when={!a().connected}>
             <DropdownMenu.ItemDescription class="text-[11px] text-text-muted">
               {offline()}
             </DropdownMenu.ItemDescription>
@@ -142,11 +146,11 @@ function DeleteChoices(props: {
   cancelRef: (el: HTMLButtonElement) => void;
 }) {
   const m = () => props.m;
-  const a = props.actions;
+  const a = () => props.actions;
   const own = () => m().from_me && !m().deleted;
   // WhatsApp gives admins the same window as senders.
   const recent = () => Date.now() - m().timestamp_ms < DELETE_FOR_EVERYONE_MS;
-  const canEveryone = () => own() || (a.group && a.admin && !m().from_me);
+  const canEveryone = () => own() || (a().group && a().admin && !m().from_me);
   const everyone = () => !m().deleted && canEveryone() && recent();
   return (
     <>

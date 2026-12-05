@@ -28,8 +28,8 @@ export default function PanelResizeHandle(props: {
         'group/handle relative w-4 shrink-0 self-stretch justify-center cursor-col-resize outline-none touch-none',
         props.class
       ]}
-      onPointerDown={props.panel.startResize}
-      onKeyDown={props.panel.onResizeKey}
+      onPointerDown={(e) => props.panel.startResize(e)}
+      onKeyDown={(e) => props.panel.onResizeKey(e)}
     >
       <span
         aria-hidden="true"

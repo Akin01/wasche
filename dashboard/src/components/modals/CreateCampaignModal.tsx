@@ -153,9 +153,9 @@ export default function CreateCampaignModal(props: {
             background: 'var(--color-panel)'
           }}
           class={[
-            'w-full min-h-[42px] px-3.5 py-2  leading-(--text-xs--line-height)    justify-between    focus:outline-none ',
+            'w-full min-h-[42px] px-3.5 py-2 leading-(--text-xs--line-height) justify-between focus:outline-none',
             {
-              ' shadow-[0_0_0_2px_color-mix(in_oklab,var(--color-accent)_15%,transparent)]':
+              'shadow-[0_0_0_2px_color-mix(in_oklab,var(--color-accent)_15%,transparent)]':
                 campAccountDropdownOpen()
             }
           ]}
@@ -213,7 +213,7 @@ export default function CreateCampaignModal(props: {
               <div class="flex items-center gap-1.5">
                 <button
                   type="button"
-                  class="px-2 py-0.5              "
+                  class="px-2 py-0.5"
                   onClick={() => setCampAccounts(accounts().map((a) => a.account_id))}
                 >
                   <Check size={10} stroke-width={2.5} />
@@ -221,7 +221,7 @@ export default function CreateCampaignModal(props: {
                 </button>
                 <button
                   type="button"
-                  class="px-2 py-0.5           "
+                  class="px-2 py-0.5"
                   onClick={() => {
                     const active =
                       accounts().find((a) => a.is_active)?.account_id || accounts()[0]?.account_id;
@@ -404,7 +404,7 @@ export default function CreateCampaignModal(props: {
                 <div class="flex items-center gap-1.5">
                   <button
                     type="button"
-                    class="px-2.5 py-1  leading-(--text-xs--line-height)           shadow-xs  active:scale-95"
+                    class="px-2.5 py-1 leading-(--text-xs--line-height) shadow-xs active:scale-95"
                     onClick={() => campFileInputMediaRef?.click()}
                     title="Attach photos and videos to send as inline media"
                   >
@@ -413,7 +413,7 @@ export default function CreateCampaignModal(props: {
                   </button>
                   <button
                     type="button"
-                    class="px-2.5 py-1  leading-(--text-xs--line-height)           shadow-xs  active:scale-95"
+                    class="px-2.5 py-1 leading-(--text-xs--line-height) shadow-xs active:scale-95"
                     onClick={() => campFileInputDocRef?.click()}
                     title="Attach any document file (PDF, docx, etc.)"
                   >
@@ -422,7 +422,7 @@ export default function CreateCampaignModal(props: {
                   </button>
                   <button
                     type="button"
-                    class="px-2.5 py-1  leading-(--text-xs--line-height)              active:scale-95"
+                    class="px-2.5 py-1 leading-(--text-xs--line-height) active:scale-95"
                     onClick={() => setCampAttachmentsList([])}
                     title="Remove all attached files"
                   >
@@ -492,7 +492,12 @@ export default function CreateCampaignModal(props: {
                               {/* Delivery Mode Toggle Pill */}
                               <button
                                 type="button"
-                                class={['px-2 py-0.5         ', isDocMode() ? '   ' : '   ']}
+                                class={[
+                                  'px-2 py-0.5 rounded-full text-[11px] font-semibold flex items-center gap-1 transition-colors cursor-pointer border',
+                                  isDocMode()
+                                    ? 'bg-info/15 text-info border-info/40 hover:bg-info/30'
+                                    : 'bg-accent/15 text-accent border-accent/40 hover:bg-accent/30'
+                                ]}
                                 title={
                                   isDocMode()
                                     ? 'Sent as a document in original quality, up to 100 MB. Switch to media.'
@@ -525,7 +530,7 @@ export default function CreateCampaignModal(props: {
                           <Show when={isImg()}>
                             <button
                               type="button"
-                              class="h-7 px-2.5           leading-(--text-xs--line-height)   shadow-xs  active:scale-95"
+                              class="h-7 px-2.5 leading-(--text-xs--line-height) shadow-xs active:scale-95"
                               title="Edit photo"
                               onClick={() => {
                                 setActiveModal({
@@ -540,8 +545,9 @@ export default function CreateCampaignModal(props: {
                                       editedDataUrl,
                                       thumbnailB64
                                     );
+                                    const at = idx();
                                     setCampAttachmentsList((prev) =>
-                                      prev.map((item, i) => (i === idx() ? edited : item))
+                                      prev.map((item, i) => (i === at ? edited : item))
                                     );
                                     showToast('Photo updated', 'success');
                                     setActiveModal({
@@ -559,7 +565,7 @@ export default function CreateCampaignModal(props: {
                           <Show when={isVid()}>
                             <button
                               type="button"
-                              class="h-7 px-2.5           leading-(--text-xs--line-height)   shadow-xs  active:scale-95"
+                              class="h-7 px-2.5 leading-(--text-xs--line-height) shadow-xs active:scale-95"
                               title="Trim video"
                               onClick={() => {
                                 setActiveModal({
@@ -575,8 +581,9 @@ export default function CreateCampaignModal(props: {
                                   onTrim: async (selection) => {
                                     try {
                                       const trimmed = await trimStagedVideo(att, selection);
+                                      const at = idx();
                                       setCampAttachmentsList((prev) =>
-                                        prev.map((item, i) => (i === idx() ? trimmed : item))
+                                        prev.map((item, i) => (i === at ? trimmed : item))
                                       );
                                       showToast('Video trimmed', 'success');
                                       setActiveModal({
@@ -599,7 +606,7 @@ export default function CreateCampaignModal(props: {
                           </Show>
                           <button
                             type="button"
-                            class="w-7 h-7           justify-center p-0  "
+                            class="w-7 h-7 justify-center p-0"
                             title={`Remove ${att.fileName}`}
                             onClick={() => {
                               setCampAttachmentsList((prev) => prev.filter((_, i) => i !== idx()));
@@ -633,7 +640,7 @@ export default function CreateCampaignModal(props: {
                   border: '1px solid var(--color-border-light)',
                   background: 'var(--color-card)'
                 }}
-                class="h-7 px-2.5  leading-(--text-xs--line-height) font-mono          active:scale-95 shadow-xs"
+                class="h-7 px-2.5 leading-(--text-xs--line-height) font-mono active:scale-95 shadow-xs"
                 onClick={() =>
                   insertToken(
                     'createCampTemplateTextarea',
@@ -652,7 +659,7 @@ export default function CreateCampaignModal(props: {
                   border: '1px solid var(--color-border-light)',
                   background: 'var(--color-card)'
                 }}
-                class="h-7 px-2.5  leading-(--text-xs--line-height) font-mono          active:scale-95 shadow-xs"
+                class="h-7 px-2.5 leading-(--text-xs--line-height) font-mono active:scale-95 shadow-xs"
                 onClick={() =>
                   insertToken(
                     'createCampTemplateTextarea',
@@ -723,7 +730,7 @@ export default function CreateCampaignModal(props: {
                           <button
                             type="button"
                             style={{ border: 'none', background: 'transparent' }}
-                            class="w-7 h-7   justify-center leading-(--text-base--line-height)    p-0"
+                            class="w-7 h-7 justify-center leading-(--text-base--line-height) p-0"
                             onClick={() => {
                               insertToken(
                                 'createCampTemplateTextarea',
@@ -931,6 +938,7 @@ export default function CreateCampaignModal(props: {
                     <Show when={campTemplate().trim().length > 0}>
                       <div
                         class="leading-relaxed m-0 text-xs break-words"
+                        // eslint-disable-next-line solid/no-innerhtml -- formatWhatsAppText escapes &, < and > before adding its markup
                         innerHTML={formatWhatsAppText(campTemplate(), 'Budi', '+62 812-3456-7890')}
                       />
                     </Show>
@@ -984,13 +992,13 @@ export default function CreateCampaignModal(props: {
         </span>
         <div class="ml-auto flex items-center gap-2">
           <button
-            class="btn-cancel   leading-(--text-xs--line-height)    focus-ring"
-            onClick={props.onClose}
+            class="btn-cancel leading-(--text-xs--line-height) focus-ring"
+            onClick={() => props.onClose()}
           >
             Cancel
           </button>
           <button
-            class="btn-accent   leading-(--text-xs--line-height)       focus-ring"
+            class="btn-accent leading-(--text-xs--line-height) focus-ring"
             disabled={!!blocker()}
             onClick={async () => {
               const name = campName().trim();

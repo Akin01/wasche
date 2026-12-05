@@ -161,7 +161,7 @@ export default function DirectMessageModal(props: {
               background: 'var(--color-panel)',
               'justify-content': 'space-between'
             }}
-            class=" h-8 px-3  leading-(--text-xs--line-height)        focus:outline-none "
+            class="h-8 px-3 leading-(--text-xs--line-height) focus:outline-none"
           >
             <div class="flex items-center gap-2 min-w-0">
               <Smartphone size={14} class="text-accent shrink-0" />
@@ -245,7 +245,7 @@ export default function DirectMessageModal(props: {
                 <div class="flex items-center gap-1.5">
                   <button
                     type="button"
-                    class="px-2.5 py-1  leading-(--text-xs--line-height)           shadow-xs  active:scale-95"
+                    class="px-2.5 py-1 leading-(--text-xs--line-height) shadow-xs active:scale-95"
                     onClick={() => dmFileInputMediaRef?.click()}
                     title="Attach photos and videos to send as inline media"
                   >
@@ -254,7 +254,7 @@ export default function DirectMessageModal(props: {
                   </button>
                   <button
                     type="button"
-                    class="px-2.5 py-1  leading-(--text-xs--line-height)           shadow-xs  active:scale-95"
+                    class="px-2.5 py-1 leading-(--text-xs--line-height) shadow-xs active:scale-95"
                     onClick={() => dmFileInputDocRef?.click()}
                     title="Attach any document file (PDF, docx, etc.)"
                   >
@@ -263,7 +263,7 @@ export default function DirectMessageModal(props: {
                   </button>
                   <button
                     type="button"
-                    class="px-2.5 py-1  leading-(--text-xs--line-height)              active:scale-95"
+                    class="px-2.5 py-1 leading-(--text-xs--line-height) active:scale-95"
                     onClick={() => setDmAttachmentsList([])}
                     title="Remove all attached files"
                   >
@@ -333,7 +333,12 @@ export default function DirectMessageModal(props: {
                               {/* Delivery Mode Toggle Pill */}
                               <button
                                 type="button"
-                                class={['px-2 py-0.5         ', isDocMode() ? '   ' : '   ']}
+                                class={[
+                                  'px-2 py-0.5 rounded-full text-[11px] font-semibold flex items-center gap-1 transition-colors cursor-pointer border',
+                                  isDocMode()
+                                    ? 'bg-info/15 text-info border-info/40 hover:bg-info/30'
+                                    : 'bg-accent/15 text-accent border-accent/40 hover:bg-accent/30'
+                                ]}
                                 title={
                                   isDocMode()
                                     ? 'Sent as a document in original quality, up to 100 MB. Switch to media.'
@@ -366,7 +371,7 @@ export default function DirectMessageModal(props: {
                           <Show when={isImg()}>
                             <button
                               type="button"
-                              class="h-7 px-2.5           leading-(--text-xs--line-height)   shadow-xs  active:scale-95"
+                              class="h-7 px-2.5 leading-(--text-xs--line-height) shadow-xs active:scale-95"
                               title="Edit photo"
                               onClick={() => {
                                 setActiveModal({
@@ -381,8 +386,9 @@ export default function DirectMessageModal(props: {
                                       editedDataUrl,
                                       thumbnailB64
                                     );
+                                    const at = idx();
                                     setDmAttachmentsList((prev) =>
-                                      prev.map((item, i) => (i === idx() ? edited : item))
+                                      prev.map((item, i) => (i === at ? edited : item))
                                     );
                                     showToast('Photo updated', 'success');
                                     setActiveModal({
@@ -402,7 +408,7 @@ export default function DirectMessageModal(props: {
                           <Show when={isVid()}>
                             <button
                               type="button"
-                              class="h-7 px-2.5           leading-(--text-xs--line-height)   shadow-xs  active:scale-95"
+                              class="h-7 px-2.5 leading-(--text-xs--line-height) shadow-xs active:scale-95"
                               title="Trim video"
                               onClick={() => {
                                 setActiveModal({
@@ -415,8 +421,9 @@ export default function DirectMessageModal(props: {
                                   onTrim: async (selection) => {
                                     try {
                                       const trimmed = await trimStagedVideo(att, selection);
+                                      const at = idx();
                                       setDmAttachmentsList((prev) =>
-                                        prev.map((item, i) => (i === idx() ? trimmed : item))
+                                        prev.map((item, i) => (i === at ? trimmed : item))
                                       );
                                       showToast('Video trimmed', 'success');
                                     } catch (e) {
@@ -435,7 +442,7 @@ export default function DirectMessageModal(props: {
                           </Show>
                           <button
                             type="button"
-                            class="w-7 h-7           justify-center p-0  "
+                            class="w-7 h-7 justify-center p-0"
                             title={`Remove ${att.fileName}`}
                             onClick={() => {
                               setDmAttachmentsList((prev) => prev.filter((_, i) => i !== idx()));
@@ -517,7 +524,7 @@ export default function DirectMessageModal(props: {
                           <button
                             type="button"
                             style={{ border: 'none', background: 'transparent' }}
-                            class="w-7 h-7   justify-center leading-(--text-base--line-height)    p-0"
+                            class="w-7 h-7 justify-center leading-(--text-base--line-height) p-0"
                             onClick={() => {
                               insertToken('dmMessageTextarea', dmMessage, setDmMessage, em);
                               setDmEmojiOpen(false);
@@ -715,6 +722,7 @@ export default function DirectMessageModal(props: {
                     <Show when={dmMessage().trim().length > 0}>
                       <div
                         class="leading-relaxed m-0 text-xs break-words"
+                        // eslint-disable-next-line solid/no-innerhtml -- formatWhatsAppText escapes &, < and > before adding its markup
                         innerHTML={formatWhatsAppText(dmMessage())}
                       />
                     </Show>
@@ -740,15 +748,15 @@ export default function DirectMessageModal(props: {
         <button
           type="button"
           disabled={isSendingDm()}
-          class="btn-cancel   leading-(--text-xs--line-height)    disabled:opacity-50"
-          onClick={props.onClose}
+          class="btn-cancel leading-(--text-xs--line-height) disabled:opacity-50"
+          onClick={() => props.onClose()}
         >
           Cancel
         </button>
         <button
           type="button"
           disabled={isSendingDm()}
-          class="btn-accent   leading-(--text-xs--line-height)       shadow-sm active:scale-95   "
+          class="btn-accent leading-(--text-xs--line-height) shadow-sm active:scale-95"
           onClick={async () => {
             const jid = dmJid().trim();
             const acc = dmAccount();

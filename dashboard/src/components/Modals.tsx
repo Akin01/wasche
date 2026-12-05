@@ -130,7 +130,7 @@ export default function Modals() {
               <button
                 type="button"
                 aria-label="Close"
-                class="focus-ring w-8 h-8 shrink-0    justify-center       "
+                class="focus-ring w-8 h-8 shrink-0 justify-center"
                 onClick={handleClose}
               >
                 <X size={18} />

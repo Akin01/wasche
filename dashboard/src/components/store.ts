@@ -2312,11 +2312,14 @@ function createChatSession(ref: ChatRef, messageId?: string): ChatSession {
     if (connected !== loaded.connected) await fetchDetail();
   }
 
+  // One-shot first load when the session opens; these are plain calls, not tracked reads.
+  /* eslint-disable solid/reactivity -- first load runs once per session */
   fetchDetail();
   const listed = chatListEntry(ref);
   if (messageId) jumpToMessage(messageId);
   else if (listed && (listed.unread_count ?? 0) > 0) loadAtUnread(listed);
   else loadLatest();
+  /* eslint-enable solid/reactivity */
 
   return {
     ref,
@@ -2432,6 +2435,7 @@ if (typeof window !== 'undefined') {
     for (const r of Array.isArray(saved?.chats) ? saved.chats : []) {
       if (isChatRef(r) && !refs.some((x) => sameChat(x, r))) refs.push(r);
     }
+    // eslint-disable-next-line solid/reactivity -- restoring saved panes once at startup
     const panes = refs.slice(0, MAX_CHAT_PANES).map((r) => newPane(r));
     unverifiedSessions = new Set(panes.map((p) => p.session));
     const focused = Number.isInteger(saved?.focused) ? panes[saved.focused] : undefined;

@@ -1,4 +1,4 @@
-import { createSignal, For, Show } from 'solid-js';
+import { createSignal, For, Show, untrack } from 'solid-js';
 import Segmented from './Segmented';
 
 type Rgb = { r: number; g: number; b: number };
@@ -70,7 +70,8 @@ export default function ColorPicker(props: {
   onCancel: () => void;
   disabled?: boolean;
 }) {
-  const initial = hexToRgb(props.value) ?? { r: 83, g: 189, b: 235 };
+  // Seeded once: the picker edits its own copy until Save.
+  const initial = untrack(() => hexToRgb(props.value)) ?? { r: 83, g: 189, b: 235 };
   const [hsv, setHsv] = createSignal(rgbToHsv(initial));
   const [format, setFormat] = createSignal<Format>('hex');
   // Text being typed into a field; committed on Enter or blur when valid.
@@ -146,21 +147,30 @@ export default function ColorPicker(props: {
         label: 'H°',
         value: Math.round(h),
         max: 360,
-        set: (n: number) => setRgb(hslToRgb(n % 360, s, l))
+        set: (n: number) => {
+          const c = rgbToHsl(rgb());
+          setRgb(hslToRgb(n % 360, c.s, c.l));
+        }
       },
       {
         key: 's',
         label: 'S%',
         value: Math.round(s * 100),
         max: 100,
-        set: (n: number) => setRgb(hslToRgb(h, n / 100, l))
+        set: (n: number) => {
+          const c = rgbToHsl(rgb());
+          setRgb(hslToRgb(c.h, n / 100, c.l));
+        }
       },
       {
         key: 'l',
         label: 'L%',
         value: Math.round(l * 100),
         max: 100,
-        set: (n: number) => setRgb(hslToRgb(h, s, n / 100))
+        set: (n: number) => {
+          const c = rgbToHsl(rgb());
+          setRgb(hslToRgb(c.h, c.s, n / 100));
+        }
       }
     ];
   };
@@ -252,7 +262,7 @@ export default function ColorPicker(props: {
               class="input-field min-w-0 h-7 bg-bg rounded-md px-1.5 text-[11px] text-center font-mono tabular-nums"
               value={editing().hex ?? hex()}
               maxlength={7}
-              spellcheck={false}
+              spellcheck="false"
               onInput={(e) => setEditing({ ...editing(), hex: e.currentTarget.value })}
               onBlur={() =>
                 commit('hex', (t) => {
@@ -305,15 +315,15 @@ export default function ColorPicker(props: {
       <div class="flex items-center justify-end gap-1.5 pt-0.5">
         <button
           type="button"
-          class="h-7 px-2.5 rounded-md text-xs font-medium border border-border-light bg-surface text-text-secondary hover:text-text-main  outline-none focus-visible:ring-2 focus-visible:ring-accent/70"
-          onClick={props.onCancel}
+          class="h-7 px-2.5 rounded-md text-xs font-medium border border-border-light bg-surface text-text-secondary hover:text-text-main outline-none focus-visible:ring-2 focus-visible:ring-accent/70"
+          onClick={() => props.onCancel()}
         >
           Cancel
         </button>
         <button
           type="button"
           disabled={props.disabled}
-          class="h-7 px-3 rounded-md text-xs font-semibold border border-accent bg-accent text-bg hover:bg-accent-dark  disabled:opacity-40 outline-none focus-visible:ring-2 focus-visible:ring-white/70"
+          class="h-7 px-3 rounded-md text-xs font-semibold border border-accent bg-accent text-bg hover:bg-accent-dark disabled:opacity-40 outline-none focus-visible:ring-2 focus-visible:ring-white/70"
           onClick={() => props.onApply(hex())}
         >
           Apply {hex().toUpperCase()}

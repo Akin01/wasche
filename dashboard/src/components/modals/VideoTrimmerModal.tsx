@@ -416,7 +416,7 @@ export default function VideoTrimmerModal(props: {
           <div class="flex items-center gap-2">
             <button
               type="button"
-              class="w-8 h-8 p-0 rounded-full   justify-center border-none bg-accent text-bg hover:bg-accent-dark  outline-none focus-visible:ring-2 focus-visible:ring-white/70"
+              class="w-8 h-8 p-0 rounded-full justify-center border-none bg-accent text-bg hover:bg-accent-dark outline-none focus-visible:ring-2 focus-visible:ring-white/70"
               onClick={togglePlay}
               aria-label={videoPlaying() ? 'Pause' : 'Play selection'}
               title={videoPlaying() ? 'Pause' : 'Play the selection (loops)'}
@@ -431,7 +431,10 @@ export default function VideoTrimmerModal(props: {
             <button
               type="button"
               aria-pressed={videoMuted() ? 'false' : 'true'}
-              class={['btn-ghost h-8', { 'border-danger/40': videoMuted() }]}
+              class={[
+                'btn-ghost h-8',
+                { 'text-danger border-danger/40 bg-danger/10': videoMuted() }
+              ]}
               onClick={() => {
                 const v = videoRef();
                 if (!v) return;
@@ -508,7 +511,7 @@ export default function VideoTrimmerModal(props: {
               aria-pressed={videoPreserveHd() ? 'true' : 'false'}
               disabled={!canHd()}
               class={[
-                'h-8 px-2.5 rounded-lg text-[11px] font-bold     border  outline-none focus-visible:ring-2 focus-visible:ring-accent/70 disabled:opacity-40 ',
+                'h-8 px-2.5 rounded-lg text-[11px] font-bold border outline-none focus-visible:ring-2 focus-visible:ring-accent/70 disabled:opacity-40',
                 toggleState(videoPreserveHd())
               ]}
               onClick={() => setVideoPreserveHd(!videoPreserveHd())}
@@ -619,8 +622,8 @@ export default function VideoTrimmerModal(props: {
       <div class="flex items-center justify-end gap-2.5 pt-3 border-t border-border">
         <button
           type="button"
-          class="btn-cancel   leading-(--text-xs--line-height)   "
-          onClick={props.onClose}
+          class="btn-cancel leading-(--text-xs--line-height)"
+          onClick={() => props.onClose()}
         >
           Cancel
         </button>

@@ -148,7 +148,7 @@ export default function CampaignContactsTab(props: {
   };
 
   return (
-    <div class="card  p-0 overflow-hidden">
+    <div class="card p-0 overflow-hidden">
       {/* Toolbar: filters and actions, or the selection and its action while rows are selected.
           Side padding matches the table cells so both line up. */}
       <div
@@ -184,7 +184,7 @@ export default function CampaignContactsTab(props: {
               <div class="flex items-center gap-2 ml-auto max-sm:order-first max-sm:w-full">
                 <button
                   type="button"
-                  class="btn-secondary h-8 px-3 text-xs        max-sm:flex-1 max-sm:h-10"
+                  class="btn-secondary h-8 px-3 text-xs max-sm:flex-1 max-sm:h-10"
                   onClick={() =>
                     setActiveModal({ type: 'import_recipients', campaignId: props.campaignId })
                   }
@@ -195,7 +195,7 @@ export default function CampaignContactsTab(props: {
                 </button>
                 <button
                   type="button"
-                  class="btn-accent h-8 px-3 text-xs        max-sm:flex-1 max-sm:h-10"
+                  class="btn-accent h-8 px-3 text-xs max-sm:flex-1 max-sm:h-10"
                   onClick={() =>
                     setActiveModal({ type: 'add_contacts', campaignId: props.campaignId })
                   }
@@ -212,7 +212,7 @@ export default function CampaignContactsTab(props: {
               type="button"
               aria-label="Clear selection"
               title="Clear selection"
-              class="w-8 h-8 p-0 -ml-2 rounded-lg   justify-center   bg-transparent hover:bg-surface-hover border-none  outline-none focus-visible:ring-2 focus-visible:ring-accent/70"
+              class="w-8 h-8 p-0 -ml-2 rounded-lg justify-center bg-transparent hover:bg-surface-hover border-none outline-none focus-visible:ring-2 focus-visible:ring-accent/70"
               onClick={() => setSelectedRecipientIds([])}
             >
               <X size={15} />
@@ -223,7 +223,7 @@ export default function CampaignContactsTab(props: {
           </div>
           <button
             type="button"
-            class="btn-danger h-8 px-3 text-xs       ml-auto"
+            class="btn-danger h-8 px-3 text-xs ml-auto"
             onClick={handleDeleteSelectedRecipients}
           >
             <Trash2 size={13} />
@@ -284,7 +284,7 @@ export default function CampaignContactsTab(props: {
                 <tr>
                   <td
                     colspan={6 + customColumns().length}
-                    class="text-center  text-text-muted text-xs"
+                    class="text-center text-text-muted text-xs"
                   >
                     <Show
                       when={searchQuery() || recipientStatusFilter() !== 'all'}
@@ -294,7 +294,7 @@ export default function CampaignContactsTab(props: {
                         <span>No contacts match your search or filter.</span>
                         <button
                           type="button"
-                          class="btn-accent h-7 px-3 text-[11px]      "
+                          class="btn-accent h-7 px-3 text-[11px]"
                           onClick={() => {
                             setSearchQuery('');
                             setRecipientStatusFilter('all');

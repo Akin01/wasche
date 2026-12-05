@@ -132,7 +132,7 @@ export default function DeviceTree(props: {
               type="button"
               tabindex={-1}
               aria-hidden="true"
-              class="w-4 h-4 shrink-0   justify-center    border-none bg-transparent p-0"
+              class="w-4 h-4 shrink-0 justify-center border-none bg-transparent p-0"
               onClick={(e) => {
                 e.stopPropagation();
                 setOpenPersisted(!open());
@@ -152,6 +152,7 @@ export default function DeviceTree(props: {
             <ul role="group" class="mt-0.5 ml-[15px] pl-2 border-l border-border-light space-y-0.5">
               <For
                 each={props.devices}
+                keyed={(d) => d.id}
                 fallback={
                   <li role="none" class="px-2 py-1.5 text-[11px] text-text-muted">
                     No linked devices yet.
@@ -161,19 +162,19 @@ export default function DeviceTree(props: {
                 {(d) => (
                   <li role="none">
                     <div
-                      data-key={d.id}
+                      data-key={d().id}
                       role="treeitem"
                       aria-level={2}
-                      aria-selected={props.selected === d.id ? 'true' : 'false'}
-                      aria-description={d.status}
-                      tabindex={tabStop() === d.id ? 0 : -1}
+                      aria-selected={props.selected === d().id ? 'true' : 'false'}
+                      aria-description={d().status}
+                      tabindex={tabStop() === d().id ? 0 : -1}
                       class={[
                         'tree-row h-10 sm:h-8 px-2 text-xs',
-                        rowStateClass(props.selected === d.id)
+                        rowStateClass(props.selected === d().id)
                       ]}
-                      title={`${d.id}: ${d.status}`}
-                      onClick={() => select(d.id)}
-                      onKeyDown={(e) => handleKeyDown(e, d.id)}
+                      title={`${d().id}: ${d().status}`}
+                      onClick={() => select(d().id)}
+                      onKeyDown={(e) => handleKeyDown(e, d().id)}
                     >
                       <span class="relative shrink-0 flex">
                         <Smartphone size={13} class="text-text-muted" />
@@ -181,12 +182,12 @@ export default function DeviceTree(props: {
                           aria-hidden="true"
                           class={[
                             'absolute -right-0.5 -bottom-0.5 w-1.5 h-1.5 rounded-full ring-2 ring-card',
-                            d.online ? 'bg-accent' : 'bg-danger'
+                            d().online ? 'bg-accent' : 'bg-danger'
                           ]}
                         />
                       </span>
-                      <span class="flex-1 min-w-0 truncate">{d.id}</span>
-                      <span class="tabular-nums text-[11px] text-text-muted">{d.count}</span>
+                      <span class="flex-1 min-w-0 truncate">{d().id}</span>
+                      <span class="tabular-nums text-[11px] text-text-muted">{d().count}</span>
                     </div>
                   </li>
                 )}

@@ -35,10 +35,10 @@ function readOpenState(): boolean {
 
 const ICON_BTN_CLASS = 'icon-btn w-8 h-8 sm:w-6 sm:h-6 shrink-0 rounded-md text-text-main';
 const SWATCH_CLASS =
-  'w-7 h-7 p-0 rounded-full border-none  outline-none   justify-center text-bg  hover:scale-110 focus-visible:ring-2 focus-visible:ring-white/80 focus-visible:ring-offset-2 focus-visible:ring-offset-card disabled:opacity-60 disabled:hover:scale-100';
+  'w-7 h-7 p-0 rounded-full border-none outline-none justify-center text-bg hover:scale-110 focus-visible:ring-2 focus-visible:ring-white/80 focus-visible:ring-offset-2 focus-visible:ring-offset-card disabled:opacity-60 disabled:hover:scale-100';
 const SWATCH_CHOSEN_CLASS = 'ring-2 ring-white/90 ring-offset-2 ring-offset-card';
 const OPTION_ROW_CLASS =
-  'w-full h-8 px-2     text-xs font-normal  bg-transparent hover:bg-surface border-none  outline-none focus-visible:ring-2 focus-visible:ring-accent/70';
+  'w-full h-8 px-2 text-xs font-normal bg-transparent hover:bg-surface border-none outline-none focus-visible:ring-2 focus-visible:ring-accent/70';
 /** Marks the "custom color" option until one is chosen. */
 const RAINBOW =
   'conic-gradient(#f15c6d, #ffbc38, #facc15, #06cf9c, #38bdf8, #a78bfa, #f472b6, #f15c6d)';
@@ -346,7 +346,7 @@ export default function GroupTree(props: {
               type="button"
               tabindex={-1}
               aria-hidden="true"
-              class="w-4 h-4 shrink-0   justify-center    border-none bg-transparent p-0"
+              class="w-4 h-4 shrink-0 justify-center border-none bg-transparent p-0"
               onClick={(e) => {
                 e.stopPropagation();
                 setOpenPersisted(!open());
@@ -686,14 +686,14 @@ export default function GroupTree(props: {
                                         <button
                                           type="button"
                                           data-autofocus=""
-                                          class="h-7 px-2.5 rounded-md text-xs font-medium border border-border-light bg-surface text-text-secondary hover:text-text-main hover:bg-surface-hover  outline-none focus-visible:ring-2 focus-visible:ring-accent/70"
+                                          class="h-7 px-2.5 rounded-md text-xs font-medium border border-border-light bg-surface text-text-secondary hover:text-text-main hover:bg-surface-hover outline-none focus-visible:ring-2 focus-visible:ring-accent/70"
                                           onClick={() => closePopovers()}
                                         >
                                           Keep
                                         </button>
                                         <button
                                           type="button"
-                                          class="h-7 px-2.5 rounded-md text-xs font-semibold    border border-danger bg-danger text-bg hover:bg-danger-dark  disabled:opacity-50  outline-none focus-visible:ring-2 focus-visible:ring-white/70"
+                                          class="h-7 px-2.5 rounded-md text-xs font-semibold border border-danger bg-danger text-bg hover:bg-danger-dark disabled:opacity-50 outline-none focus-visible:ring-2 focus-visible:ring-white/70"
                                           disabled={busy()}
                                           onClick={() => submitDelete(g())}
                                         >
@@ -756,7 +756,7 @@ export default function GroupTree(props: {
                     <span>No groups yet. </span>
                     <button
                       type="button"
-                      class="text-accent hover:underline  border-none bg-transparent p-0 text-[11px] font-normal"
+                      class="text-accent hover:underline border-none bg-transparent p-0 text-[11px] font-normal"
                       onClick={() => setCreating(true)}
                     >
                       Create the first group

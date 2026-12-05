@@ -214,7 +214,7 @@ export default function AddContactsModal(props: { campaignId: number; onClose: (
               border: '1px solid var(--color-border-light)',
               background: 'var(--color-panel)'
             }}
-            class="h-8 px-3  leading-(--text-xs--line-height)    justify-between     focus:outline-none  min-w-[150px]"
+            class="h-8 px-3 leading-(--text-xs--line-height) justify-between focus:outline-none min-w-[150px]"
             onClick={() => setAccountDropdownOpen(!accountDropdownOpen())}
           >
             <div class="flex items-center gap-2 truncate">
@@ -334,7 +334,7 @@ export default function AddContactsModal(props: { campaignId: number; onClose: (
                   border: '1px solid var(--color-border-light)',
                   background: 'var(--color-card)'
                 }}
-                class="h-7 px-2.5 leading-(--text-xs--line-height)           select-none disabled:opacity-60  outline-none focus-visible:ring-2 focus-visible:ring-accent/60"
+                class="h-7 px-2.5 leading-(--text-xs--line-height) select-none disabled:opacity-60 outline-none focus-visible:ring-2 focus-visible:ring-accent/60"
                 onClick={toggleSelectAll}
               >
                 <Show
@@ -515,13 +515,13 @@ export default function AddContactsModal(props: { campaignId: number; onClose: (
       </div>
 
       {/* Modal Footer */}
-      <div class="modal-footer   ">
+      <div class="modal-footer">
         <div class="flex items-center gap-2">
           <span class="text-xs font-medium text-text-main">{selectedCount()} selected</span>
           <Show when={selectedCount() > 0}>
             <button
               type="button"
-              class="h-6 px-2.5            justify-center"
+              class="h-6 px-2.5 justify-center"
               onClick={() => setSelectedContactsMap({})}
             >
               Clear selection
@@ -529,11 +529,14 @@ export default function AddContactsModal(props: { campaignId: number; onClose: (
           </Show>
         </div>
         <div class="ml-auto flex items-center gap-2.5">
-          <button class="btn-cancel   leading-(--text-xs--line-height)   " onClick={props.onClose}>
+          <button
+            class="btn-cancel leading-(--text-xs--line-height)"
+            onClick={() => props.onClose()}
+          >
             Cancel
           </button>
           <button
-            class="btn-accent   leading-(--text-xs--line-height)   "
+            class="btn-accent leading-(--text-xs--line-height)"
             disabled={selectedCount() === 0}
             onClick={() => {
               const selected = Object.values(selectedContactsMap()).filter(

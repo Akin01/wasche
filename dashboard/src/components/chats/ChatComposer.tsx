@@ -48,7 +48,7 @@ const TOOL_BTN =
   'icon-btn-filled w-10 h-10 shrink-0 aria-disabled:opacity-40 aria-disabled:hover:bg-surface aria-disabled:hover:text-text-secondary';
 
 const SEND_BTN =
-  'btn-accent h-10 px-3.5 @max-[480px]:w-10 @max-[480px]:px-0 rounded-[10px] text-xs font-semibold gap-1.5 shrink-0    outline-none focus-visible:ring-2 focus-visible:ring-accent/70';
+  'btn-accent h-10 px-3.5 @max-[480px]:w-10 @max-[480px]:px-0 rounded-[10px] text-xs font-semibold gap-1.5 shrink-0 outline-none focus-visible:ring-2 focus-visible:ring-accent/70';
 const attachmentKind = (a: ModalAttachment) =>
   a.sendAs === 'document'
     ? 'Document'
@@ -156,6 +156,8 @@ export default function ChatComposer(props: {
     const added = await readAttachmentFiles(files, mode);
     if (added.length > 0) setStaged((prev) => [...prev, ...added]);
   };
+  // Registered once for the composer's lifetime; unbound on dispose.
+  // eslint-disable-next-line solid/reactivity -- one-time registration, not a tracked read
   const unbindDrop = props.bindDrop?.((files) => stage(files));
 
   const addFiles = async (input: HTMLInputElement, mode: 'media' | 'document') => {
@@ -316,7 +318,7 @@ export default function ChatComposer(props: {
               </span>
               <button
                 type="button"
-                class="h-6 px-2.5 rounded-md text-[11px] font-semibold border border-danger bg-danger-dim text-danger hover:bg-danger hover:text-white  outline-none focus-visible:ring-2 focus-visible:ring-danger/60"
+                class="h-6 px-2.5 rounded-md text-[11px] font-semibold border border-danger bg-danger-dim text-danger hover:bg-danger hover:text-white outline-none focus-visible:ring-2 focus-visible:ring-danger/60"
                 onClick={clearStaged}
               >
                 Clear all
@@ -404,7 +406,7 @@ export default function ChatComposer(props: {
         <div class="flex items-end gap-2.5 @max-[480px]:gap-2">
           <div class="relative max-sm:hidden" ref={emojiWrap}>
             <TipButton
-              class={TOOL_BTN}
+              class={[TOOL_BTN, { 'border-accent text-accent': emojiOpen() }]}
               aria-label="Insert emoji"
               aria-expanded={emojiOpen() ? 'true' : 'false'}
               tip="Emoji"
@@ -419,7 +421,7 @@ export default function ChatComposer(props: {
                     {(em) => (
                       <button
                         type="button"
-                        class="w-8 h-8 p-0   justify-center text-base rounded-lg border-none bg-transparent hover:bg-surface  outline-none focus-visible:ring-2 focus-visible:ring-accent/70"
+                        class="w-8 h-8 p-0 justify-center text-base rounded-lg border-none bg-transparent hover:bg-surface outline-none focus-visible:ring-2 focus-visible:ring-accent/70"
                         onClick={() => {
                           insertToken(textareaId, text, setText, em);
                           setEmojiOpen(false);

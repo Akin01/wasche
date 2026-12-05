@@ -152,6 +152,7 @@ export function createResizablePanel(opts: ResizablePanelOptions): ResizablePane
       latest = startWidth + ev.clientX - startX;
       setRawWidth(clamp(latest));
     };
+    // eslint-disable-next-line solid/reactivity -- a pointer event listener, added below
     stopResize = () => {
       handle.removeEventListener('pointermove', move);
       handle.removeEventListener('pointerup', stopResize!);

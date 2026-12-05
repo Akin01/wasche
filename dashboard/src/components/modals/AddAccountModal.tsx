@@ -67,10 +67,10 @@ export default function AddAccountModal(props: { onClose: () => void }) {
         />
       </div>
       <div class="flex items-center justify-end gap-2.5 pt-4 border-t border-border">
-        <button class="btn-cancel   leading-(--text-xs--line-height)   " onClick={props.onClose}>
+        <button class="btn-cancel leading-(--text-xs--line-height)" onClick={() => props.onClose()}>
           Cancel
         </button>
-        <button class="btn-accent   leading-(--text-xs--line-height)   " onClick={handleSubmit}>
+        <button class="btn-accent leading-(--text-xs--line-height)" onClick={handleSubmit}>
           Continue to pair
         </button>
       </div>

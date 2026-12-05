@@ -55,7 +55,7 @@ export default function PersonalChatInfo(props: {
             >
               <button
                 type="button"
-                class="btn-secondary   leading-(--text-xs--line-height)       disabled:opacity-50 "
+                class="btn-secondary leading-(--text-xs--line-height) disabled:opacity-50"
                 disabled={!contactQuery()}
                 title={
                   contactQuery()
@@ -103,7 +103,7 @@ export default function PersonalChatInfo(props: {
                       <li>
                         <button
                           type="button"
-                          class="h-6 px-2 gap-0 rounded-md text-[11px]    min-w-0 max-w-full  outline-none focus-visible:ring-2 focus-visible:ring-accent/70"
+                          class="h-6 px-2 gap-0 rounded-md text-[11px] min-w-0 max-w-full outline-none focus-visible:ring-2 focus-visible:ring-accent/70"
                           style={groupChipStyle(g)}
                           title={`Show ${g.name} on the Contacts page`}
                           onClick={() => openContacts('', g.id)}

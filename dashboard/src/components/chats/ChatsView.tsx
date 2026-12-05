@@ -28,7 +28,7 @@ import ChatAvatar, { avatarMissing } from './ChatAvatar';
 import { ChatDropOverlay, createChatDrop, startChatDrag } from './chatDrag';
 import { Tooltip } from '@kobalte/core/tooltip';
 
-const EMPTY_BTN = 'btn-secondary   leading-(--text-xs--line-height)   ';
+const EMPTY_BTN = 'btn-secondary leading-(--text-xs--line-height)';
 /** Narrowest a pane gets beside others, and the gap between panes (`gap-3`). */
 const PANE_MIN = 340;
 const PANE_GAP = 12;
@@ -115,7 +115,7 @@ export default function ChatsView() {
               <Tooltip.Trigger
                 ref={panel.railToggleRef}
                 type="button"
-                class="w-8 h-8 p-0 shrink-0 rounded-md   justify-center   bg-transparent hover:bg-surface-hover border-none  outline-none focus-visible:ring-2 focus-visible:ring-accent/70"
+                class="w-8 h-8 p-0 shrink-0 rounded-md justify-center bg-transparent hover:bg-surface-hover border-none outline-none focus-visible:ring-2 focus-visible:ring-accent/70"
                 aria-label="Expand chat list"
                 aria-expanded="false"
                 aria-controls="chat-panel"
@@ -152,7 +152,7 @@ export default function ChatsView() {
                             aria-current={selected() ? 'true' : undefined}
                             aria-keyshortcuts="Control+Enter Meta+Enter"
                             class={[
-                              'w-8 h-8 p-0 rounded-full flex  justify-center border-none  outline-none  focus-visible:ring-2 focus-visible:ring-accent/70',
+                              'w-8 h-8 p-0 rounded-full flex justify-center border-none outline-none focus-visible:ring-2 focus-visible:ring-accent/70',
                               selected()
                                 ? 'bg-surface-hover ring-2 ring-accent ring-offset-1 ring-offset-card'
                                 : 'bg-surface hover:ring-2 hover:ring-border-light'
@@ -279,7 +279,7 @@ export default function ChatsView() {
                     </p>
                     <button
                       type="button"
-                      class={[EMPTY_BTN, '   disabled:opacity-50 ']}
+                      class={[EMPTY_BTN, 'disabled:opacity-50']}
                       disabled={!anyConnected() || chatsRefreshing()}
                       onClick={() => fetchChats(true)}
                     >

@@ -128,11 +128,11 @@ const OVERSCAN = 10;
 const INDENT = { 1: 'pl-2', 2: 'pl-6', 3: 'pl-11' } as const;
 /** Row actions shown on hover or keyboard focus; the row's own keys reach the same actions. */
 const ROW_ACTION =
-  'w-6 h-6 p-0 shrink-0 rounded-md   justify-center border-none bg-transparent hover:bg-white/10 ';
+  'w-6 h-6 p-0 shrink-0 rounded-md justify-center border-none bg-transparent hover:bg-white/10';
 const ROW_ACTION_IDLE = 'text-text-muted hover:text-text-main';
 /** Buttons beside the list filter: 40 px touch targets on phones, 32 px beside the list. */
 const FILTER_BTN =
-  'w-10 h-10 min-[901px]:w-8 min-[901px]:h-8 p-0 shrink-0 rounded-[10px] min-[901px]:rounded-lg   justify-center bg-card border border-border-light text-text-muted hover:text-text-main aria-disabled:opacity-40  aria-disabled:hover:text-text-muted  outline-none focus-visible:ring-2 focus-visible:ring-accent/70';
+  'w-10 h-10 min-[901px]:w-8 min-[901px]:h-8 p-0 shrink-0 rounded-[10px] min-[901px]:rounded-lg justify-center bg-card border border-border-light text-text-muted hover:text-text-main aria-disabled:opacity-40 aria-disabled:hover:text-text-muted outline-none focus-visible:ring-2 focus-visible:ring-accent/70';
 /** WhatsApp's unread count: accent with the page's dark text, which passes AA on it. */
 /**
  * A chat's unread count, or a dot when it is marked unread with none; its spoken form joins the
@@ -212,7 +212,7 @@ function PinnedChats() {
                     aria-keyshortcuts="Control+Enter Meta+Enter"
                     title={`${titleOf(pin().chat)}: Ctrl or Cmd+click to open in a new pane`}
                     class={[
-                      'w-full flex  gap-2 h-10 min-[901px]:h-8 pl-2 pr-2 group-hover:pr-8 group-focus-within:pr-8 rounded-lg border-none text-[13px] min-[901px]:text-xs text-left  outline-none transition-colors focus-visible:ring-2 focus-visible:ring-accent/70',
+                      'w-full flex gap-2 h-10 min-[901px]:h-8 pl-2 pr-2 group-hover:pr-8 group-focus-within:pr-8 rounded-lg border-none text-[13px] min-[901px]:text-xs text-left outline-none transition-colors focus-visible:ring-2 focus-visible:ring-accent/70',
                       selected()
                         ? 'bg-surface-hover text-text-main font-semibold'
                         : 'bg-transparent hover:bg-surface text-text-secondary font-normal'
@@ -825,7 +825,7 @@ export default function ChatTree(props: {
                       </p>
                       <button
                         type="button"
-                        class="btn-secondary   leading-(--text-xs--line-height)   "
+                        class="btn-secondary leading-(--text-xs--line-height)"
                         onClick={() => switchView('devices')}
                       >
                         Go to Devices
@@ -841,7 +841,7 @@ export default function ChatTree(props: {
                           No unread chats.
                           <button
                             type="button"
-                            class="btn-secondary   leading-(--text-xs--line-height)   "
+                            class="btn-secondary leading-(--text-xs--line-height)"
                             onClick={toggleUnreadOnly}
                           >
                             Show all chats
@@ -920,7 +920,7 @@ export default function ChatTree(props: {
                               type="button"
                               tabindex={-1}
                               aria-hidden="true"
-                              class="w-4 h-4 shrink-0   justify-center text-text-muted hover:text-text-main  border-none bg-transparent p-0"
+                              class="w-4 h-4 shrink-0 justify-center text-text-muted hover:text-text-main border-none bg-transparent p-0"
                               onClick={(e) => {
                                 e.stopPropagation();
                                 toggle(row().key);
@@ -972,6 +972,15 @@ export default function ChatTree(props: {
                             {(c) => {
                               const ref = () => ({ accountId: c().account_id, jid: c().jid });
                               const pinned = () => isChatPinned(ref());
+                              const title = () => {
+                                const x = c();
+                                return x.kind === 'group' ? groupTitle(x) : personalTitle(x);
+                              };
+                              const group = () => {
+                                const x = c();
+                                return x.kind === 'group' ? x : undefined;
+                              };
+                              const unread = () => (c().unread_count ?? 0) > 0;
                               return (
                                 <>
                                   <span class="w-5 h-5 shrink-0 flex items-center justify-center">
@@ -981,43 +990,41 @@ export default function ChatTree(props: {
                                       fallback={<ChatIcon chat={c()} selected={selected()} />}
                                     />
                                   </span>
-                                  {(() => {
-                                    const chat = c();
-                                    const unread = (chat.unread_count ?? 0) > 0;
-                                    const title = `flex-1 min-w-0 truncate ${
-                                      isUnread(chat) ? 'font-semibold text-text-main' : ''
-                                    }`;
-                                    return chat.kind === 'group' ? (
-                                      <>
-                                        <span class={title}>{groupTitle(chat)}</span>
-                                        <Show when={chat.participant_count !== null && !unread}>
-                                          <span
-                                            class="font-normal tabular-nums text-[11px] text-text-muted group-hover:hidden group-focus-visible:hidden"
-                                            title={`${chat.participant_count} members`}
-                                          >
-                                            {chat.participant_count}
-                                          </span>
-                                        </Show>
-                                      </>
-                                    ) : (
-                                      <>
-                                        <span class={title}>{personalTitle(chat)}</span>
-                                        <Show when={chat.last_message_at}>
-                                          {(t) => (
-                                            <time
-                                              datetime={new Date(t()).toISOString()}
-                                              class={[
-                                                'font-normal tabular-nums text-[11px] whitespace-nowrap group-hover:hidden group-focus-visible:hidden',
-                                                unread ? 'text-accent-hover' : 'text-text-muted'
-                                              ]}
-                                            >
-                                              {listTime(t())}
-                                            </time>
-                                          )}
-                                        </Show>
-                                      </>
-                                    );
-                                  })()}
+                                  <span
+                                    class={[
+                                      'flex-1 min-w-0 truncate',
+                                      { 'font-semibold text-text-main': isUnread(c()) }
+                                    ]}
+                                  >
+                                    {title()}
+                                  </span>
+                                  <Show
+                                    when={
+                                      group()?.participant_count != null && !unread() && group()
+                                    }
+                                  >
+                                    {(g) => (
+                                      <span
+                                        class="font-normal tabular-nums text-[11px] text-text-muted group-hover:hidden group-focus-visible:hidden"
+                                        title={`${g().participant_count} members`}
+                                      >
+                                        {g().participant_count}
+                                      </span>
+                                    )}
+                                  </Show>
+                                  <Show when={c().kind !== 'group' && c().last_message_at}>
+                                    {(t) => (
+                                      <time
+                                        datetime={new Date(t()).toISOString()}
+                                        class={[
+                                          'font-normal tabular-nums text-[11px] whitespace-nowrap group-hover:hidden group-focus-visible:hidden',
+                                          unread() ? 'text-accent-hover' : 'text-text-muted'
+                                        ]}
+                                      >
+                                        {listTime(t())}
+                                      </time>
+                                    )}
+                                  </Show>
                                   <UnreadBadge chat={c()} />
                                   {/* Mouse shortcuts; Ctrl+Enter splits and the header pins. */}
                                   <span class="hidden group-hover:flex group-focus-visible:flex items-center gap-0.5 -mr-1 shrink-0">

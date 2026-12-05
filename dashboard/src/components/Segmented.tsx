@@ -114,7 +114,7 @@ export default function Segmented<T extends string | number>(props: {
               title={opt.title}
               disabled={opt.disabled}
               class={[
-                'relative z-10   justify-center  border-none bg-transparent py-0 font-medium   outline-none focus-visible:ring-2 focus-visible:ring-accent/70 disabled:opacity-40 ',
+                'relative z-10 justify-center border-none bg-transparent py-0 font-medium outline-none focus-visible:ring-2 focus-visible:ring-accent/70 disabled:opacity-40',
                 size().button,
                 { 'flex-1 min-w-0': props.fill },
                 active() ? 'text-accent' : 'text-text-muted hover:text-text-main'

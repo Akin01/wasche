@@ -1,4 +1,4 @@
-import { createSignal, createMemo, createUniqueId, onSettled, Show, For } from 'solid-js';
+import { createSignal, createMemo, createUniqueId, onSettled, Show, For, untrack } from 'solid-js';
 import type { Accessor, Setter } from 'solid-js';
 import type { JSX } from '@solidjs/web';
 import { Checkbox } from '@kobalte/core/checkbox';
@@ -241,7 +241,7 @@ export function FilePickerField(props: { source: SpreadsheetSource }) {
           </div>
           <button
             type="button"
-            class="btn-cancel   leading-(--text-xs--line-height)    shrink-0"
+            class="btn-cancel leading-(--text-xs--line-height) shrink-0"
             disabled={props.source.loading()}
             onClick={open}
           >
@@ -330,7 +330,7 @@ export function OptionSelect(props: {
       )}
     >
       <Select.Label class={FIELD_LABEL_CLASS}>{props.label}</Select.Label>
-      <Select.Trigger class="w-full h-8 px-2.5 flex items-center  bg-panel border border-border-light rounded-lg text-xs font-normal   outline-none hover:border-checkbox-border focus-visible:border-accent focus-visible:ring-2 focus-visible:ring-accent/40">
+      <Select.Trigger class="w-full h-8 px-2.5 flex items-center bg-panel border border-border-light rounded-lg text-xs font-normal outline-none hover:border-checkbox-border focus-visible:border-accent focus-visible:ring-2 focus-visible:ring-accent/40">
         <Select.Value<SelectOption> class="flex-1 min-w-0 truncate text-left data-[placeholder-shown]:text-text-muted">
           {(state) => (
             <>
@@ -541,8 +541,11 @@ export function CountryCodeSelect(props: {
   localCount: number;
 }) {
   const id = createUniqueId();
+  // Seeded once: several countries share a dial code, so the choice is kept here rather
+  // than derived from `value`.
   const [selected, setSelected] = createSignal<Country>(
-    COUNTRY_OPTIONS.find((c) => c.dial === props.value && c.dial !== '') ?? NO_COUNTRY
+    untrack(() => COUNTRY_OPTIONS.find((c) => c.dial === props.value && c.dial !== '')) ??
+      NO_COUNTRY
   );
   const [source, setSource] = createSignal('');
 
@@ -670,7 +673,7 @@ export function CountryCodeSelect(props: {
             type="text"
             role="combobox"
             autocomplete="off"
-            spellcheck={false}
+            spellcheck="false"
             aria-autocomplete="list"
             aria-expanded={open() ? 'true' : 'false'}
             aria-controls={listId}
@@ -696,7 +699,7 @@ export function CountryCodeSelect(props: {
             type="button"
             tabindex={-1}
             aria-label={open() ? 'Hide countries' : 'Show countries'}
-            class="h-full w-8 flex-none   justify-center   bg-transparent border-none p-0 rounded-none "
+            class="h-full w-8 flex-none justify-center bg-transparent border-none p-0 rounded-none"
             onClick={() => {
               if (open()) closeList();
               else openList();

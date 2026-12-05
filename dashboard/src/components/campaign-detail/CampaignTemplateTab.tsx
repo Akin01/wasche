@@ -390,7 +390,7 @@ export default function CampaignTemplateTab(props: {
   return (
     <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
       {/* Left Column: Message Card */}
-      <div class="card  p-5 space-y-4   ">
+      <div class="card p-5 space-y-4">
         <div class="flex items-start justify-between gap-3 border-b border-border pb-3">
           <div>
             <span class="text-xs font-bold text-text-main block">Message</span>
@@ -416,7 +416,7 @@ export default function CampaignTemplateTab(props: {
                 <button
                   type="button"
                   class={[
-                    'h-7 px-2.5 rounded-md text-[11.5px] font-mono font-normal      border outline-none focus-visible:ring-2 focus-visible:ring-accent/70',
+                    'h-7 px-2.5 rounded-md text-[11.5px] font-mono font-normal border outline-none focus-visible:ring-2 focus-visible:ring-accent/70',
                     used()
                       ? 'border-accent/50 bg-accent/10 text-accent'
                       : 'border-border-light bg-card text-text-secondary hover:border-accent/60 hover:text-accent'
@@ -507,7 +507,7 @@ export default function CampaignTemplateTab(props: {
                 </button>
                 <button
                   type="button"
-                  class="icon-btn-filled w-7 h-7 disabled:hover:bg-surface hover:border-danger/40"
+                  class="icon-btn-filled w-7 h-7 disabled:hover:bg-surface hover:text-danger hover:border-danger/40"
                   aria-label="Remove all attachments"
                   title="Remove all attachments"
                   onClick={() =>
@@ -652,7 +652,7 @@ export default function CampaignTemplateTab(props: {
                         </Show>
                         <button
                           type="button"
-                          class="icon-btn-filled w-7 h-7 disabled:hover:bg-surface hover:border-danger/40"
+                          class="icon-btn-filled w-7 h-7 disabled:hover:bg-surface hover:text-danger hover:border-danger/40"
                           title={`Remove ${att.file_name}`}
                           aria-label={`Remove ${att.file_name}`}
                           onClick={() => deleteCampaignAttachment(props.campaignId, att.file_name)}
@@ -748,7 +748,7 @@ export default function CampaignTemplateTab(props: {
                         <button
                           type="button"
                           style={{ border: 'none', background: 'transparent' }}
-                          class="w-7 h-7   justify-center leading-(--text-base--line-height)    p-0"
+                          class="w-7 h-7 justify-center leading-(--text-base--line-height) p-0"
                           onClick={() => {
                             insertToken(em);
                             setEmojiPickerOpen(false);
@@ -838,7 +838,7 @@ export default function CampaignTemplateTab(props: {
             </span>
             <button
               type="button"
-              class="h-6 px-2.5 rounded-md text-[11px] font-medium bg-info/15 text-info border border-info/40 hover:bg-info/25  outline-none focus-visible:ring-2 focus-visible:ring-info/70"
+              class="h-6 px-2.5 rounded-md text-[11px] font-medium bg-info/15 text-info border border-info/40 hover:bg-info/25 outline-none focus-visible:ring-2 focus-visible:ring-info/70"
               onClick={convertToSingleBraces}
             >
               Convert to {'{name}'}
@@ -865,7 +865,7 @@ export default function CampaignTemplateTab(props: {
           </span>
           <button
             type="button"
-            class="btn-accent   leading-(--text-xs--line-height)        "
+            class="btn-accent leading-(--text-xs--line-height)"
             disabled={!isDirty() || saving()}
             title="Save (Ctrl+S)"
             onClick={saveTemplate}
@@ -877,7 +877,7 @@ export default function CampaignTemplateTab(props: {
       </div>
 
       {/* Right Column: WhatsApp chat preview card */}
-      <div class="card  p-0 overflow-hidden flex flex-col    shadow-lg">
+      <div class="card p-0 overflow-hidden flex flex-col shadow-lg">
         {/* WhatsApp Chat Window Header Mock */}
         <div class="p-3 px-4 bg-card border-b border-border flex items-center justify-between">
           <div class="flex items-center gap-2.5 min-w-0">
@@ -1038,6 +1038,7 @@ export default function CampaignTemplateTab(props: {
                   </div>
                 </Show>
                 <div
+                  // eslint-disable-next-line solid/no-innerhtml -- formatWhatsAppText escapes &, < and > before adding its markup
                   innerHTML={formatWhatsAppText(
                     currentTemplate(),
                     props.recipients[0]?.display_name || 'Zhidan',

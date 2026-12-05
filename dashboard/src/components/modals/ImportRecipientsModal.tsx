@@ -50,7 +50,7 @@ function FormatExample() {
           type="button"
           aria-expanded={open() ? 'true' : 'false'}
           aria-controls={panelId}
-          class="h-7 px-1.5 -ml-1.5 rounded-md text-xs font-medium    bg-transparent border-none text-text-muted hover:text-text-main  outline-none focus-visible:ring-2 focus-visible:ring-accent/70"
+          class="h-7 px-1.5 -ml-1.5 rounded-md text-xs font-medium bg-transparent border-none text-text-muted hover:text-text-main outline-none focus-visible:ring-2 focus-visible:ring-accent/70"
           onClick={() => setOpen(!open())}
         >
           <ChevronDown
@@ -61,7 +61,7 @@ function FormatExample() {
         </button>
         <button
           type="button"
-          class="h-7 px-2 rounded-md text-xs font-medium    bg-transparent border-none text-accent hover:text-accent-light  outline-none focus-visible:ring-2 focus-visible:ring-accent/70"
+          class="h-7 px-2 rounded-md text-xs font-medium bg-transparent border-none text-accent hover:text-accent-light outline-none focus-visible:ring-2 focus-visible:ring-accent/70"
           onClick={downloadSample}
         >
           <Download size={12} />
@@ -275,14 +275,14 @@ export default function ImportRecipientsModal(props: { campaignId: number; onClo
             <div class="ml-auto flex items-center gap-2.5">
               <button
                 type="button"
-                class="btn-cancel   leading-(--text-xs--line-height)   "
+                class="btn-cancel leading-(--text-xs--line-height)"
                 onClick={props.onClose}
               >
                 Cancel
               </button>
               <button
                 type="button"
-                class="btn-accent   leading-(--text-xs--line-height)      "
+                class="btn-accent leading-(--text-xs--line-height)"
                 disabled={!canSubmit()}
                 onClick={handleSubmit}
               >
@@ -313,7 +313,7 @@ export default function ImportRecipientsModal(props: { campaignId: number; onClo
           <div class="modal-footer justify-end">
             <button
               type="button"
-              class="btn-accent   leading-(--text-xs--line-height)   "
+              class="btn-accent leading-(--text-xs--line-height)"
               onClick={props.onClose}
             >
               Done

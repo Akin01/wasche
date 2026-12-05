@@ -44,7 +44,7 @@ export function CopyValue(props: { value: string; label: string }) {
         {props.value}
       </span>
       <TipButton
-        class="w-6 h-6 p-0 shrink-0 rounded-md   justify-center border-none bg-transparent text-text-muted hover:text-text-main hover:bg-surface-hover  outline-none focus-visible:ring-2 focus-visible:ring-accent/70"
+        class="w-6 h-6 p-0 shrink-0 rounded-md justify-center border-none bg-transparent text-text-muted hover:text-text-main hover:bg-surface-hover outline-none focus-visible:ring-2 focus-visible:ring-accent/70"
         aria-label={props.label}
         tip={copied() ? 'Copied' : props.label}
         onClick={copy}

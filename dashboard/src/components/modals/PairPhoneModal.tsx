@@ -58,13 +58,10 @@ export default function PairPhoneModal(props: { accountId: string; onClose: () =
       </Show>
 
       <div class="flex items-center justify-end gap-2.5 pt-4 border-t border-border">
-        <button class="btn-cancel   leading-(--text-xs--line-height)   " onClick={props.onClose}>
+        <button class="btn-cancel leading-(--text-xs--line-height)" onClick={() => props.onClose()}>
           Cancel
         </button>
-        <button
-          class="btn-accent   leading-(--text-xs--line-height)   "
-          onClick={handleRequestCode}
-        >
+        <button class="btn-accent leading-(--text-xs--line-height)" onClick={handleRequestCode}>
           Request pairing code
         </button>
       </div>

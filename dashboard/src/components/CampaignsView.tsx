@@ -135,7 +135,7 @@ export default function CampaignsView() {
               <button
                 type="button"
                 aria-label="Clear search"
-                class="absolute right-2 top-1/2 -translate-y-1/2 w-4 h-4 p-0 border-0 bg-transparent    justify-center    outline-none focus-visible:ring-2 focus-visible:ring-accent/70"
+                class="absolute right-2 top-1/2 -translate-y-1/2 w-4 h-4 p-0 border-0 bg-transparent justify-center outline-none focus-visible:ring-2 focus-visible:ring-accent/70"
                 onClick={() => setSearchQuery('')}
               >
                 <X size={12} />
@@ -155,7 +155,7 @@ export default function CampaignsView() {
             when={selectedCampaignIds().length > 0}
             fallback={
               <button
-                class="btn-accent   leading-(--text-xs--line-height)      "
+                class="btn-accent leading-(--text-xs--line-height)"
                 onClick={() => setActiveModal({ type: 'create_campaign' })}
               >
                 <Plus size={13} />
@@ -164,7 +164,7 @@ export default function CampaignsView() {
             }
           >
             <button
-              class="btn-danger   leading-(--text-xs--line-height)       animate-fade"
+              class="btn-danger leading-(--text-xs--line-height) animate-fade"
               onClick={handleMultiDelete}
             >
               <Trash2 size={13} />
@@ -216,7 +216,7 @@ export default function CampaignsView() {
                 when={filteredCampaigns().length > 0}
                 fallback={
                   <tr>
-                    <td colspan="7" class="text-center  text-text-muted">
+                    <td colspan="7" class="text-center text-text-muted">
                       <Show
                         when={searchQuery()}
                         fallback={
@@ -274,7 +274,7 @@ export default function CampaignsView() {
                                     padding: '0',
                                     'text-align': 'left'
                                   }}
-                                  class="clickable-row leading-(--text-sm--line-height)    "
+                                  class="clickable-row leading-(--text-sm--line-height)"
                                   onClick={() => switchView('campaign-detail', c.id)}
                                 >
                                   {c.name}
@@ -285,7 +285,7 @@ export default function CampaignsView() {
                                     background: 'transparent',
                                     padding: '0'
                                   }}
-                                  class="  opacity-50 group-hover:opacity-100     "
+                                  class="opacity-50 group-hover:opacity-100"
                                   title="Rename"
                                   onClick={(e) => {
                                     e.stopPropagation();
@@ -315,7 +315,7 @@ export default function CampaignsView() {
                               />
                               <button
                                 style={{ border: 'none', background: 'transparent' }}
-                                class="   p-1"
+                                class="p-1"
                                 title="Save"
                                 onClick={() => handleSaveInlineEdit(c.id)}
                               >
@@ -323,7 +323,7 @@ export default function CampaignsView() {
                               </button>
                               <button
                                 style={{ border: 'none', background: 'transparent' }}
-                                class="   p-1"
+                                class="p-1"
                                 title="Cancel"
                                 onClick={() => setEditingId(null)}
                               >
@@ -349,9 +349,9 @@ export default function CampaignsView() {
                             class="w-full"
                             aria-label={`${c.sent_count} of ${c.total_count} delivered`}
                           >
-                            <Progress.Track class="mini-progress-bar  bg-surface-hover  ">
+                            <Progress.Track class="mini-progress-bar bg-surface-hover">
                               <Progress.Fill
-                                class="mini-progress-fill    transition-all"
+                                class="mini-progress-fill transition-all"
                                 style={{ width: `${pct()}%` }}
                               />
                             </Progress.Track>

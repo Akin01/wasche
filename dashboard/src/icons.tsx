@@ -15,23 +15,23 @@ type SvgNode = [string, Record<string, string | number | undefined>];
 
 function createIcon(dNodes: SvgNode[]) {
   return (props: IconProps) => {
-    const size = props.size || 24;
-    const stroke = props.strokeWidth || 2;
+    const size = () => props.size || 24;
     return (
       <svg
         xmlns="http://www.w3.org/2000/svg"
-        width={size}
-        height={size}
+        width={size()}
+        height={size()}
         viewBox="0 0 24 24"
         fill={props.fill || 'none'}
         stroke="currentColor"
-        stroke-width={stroke}
+        stroke-width={props.strokeWidth || 2}
         stroke-linecap="round"
         stroke-linejoin="round"
         class={props.class}
         style={props.style}
-        onClick={props.onClick}
+        onClick={(e) => props.onClick?.(e)}
       >
+        {/* eslint-disable-next-line solid/prefer-for -- static path data, mapped once per icon */}
         {dNodes.map(([tag, attrs]) => {
           if (tag === 'path') return <path d={String(attrs.d || '')} />;
           if (tag === 'circle') return <circle cx={attrs.cx} cy={attrs.cy} r={attrs.r} />;

@@ -170,7 +170,7 @@ function MessageInfo(props: {
       modal
     >
       <Popover.Trigger
-        class="  -m-1 p-1 border-none bg-transparent rounded-md  hover:bg-white/10 outline-none focus-visible:ring-2 focus-visible:ring-accent/70"
+        class="-m-1 p-1 border-none bg-transparent rounded-md hover:bg-white/10 outline-none focus-visible:ring-2 focus-visible:ring-accent/70"
         aria-label={`${props.tip}. Message info`}
         title={props.tip}
       >
@@ -184,7 +184,7 @@ function MessageInfo(props: {
             </Popover.Title>
             <Popover.CloseButton
               aria-label="Close message info"
-              class="w-7 h-7 p-0 rounded-md   justify-center border-none bg-transparent text-text-muted hover:text-text-main hover:bg-surface-hover  outline-none focus-visible:ring-2 focus-visible:ring-accent/70"
+              class="w-7 h-7 p-0 rounded-md justify-center border-none bg-transparent text-text-muted hover:text-text-main hover:bg-surface-hover outline-none focus-visible:ring-2 focus-visible:ring-accent/70"
             >
               <X size={14} />
             </Popover.CloseButton>
@@ -202,11 +202,7 @@ function MessageInfo(props: {
                     <p class="text-danger-light leading-relaxed">
                       Could not load message info: {message()}
                     </p>
-                    <button
-                      type="button"
-                      class="btn-secondary h-7 px-2.5 text-xs      "
-                      onClick={load}
-                    >
+                    <button type="button" class="btn-secondary h-7 px-2.5 text-xs" onClick={load}>
                       <RefreshCw size={12} />
                       Retry
                     </button>
