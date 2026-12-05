@@ -26,7 +26,7 @@ Parameter notation:
 
 | Tool Name | Parameters | Description |
 | :--- | :--- | :--- |
-| `whatsapp_list_accounts` | _none_ | Lists all registered accounts, connection states (`Connected`, `Connecting`, `Disconnected`), phone numbers, and active indicator. |
+| `whatsapp_list_accounts` | _none_ | Lists all registered accounts, connection states (`Connected`, `Connecting`, `Disconnected`), phone numbers, and active indicator. Each account also shows `link_history_days` and `history_sync`: the history its phone is sending or sent last (after linking or a full history sync request), with `state` (`receiving`, `done`, `quiet`), `progress` (percent, when the phone reports it), `parts` received and new `messages` stored. |
 | `whatsapp_add_account` | `account_id`, optional `link_history_days` | Registers a new account identifier and begins pairing. `link_history_days` (1–3650, default 365) is how far back the phone is asked to send history when the number is linked; the phone may send less. |
 | `whatsapp_set_active_account` | `account_id` | Switches the default active account for subsequent operations. |
 | `whatsapp_remove_account` | `account_id` | Shuts down account engine, drops connection, and removes local workspace. |

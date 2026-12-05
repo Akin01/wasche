@@ -23,6 +23,7 @@ macro_rules! unread_message_filter {
 
 mod full_history_sync;
 mod group_chats;
+mod history_sync_progress;
 mod media_children;
 mod message_changes;
 mod message_search;
@@ -39,6 +40,7 @@ pub use group_chats::{
     MessageAround, MessageOrigin, ShownContent, StoredMedia, chat_kind, shown_content,
     shown_message,
 };
+pub use history_sync_progress::{HistorySyncRun, HistorySyncRunState};
 #[cfg(test)]
 pub(crate) use media_children::fixtures as media_fixtures;
 pub use media_children::{ChildOf, MediaAssociation, media_child_of};
@@ -607,6 +609,7 @@ impl Archive {
         media_children::prune_pending(&connection)?;
         message_changes::prune(&connection)?;
         full_history_sync::migrate(&connection)?;
+        history_sync_progress::migrate(&connection)?;
 
         let _ = connection.execute(
             "ALTER TABLE managed_accounts ADD COLUMN link_history_days INTEGER",
@@ -726,6 +729,7 @@ impl Archive {
         media_children::migrate(&connection)?;
         message_changes::migrate_history_stubs(&connection)?;
         full_history_sync::migrate(&connection)?;
+        history_sync_progress::migrate(&connection)?;
         Ok(Self {
             conn: Arc::new(Mutex::new(connection)),
         })
@@ -2427,6 +2431,7 @@ impl Archive {
             "chat_message_removals",
             "chat_media_purges",
             "wa_full_history_syncs",
+            "wa_history_sync_runs",
         ] {
             tx.execute(
                 &format!("DELETE FROM {table} WHERE account_id = ?1"),
@@ -2483,6 +2488,7 @@ impl Archive {
             "chat_message_removals",
             "chat_media_purges",
             "wa_full_history_syncs",
+            "wa_history_sync_runs",
         ] {
             tx.execute(
                 &format!("UPDATE {table} SET account_id = ?1 WHERE account_id = ?2"),

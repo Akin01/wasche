@@ -4,6 +4,7 @@ import { sendBlockMessage } from './chats/format';
 import type {
   Account,
   FullHistorySync,
+  HistorySyncRun,
   Campaign,
   CampaignDetails,
   Chat,
@@ -1344,6 +1345,14 @@ export async function fetchFullHistorySync(accountId: string): Promise<FullHisto
   const data = await res.json();
   if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
   return data.request ?? null;
+}
+
+/** The history the account's phone is sending, or sent last; `null` when none came yet. */
+export async function fetchHistorySyncProgress(accountId: string): Promise<HistorySyncRun | null> {
+  const res = await fetch(`/api/accounts/${encodeURIComponent(accountId)}/history/progress`);
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+  return data.progress ?? null;
 }
 
 /** Asks the account's phone for the history of every chat over `days` days from `from` (unix seconds). */

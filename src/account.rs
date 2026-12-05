@@ -10,7 +10,7 @@ use tracing::{error, info, warn};
 
 use crate::archive::{
     Archive, ChatDetail, ChatKind, ChatListItem, ChatMessage, FullHistorySync, GroupChatDetail,
-    GroupSendBlock, MessageAnchor, MessageTarget, PersonalChatDetail, chat_kind,
+    GroupSendBlock, HistorySyncRun, MessageAnchor, MessageTarget, PersonalChatDetail, chat_kind,
 };
 use crate::whatsapp::{
     ChatError, ChatReadOutcome, ConnectionStatus, DEFAULT_LINK_HISTORY_DAYS, DeleteScope,
@@ -31,6 +31,9 @@ pub struct AccountSummary {
     /// Days of history the phone is asked for when this number is linked.
     #[serde(default = "default_link_history_days")]
     pub link_history_days: u32,
+    /// The history the phone is sending, or sent last (after linking or a full sync request).
+    #[serde(default)]
+    pub history_sync: Option<HistorySyncRun>,
 }
 
 fn default_link_history_days() -> u32 {
@@ -562,6 +565,7 @@ impl AccountManager {
                     .ok()
                     .flatten()
                     .unwrap_or(DEFAULT_LINK_HISTORY_DAYS),
+                history_sync: self.archive.history_sync_run(id, now_ms()).ok().flatten(),
             });
         }
 
@@ -846,8 +850,8 @@ impl AccountManager {
             .await
     }
 
-    /// The account's latest full history sync request; readable while it is offline.
-    pub fn latest_full_history_sync(&self, account_id: &str) -> Result<Option<FullHistorySync>> {
+    /// Fails with [`ChatError::NotFound`] when the account is not managed.
+    fn check_managed(&self, account_id: &str) -> Result<()> {
         if !self
             .archive
             .get_managed_accounts()?
@@ -856,11 +860,19 @@ impl AccountManager {
         {
             return Err(ChatError::NotFound(format!("Account '{account_id}' not found")).into());
         }
-        let now_ms = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_millis() as i64;
-        self.archive.latest_full_history_sync(account_id, now_ms)
+        Ok(())
+    }
+
+    /// The account's latest full history sync request; readable while it is offline.
+    pub fn latest_full_history_sync(&self, account_id: &str) -> Result<Option<FullHistorySync>> {
+        self.check_managed(account_id)?;
+        self.archive.latest_full_history_sync(account_id, now_ms())
+    }
+
+    /// The history the account's phone is sending, or sent last; readable while it is offline.
+    pub fn history_sync_run(&self, account_id: &str) -> Result<Option<HistorySyncRun>> {
+        self.check_managed(account_id)?;
+        self.archive.history_sync_run(account_id, now_ms())
     }
 
     /// Marks a stored chat read (sending read receipts) or, with `read` false, unread, on every

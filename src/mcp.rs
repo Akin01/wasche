@@ -993,7 +993,7 @@ pub struct EditMessageParams {
 #[tool_router(server_handler)]
 impl WascheMcpServer {
     #[tool(
-        description = "List all managed WhatsApp accounts/numbers, their connection state, phone number, and which account is active."
+        description = "List all managed WhatsApp accounts/numbers, their connection state, phone number, which account is active, the days of history asked for at linking (`link_history_days`), and the history the phone is sending or sent last (`history_sync`: `state` receiving, done or quiet, `progress` percent when the phone reports it, `parts` received, `messages` new messages stored)."
     )]
     pub async fn whatsapp_list_accounts(&self) -> Result<String, String> {
         if self.bridge_port.is_some() {

@@ -4,6 +4,7 @@ import { AlertTriangle, CheckCircle2, Clock, History, RefreshCw } from 'lucide-s
 import { fetchFullHistorySync, requestFullHistorySync } from './store';
 import type { FullHistorySync } from './types';
 import Segmented from './Segmented';
+import HistorySyncProgress from './HistorySyncProgress';
 
 type Period = '30' | '90' | '365' | 'custom';
 
@@ -192,6 +193,8 @@ export default function FullHistorySyncPanel(props: { accountId: string; connect
           Chat history
         </h3>
       </div>
+
+      <HistorySyncProgress accountId={props.accountId} connected={props.connected} />
 
       <Segmented
         label="Period to sync"

@@ -598,6 +598,21 @@ impl WebDashboard {
                     .trim_end_matches("/link-history"),
             );
             self.link_history_api(method, &acc_id, request_str).await
+        } else if path.starts_with("/api/accounts/") && path.ends_with("/history/progress") {
+            if method != "GET" {
+                return error_response("405 Method Not Allowed", "Method not allowed");
+            }
+            let acc_id = percent_decode_str(
+                path.trim_start_matches("/api/accounts/")
+                    .trim_end_matches("/history/progress"),
+            );
+            match self.account_manager.history_sync_run(&acc_id) {
+                Ok(run) => json_response("200 OK", &serde_json::json!({ "progress": run })),
+                Err(e) => match chat_error_response(&e) {
+                    Some(response) => response,
+                    None => error_response("500 Internal Server Error", &e.to_string()),
+                },
+            }
         } else if path.starts_with("/api/accounts/") && path.ends_with("/history/full-sync") {
             let acc_id = percent_decode_str(
                 path.trim_start_matches("/api/accounts/")
@@ -5089,5 +5104,33 @@ mod tests {
                 .contains(&"fresh".to_string())
         );
         assert_eq!(archive.link_history_days("sales").unwrap(), Some(1825));
+    }
+
+    #[tokio::test]
+    async fn test_history_progress_route() {
+        let (web, archive, _dir) = dashboard().await;
+        archive.add_managed_account("sales", 1).unwrap();
+        let uri = "/api/accounts/sales/history/progress";
+
+        let (status, res) = call(&web, "GET", uri, None).await;
+        assert_eq!(status, "200 OK", "{res}");
+        assert_eq!(res, json!({ "progress": null }));
+
+        let now = now_secs() * 1000;
+        archive
+            .record_history_sync_part("sales", Some(40), 345, now)
+            .unwrap();
+        let (status, res) = call(&web, "GET", uri, None).await;
+        assert_eq!(status, "200 OK", "{res}");
+        let progress = &res["progress"];
+        assert_eq!(progress["state"], "receiving");
+        assert_eq!(progress["progress"], 40);
+        assert_eq!(progress["parts"], 1);
+        assert_eq!(progress["messages"], 345);
+
+        let (status, _) = call(&web, "GET", "/api/accounts/ghost/history/progress", None).await;
+        assert_eq!(status, "404 Not Found");
+        let (status, _) = call(&web, "POST", uri, None).await;
+        assert_eq!(status, "405 Method Not Allowed");
     }
 }

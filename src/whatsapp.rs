@@ -2116,6 +2116,7 @@ impl WhatsAppEngine {
         let mut resolver = JidResolver::new(self);
         let mut stream = sync.stream();
         let mut stored = 0;
+        let mut chats = 0;
         while let Some(bytes) = stream
             .next_conversation_bytes()
             .map_err(|e| anyhow!("History sync decode failed: {e}"))?
@@ -2133,6 +2134,7 @@ impl WhatsAppEngine {
             }
             let conversation = codec::conversation_decode(bytes)
                 .map_err(|e| anyhow!("History sync conversation decode failed: {e}"))?;
+            chats += 1;
             stored += self.ingest_history_conversation(
                 &account_id,
                 &conversation,
@@ -2143,13 +2145,28 @@ impl WhatsAppEngine {
         }
         self.merge_resolved_lid_chats();
         self.purge_media_cache();
-        // History a full sync request brought; per-chat answers have their own count.
-        if sync.sync_type() != wa::history_sync::HistorySyncType::ON_DEMAND as i32
-            && let Err(e) =
+        // Every part but a per-chat answer: the backfill after linking, or history a full sync
+        // request brought.
+        if sync.sync_type() != wa::history_sync::HistorySyncType::ON_DEMAND as i32 {
+            info!(
+                "History sync part {:?} (type {}, {:?}%): {chats} chats, {stored} new messages",
+                sync.chunk_order(),
+                sync.sync_type(),
+                sync.progress()
+            );
+            let now = now_millis();
+            if let Err(e) = self
+                .archive
+                .count_full_history_sync_messages(&account_id, stored, now)
+            {
+                warn!("Failed to count full history sync messages: {e}");
+            }
+            if let Err(e) =
                 self.archive
-                    .count_full_history_sync_messages(&account_id, stored, now_millis())
-        {
-            warn!("Failed to count full history sync messages: {e}");
+                    .record_history_sync_part(&account_id, sync.progress(), stored, now)
+            {
+                warn!("Failed to record history sync progress: {e}");
+            }
         }
         Ok(stored)
     }
