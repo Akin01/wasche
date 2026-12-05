@@ -9,7 +9,7 @@ import {
 } from './store';
 import { Progress } from '@kobalte/core/progress';
 import { Checkbox } from '@kobalte/core/checkbox';
-import { Pencil, Trash2, Plus, Check, X, Search } from 'lucide-solid';
+import { Pencil, Trash2, Plus, Check, X, Search, Copy } from 'lucide-solid';
 
 const numberFormat = new Intl.NumberFormat();
 
@@ -209,6 +209,9 @@ export default function CampaignsView() {
                 <th>Status</th>
                 <th style={{ 'min-width': '180px' }}>Delivered</th>
                 <th>Delay</th>
+                <th>
+                  <span class="sr-only">Actions</span>
+                </th>
               </tr>
             </thead>
             <tbody>
@@ -216,7 +219,7 @@ export default function CampaignsView() {
                 when={filteredCampaigns().length > 0}
                 fallback={
                   <tr>
-                    <td colspan="7" class="text-center text-text-muted">
+                    <td colspan="8" class="text-center text-text-muted">
                       <Show
                         when={searchQuery()}
                         fallback={
@@ -373,6 +376,27 @@ export default function CampaignsView() {
                           <span class="text-xs text-text-muted tabular-nums whitespace-nowrap">
                             {c.min_delay_secs}&ndash;{c.max_delay_secs}s
                           </span>
+                        </td>
+
+                        <td style={{ 'text-align': 'right' }}>
+                          <button
+                            type="button"
+                            class="btn-secondary h-7 px-2 xl:px-2.5 leading-(--text-xs--line-height)"
+                            title={`Copy '${c.name}' into a new draft`}
+                            aria-label={`Duplicate ${c.name}`}
+                            onClick={() =>
+                              setActiveModal({
+                                type: 'duplicate_campaign',
+                                campaignId: c.id,
+                                currentName: c.name,
+                                targetCount: c.total_count
+                              })
+                            }
+                          >
+                            <Copy size={13} />
+                            {/* The label needs room the table only has on wide screens. */}
+                            <span class="max-xl:hidden">Duplicate</span>
+                          </button>
                         </td>
                       </tr>
                     );

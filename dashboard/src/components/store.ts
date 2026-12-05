@@ -123,7 +123,8 @@ const ACTION_TOAST: Record<string, string> = {
   rerun: 'Campaign restarted',
   retry_failed: 'Retrying failed recipients',
   delete: 'Campaign deleted',
-  resend_aborted: 'Resending aborted recipients'
+  resend_aborted: 'Resending aborted recipients',
+  send_new: 'Sending to new recipients'
 };
 
 // Toast Notification
@@ -559,25 +560,29 @@ export async function pollData() {
 
 export async function controlCampaign(
   id: number,
-  action: 'pause' | 'resume' | 'abort' | 'rerun' | 'retry_failed' | 'delete' | 'resend_aborted'
+  action:
+    | 'pause'
+    | 'resume'
+    | 'abort'
+    | 'rerun'
+    | 'retry_failed'
+    | 'delete'
+    | 'resend_aborted'
+    | 'send_new'
 ) {
   try {
-    if (
+    const starting =
       action === 'rerun' ||
       action === 'retry_failed' ||
       action === 'resume' ||
-      action === 'resend_aborted'
-    ) {
+      action === 'resend_aborted' ||
+      action === 'send_new';
+    if (starting) {
       lastAutoOpenedRunningRunId = null;
       setSelectedRunId(null);
       setDetailTab('runs');
     }
-    if (
-      action === 'rerun' ||
-      action === 'retry_failed' ||
-      action === 'resume' ||
-      action === 'resend_aborted'
-    ) {
+    if (starting) {
       const targetCamp = campaigns().find((c) => c.id === id);
       if (targetCamp) {
         const isAll = targetCamp.account_id.trim().toLowerCase() === 'all';
@@ -622,7 +627,7 @@ export async function controlCampaign(
       showToast(ACTION_TOAST[action], 'success');
       await Promise.all([fetchCampaigns(), fetchCampaignDetails(id)]);
     } else {
-      showToast(data.error || `Could not  the campaign`, 'error');
+      showToast(data.error || 'Could not update the campaign', 'error');
     }
   } catch (e: unknown) {
     const msg = e instanceof Error ? e.message : String(e);
@@ -666,6 +671,40 @@ export async function renameCampaign(id: number, newName: string) {
     const msg = e instanceof Error ? e.message : String(e);
     showToast(`Could not rename the campaign: ${msg}`, 'error');
   }
+}
+
+/** Copies a campaign into a new draft, then opens the copy. */
+export async function duplicateCampaign(
+  id: number,
+  includeRecipients: boolean,
+  name: string
+): Promise<boolean> {
+  try {
+    const res = await fetch(`/api/campaigns/${id}/duplicate`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ include_recipients: includeRecipients, name })
+    });
+    const data = await res.json();
+    if (res.ok && data.success) {
+      const copy: Campaign = data.campaign;
+      showToast(
+        includeRecipients
+          ? `Duplicated with ${plural(copy.total_count, 'target contact')}`
+          : 'Duplicated without target contacts',
+        'success'
+      );
+      setActiveModal(null);
+      await fetchCampaigns();
+      switchView('campaign-detail', copy.id);
+      return true;
+    }
+    showToast(data.error || 'Could not duplicate the campaign', 'error');
+  } catch (e: unknown) {
+    const msg = e instanceof Error ? e.message : String(e);
+    showToast(`Could not duplicate the campaign: ${msg}`, 'error');
+  }
+  return false;
 }
 
 export async function updateCampaignTemplate(id: number, template: string) {
@@ -788,7 +827,13 @@ export async function addRecipients(
     });
     const data = await res.json();
     if (data.success) {
-      showToast(`Added ${plural(recipients.length, 'recipient')}`, 'success');
+      const added: number = data.added ?? 0;
+      const invalid: number = data.invalid?.length ?? 0;
+      const already = recipients.length - added - invalid;
+      const parts = [`Added ${plural(added, 'recipient')}`];
+      if (already > 0) parts.push(`${already} already in this campaign`);
+      if (invalid > 0) parts.push(`${invalid} invalid`);
+      showToast(parts.join('; '), 'success');
       await fetchCampaignDetails(campaignId);
       setActiveModal(null);
     } else {

@@ -126,7 +126,7 @@ Adopted directly from [[Safe WhatsApp Broadcast]]:
 
 ## 4. MCP Tools Catalog
 
-Wasche exposes **56 tools** across 9 categories: account lifecycle (9), direct messaging (3), contacts (5), broadcast campaigns (8), campaign queue, attachments and sender pooling (10), runs and delivery logs (3), dashboard (1), contact groups and spreadsheet import (9), and WhatsApp chats (8). Each tool answers the same way as a primary daemon and in bridge mode.
+Wasche exposes **57 tools** across 9 categories: account lifecycle (9), direct messaging (3), contacts (5), broadcast campaigns (9), campaign queue, attachments and sender pooling (10), runs and delivery logs (3), dashboard (1), contact groups and spreadsheet import (9), and WhatsApp chats (8). Each tool answers the same way as a primary daemon and in bridge mode.
 
 The full list, with every parameter, is in the **[MCP Tools Reference](mcp-tools.md)**.
 
@@ -231,6 +231,12 @@ Alongside standard full re-runs (`Re-run All`), Wasche provides targeted failure
 2. **Selective Queue Reset**: Atomically resets only those failed recipients back to `queued` with `retry_count = 0` and `error_reason = NULL`. Already `sent` contacts are left untouched.
 3. **Dedicated Run Audit**: Spawns an execution run (`Run #N+1`) tracking only the re-attempted recipients.
 4. **Instant Worker Wake**: Dispatches `notify_wake` to immediately start processing without scheduler lag.
+
+### 7.4 "Send to New" Action (`send_new`)
+Recipients added to a campaign that already has recipients (Add contacts, CSV / Excel import, a contact group, MCP) are stored with `is_new = 1`; a campaign's first batch never is. The flag clears when a run sends to the recipient or it fails for good. `POST /api/control/{id}/send_new` and MCP `whatsapp_control_broadcast` then reach only them:
+1. **Finished campaigns only**: completed, failed or aborted. Starting or resuming any other campaign already sends every queued recipient.
+2. **Selective Queue Reset**: Resets only the new recipients to `queued`; `sent`, `failed` and aborted recipients keep their results.
+3. **Dedicated Run Audit**: Spawns `Run #N+1` whose total is the number of new recipients.
 
 ---
 

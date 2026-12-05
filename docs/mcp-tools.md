@@ -1,6 +1,6 @@
 # MCP Tools Reference
 
-Wasche exposes **56 [Model Context Protocol](https://modelcontextprotocol.io) tools** across 9 categories. The `wasche` MCP process is a bridge: it forwards every call to the background daemon's REST API (starting the daemon when none runs), so all agents and sessions share one daemon, its SQLite archive and its WhatsApp engines.
+Wasche exposes **57 [Model Context Protocol](https://modelcontextprotocol.io) tools** across 9 categories. The `wasche` MCP process is a bridge: it forwards every call to the background daemon's REST API (starting the daemon when none runs), so all agents and sessions share one daemon, its SQLite archive and its WhatsApp engines.
 
 The tools are defined in [`src/mcp.rs`](../src/mcp.rs), and their parameter descriptions come from the schemas there.
 
@@ -15,7 +15,7 @@ Parameter notation:
 1. [Account & Connection Lifecycle](#1-account--connection-lifecycle-9-tools) (9)
 2. [Direct Messaging & Media](#2-direct-messaging--media-3-tools) (3)
 3. [Contacts & Address Book](#3-contacts--address-book-5-tools) (5)
-4. [Broadcast Campaigns & Anti-Ban Pacing](#4-broadcast-campaigns--anti-ban-pacing-8-tools) (8)
+4. [Broadcast Campaigns & Anti-Ban Pacing](#4-broadcast-campaigns--anti-ban-pacing-9-tools) (9)
 5. [Campaign Queue, Attachments & Multi-Sender Pooling](#5-campaign-queue-attachments--multi-sender-pooling-10-tools) (10)
 6. [Execution Runs & Delivery Logs](#6-execution-runs--delivery-logs-3-tools) (3)
 7. [Dashboard & Monitoring](#7-dashboard--monitoring-1-tool) (1)
@@ -56,16 +56,17 @@ Sending to a group chat is refused when the account is offline, has left the gro
 | `whatsapp_update_contact` | `jid_or_phone`, `name` | Sets or updates custom display name for a contact in the archive (auto-deriving first name and propagating to template variables). |
 | `whatsapp_list_contact_accounts` | _none_ | Lists the accounts that have contacts in the archive, with each account's contact count. |
 
-## 4. Broadcast Campaigns & Anti-Ban Pacing (8 Tools)
+## 4. Broadcast Campaigns & Anti-Ban Pacing (9 Tools)
 
 | Tool Name | Parameters | Description |
 | :--- | :--- | :--- |
 | `whatsapp_schedule_broadcast` | `name`, `template`, `recipients`, `attachment_path?`, `send_as?`, `account_id?`, `account_ids?`, `scheduled_at?`, `min_delay_secs?`, `max_delay_secs?` | Schedules or immediately launches a broadcast campaign with human-like anti-ban pacing and multi-sender pooling. |
 | `whatsapp_list_broadcasts` | `status?`, `account_id?` | Lists broadcast campaigns filtered by status (`draft`, `running`, `paused`, `completed`, `aborted`) or sender account. |
 | `whatsapp_get_broadcast_status` | `campaign_id` | Queries live progress, delivery metrics, recent recipients, and recent logs for a campaign. |
-| `whatsapp_control_broadcast` | `campaign_id`, `action` | Controls an active campaign (`pause`, `resume`, `abort`, `delete`, `rerun`, `retry_failed`). |
+| `whatsapp_control_broadcast` | `campaign_id`, `action` | Controls a campaign: `pause`, `resume`, `abort`, `delete`, `rerun` (every recipient), `retry_failed`, `resend_aborted`, or `send_new` (only the recipients flagged new; completed, failed or aborted campaigns). |
 | `whatsapp_delete_broadcast` | `campaign_id` | Permanently deletes a broadcast campaign and its associated recipient queue from SQLite. |
 | `whatsapp_rename_campaign` | `campaign_id`, `new_name` | Renames an existing broadcast campaign. |
+| `whatsapp_duplicate_campaign` | `campaign_id`, `include_recipients`, `new_name?` | Copies a campaign into a new draft: template, sender accounts, delay range and attachments (as its own files). `include_recipients: true` copies every recipient with its template variables, reset to `queued`; `false` starts the copy with none. |
 | `whatsapp_update_campaign_template` | `campaign_id`, `template` | Updates the message template body of an existing campaign (supports `{name}`, `{phone}`, `{key}`). |
 | `whatsapp_update_campaign_delay_range` | `campaign_id`, `min_delay_secs`, `max_delay_secs` | Updates the anti-ban delay jitter range (minimum and maximum random delay between messages in seconds). |
 
@@ -73,7 +74,7 @@ Sending to a group chat is refused when the account is offline, has left the gro
 
 | Tool Name | Parameters | Description |
 | :--- | :--- | :--- |
-| `whatsapp_list_campaign_recipients` | `campaign_id`, `query?`, `status?`, `limit?`, `offset?` | Lists target recipient contacts of a campaign with optional search by name/number and status filter (`queued`, `sent`, `failed`, `aborted`). |
+| `whatsapp_list_campaign_recipients` | `campaign_id`, `query?`, `status?`, `limit?`, `offset?` | Lists target recipient contacts of a campaign with optional search by name/number and status filter (`queued`, `sent`, `failed`, `aborted`, or `new`). Recipients added to a campaign that already had recipients are flagged `is_new` until a run sends to them. |
 | `whatsapp_list_campaign_variables` | `campaign_id` | Lists the template variables a campaign can use: built-in `{name}`, `{first_name}`, `{phone}`, `{jid}` plus every imported column its recipients carry (e.g. `{invoice_no}`). |
 | `whatsapp_add_campaign_recipients` | `campaign_id`, `recipients?`, `group_id?`, `group_name?`, `default_country_code?` | Adds target recipients (with optional custom variable fields) and/or every member of a contact group. Invalid numbers are reported and skipped; valid recipients are saved to the contacts archive. |
 | `whatsapp_delete_campaign_recipients` | `campaign_id`, `recipient_ids` | Removes target recipient contacts from an existing broadcast campaign queue. |
