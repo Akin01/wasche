@@ -1288,6 +1288,17 @@ impl WebDashboard {
                 Ok(id) => self.campaign_custom_fields_api(id),
                 Err(_) => error_response("400 Bad Request", "Invalid ID"),
             }
+        } else if method == "POST"
+            && path.starts_with("/api/campaigns/")
+            && path.ends_with("/duplicate")
+        {
+            let id_str = path
+                .trim_start_matches("/api/campaigns/")
+                .trim_end_matches("/duplicate");
+            match id_str.parse::<i64>() {
+                Ok(id) => self.duplicate_campaign_api(id, request_str).await,
+                Err(_) => error_response("400 Bad Request", "Invalid ID"),
+            }
         } else if method == "GET"
             && path.starts_with("/api/campaigns/")
             && !path.contains("/attachment")
@@ -3378,6 +3389,30 @@ impl WebDashboard {
         }
     }
 
+    /// `POST /api/campaigns/:id/duplicate` with `{ "include_recipients": bool, "name"?: string }`.
+    async fn duplicate_campaign_api(&self, campaign_id: i64, request_str: &str) -> ApiResponse {
+        let body = request_json(request_str).unwrap_or_default();
+        let Some(include_recipients) = body.get("include_recipients").and_then(|v| v.as_bool())
+        else {
+            return error_response(
+                "400 Bad Request",
+                "include_recipients (true or false) is required",
+            );
+        };
+        let name = body.get("name").and_then(|v| v.as_str());
+        match self
+            .sidecar
+            .duplicate_campaign(campaign_id, name, include_recipients)
+            .await
+        {
+            Ok(campaign) => json_response(
+                "200 OK",
+                &serde_json::json!({ "success": true, "id": campaign.id, "campaign": campaign }),
+            ),
+            Err(e) => archive_error_response(e),
+        }
+    }
+
     /// `POST|PUT /api/campaigns/:id/recipients`: explicit recipients and/or a whole contact group.
     async fn add_campaign_recipients_api(
         &self,
@@ -4717,5 +4752,86 @@ mod tests {
         )
         .await;
         assert_eq!(changes["removed"], json!([]));
+    }
+
+    #[tokio::test]
+    async fn test_duplicate_campaign_route_copies_attachment_files() {
+        let (web, archive, dir) = dashboard().await;
+        let id = archive
+            .create_campaign("default", "Promo", "Hi {name}", None, 20, 45, None, 1000)
+            .unwrap();
+        let att_dir = dir.path().join("attachments").join(id.to_string());
+        std::fs::create_dir_all(&att_dir).unwrap();
+        let photo = att_dir.join("promo.jpg");
+        std::fs::write(&photo, b"photo").unwrap();
+        std::fs::write(photo.with_extension("thumb.jpg"), b"thumb").unwrap();
+        let attachments = serde_json::to_string(&[crate::archive::CampaignAttachment {
+            file_name: "promo.jpg".into(),
+            file_path: photo.to_string_lossy().into_owned(),
+            mime_type: "image/jpeg".into(),
+            file_size: 5,
+            thumbnail_path: Some(
+                photo
+                    .with_extension("thumb.jpg")
+                    .to_string_lossy()
+                    .into_owned(),
+            ),
+            send_as: Some("document".into()),
+        }])
+        .unwrap();
+        archive
+            .update_campaign_attachment(id, Some(&attachments), 1000)
+            .unwrap();
+        let uri = format!("/api/campaigns/{id}/duplicate");
+
+        let (status, res) = call(&web, "POST", &uri, Some(json!({}))).await;
+        assert_eq!(status, "400 Bad Request", "{res}");
+
+        let (status, res) = call(
+            &web,
+            "POST",
+            &uri,
+            Some(json!({ "include_recipients": false, "name": "Promo B" })),
+        )
+        .await;
+        assert_eq!(status, "200 OK", "{res}");
+        let copy_id = res["id"].as_i64().unwrap();
+        assert_ne!(copy_id, id);
+        assert_eq!(res["campaign"]["name"], "Promo B");
+        assert_eq!(res["campaign"]["status"], "draft");
+
+        let copied = crate::archive::parse_campaign_attachments(
+            archive
+                .get_campaign(copy_id)
+                .unwrap()
+                .unwrap()
+                .attachment_path
+                .as_deref(),
+        );
+        assert_eq!(copied.len(), 1);
+        let copy_dir = dir.path().join("attachments").join(copy_id.to_string());
+        assert!(std::path::Path::new(&copied[0].file_path).starts_with(&copy_dir));
+        assert_eq!(copied[0].send_as.as_deref(), Some("document"));
+        assert_eq!(std::fs::read(&copied[0].file_path).unwrap(), b"photo");
+        assert_eq!(
+            std::fs::read(copied[0].thumbnail_path.as_ref().unwrap()).unwrap(),
+            b"thumb"
+        );
+        // The copy owns its file: removing it leaves the original's in place.
+        std::fs::remove_file(&copied[0].file_path).unwrap();
+        assert!(photo.exists());
+
+        let (status, _) = call(
+            &web,
+            "POST",
+            "/api/campaigns/999/duplicate",
+            Some(json!({ "include_recipients": true })),
+        )
+        .await;
+        assert_eq!(status, "404 Not Found");
+
+        let (status, res) = call(&web, "POST", &format!("/api/control/{id}/send_new"), None).await;
+        assert_eq!(status, "400 Bad Request");
+        assert!(res["error"].as_str().unwrap().contains("draft"), "{res}");
     }
 }

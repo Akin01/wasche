@@ -7,8 +7,8 @@ use std::sync::Arc;
 
 use crate::account::AccountManager;
 use crate::archive::{
-    ChatKind, ContactGroup, ContactImportEntry, InvalidPhoneEntry, MessageAround,
-    MessageSearchSort, NewRecipient, SNIPPET_MATCH_END, SNIPPET_MATCH_START,
+    BroadcastCampaign, ChatKind, ContactGroup, ContactImportEntry, InvalidPhoneEntry,
+    MessageAround, MessageSearchSort, NewRecipient, SNIPPET_MATCH_END, SNIPPET_MATCH_START,
 };
 use crate::import::{ColumnOverrides, ParsedSheet};
 use crate::pacing::normalize_phone_number;
@@ -432,7 +432,7 @@ pub struct ControlBroadcastParams {
     #[schemars(description = "ID of the broadcast campaign")]
     pub campaign_id: i64,
     #[schemars(
-        description = "Action to apply: 'pause', 'resume', 'abort', 'delete', 'rerun', or 'retry_failed'"
+        description = "Action to apply: 'pause', 'resume', 'abort', 'delete', 'rerun' (every recipient), 'retry_failed', 'resend_aborted', or 'send_new' (only recipients added after the campaign already had targets; completed, failed or aborted campaigns)"
     )]
     pub action: String,
 }
@@ -518,6 +518,18 @@ pub struct RenameCampaignParams {
     pub campaign_id: i64,
     #[schemars(description = "New descriptive campaign name")]
     pub new_name: String,
+}
+
+#[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
+pub struct DuplicateCampaignParams {
+    #[schemars(description = "ID of the broadcast campaign to copy")]
+    pub campaign_id: i64,
+    #[schemars(
+        description = "true copies every target recipient (with its template variables, reset to queued); false starts the copy with no recipients"
+    )]
+    pub include_recipients: bool,
+    #[schemars(description = "Name of the copy. Defaults to '<original name> (copy)'")]
+    pub new_name: Option<String>,
 }
 
 #[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
@@ -611,7 +623,7 @@ pub struct ListCampaignRecipientsParams {
     )]
     pub query: Option<String>,
     #[schemars(
-        description = "Optional status filter (e.g. 'queued', 'typing', 'sent', 'failed', 'aborted')"
+        description = "Optional status filter (e.g. 'queued', 'typing', 'sent', 'failed', 'aborted'), or 'new' for recipients added after the campaign already had targets and not sent to yet"
     )]
     pub status: Option<String>,
     #[schemars(description = "Maximum number of recipients to return (default: 50)")]
@@ -1747,7 +1759,7 @@ impl WascheMcpServer {
     }
 
     #[tool(
-        description = "Control an active broadcast campaign (actions: 'pause', 'resume', 'abort', or 'delete')."
+        description = "Control a broadcast campaign (actions: 'pause', 'resume', 'abort', 'delete', 'rerun', 'retry_failed', 'resend_aborted', or 'send_new' to send a finished campaign only to its new recipients)."
     )]
     pub async fn whatsapp_control_broadcast(
         &self,
@@ -1927,6 +1939,43 @@ impl WascheMcpServer {
         Ok(format!(
             "Campaign #{} renamed to '{}'.",
             params.campaign_id, params.new_name
+        ))
+    }
+
+    #[tool(
+        description = "Duplicate a broadcast campaign into a new draft: template, sender accounts, delay range and attachments (copied to their own files). include_recipients = true also copies every target recipient with its template variables, reset to queued; false starts the copy with no recipients. Nothing is sent until the copy is started."
+    )]
+    pub async fn whatsapp_duplicate_campaign(
+        &self,
+        Parameters(params): Parameters<DuplicateCampaignParams>,
+    ) -> Result<String, String> {
+        let campaign: BroadcastCampaign = if self.bridge_port.is_some() {
+            let body = serde_json::json!({
+                "include_recipients": params.include_recipients,
+                "name": params.new_name,
+            });
+            let json = self.bridge_post_json(
+                &format!("/api/campaigns/{}/duplicate", params.campaign_id),
+                &body,
+            )?;
+            let mut val: serde_json::Value =
+                serde_json::from_str(&json).map_err(|e| e.to_string())?;
+            serde_json::from_value(val["campaign"].take()).map_err(|e| e.to_string())?
+        } else {
+            self.sidecar
+                .as_ref()
+                .unwrap()
+                .duplicate_campaign(
+                    params.campaign_id,
+                    params.new_name.as_deref(),
+                    params.include_recipients,
+                )
+                .await
+                .map_err(|e| e.to_string())?
+        };
+        Ok(format!(
+            "Campaign #{} duplicated as draft #{} ('{}') with {} recipient(s). Start it with whatsapp_control_broadcast action 'resume'.",
+            params.campaign_id, campaign.id, campaign.name, campaign.total_count
         ))
     }
 

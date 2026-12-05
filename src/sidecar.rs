@@ -1,6 +1,6 @@
 //! Background scheduler and broadcast queue worker sidecar.
 
-use anyhow::{Result, anyhow};
+use anyhow::{Context, Result, anyhow};
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 use std::sync::Arc;
@@ -9,7 +9,9 @@ use tokio::sync::RwLock;
 use tracing::{error, info, warn};
 
 use crate::account::AccountManager;
-use crate::archive::{Archive, BroadcastCampaign, BroadcastRecipient, NewRecipient};
+use crate::archive::{
+    Archive, ArchiveError, BroadcastCampaign, BroadcastRecipient, CampaignAttachment, NewRecipient,
+};
 use crate::pacing::{
     calculate_jitter_delay_secs, calculate_typing_duration_ms, interpolate_template,
 };
@@ -156,6 +158,8 @@ impl SidecarHandle {
                 | "resend_aborted"
                 | "retry_aborted"
                 | "resend-aborted"
+                | "send_new"
+                | "send-new"
         );
         if is_starting_action {
             let pool_accounts: Vec<String> = current
@@ -287,9 +291,27 @@ impl SidecarHandle {
                 );
                 self.notify_wake.notify_waiters();
             }
+            "send_new" | "send-new" => {
+                for acc in current
+                    .account_id
+                    .split(',')
+                    .map(|s| s.trim())
+                    .filter(|s| !s.is_empty())
+                {
+                    let _ = self.archive.reset_account_circuit_breaker(acc);
+                }
+                let run_id = self.archive.send_to_new_recipients(campaign_id, now)?;
+                let mut active = self.active_campaign.write().await;
+                *active = Some(campaign_id);
+                info!(
+                    "Sending campaign #{} to its new recipients (started run #{})",
+                    campaign_id, run_id
+                );
+                self.notify_wake.notify_waiters();
+            }
             other => {
                 return Err(anyhow!(
-                    "Unknown control action: '{}' (expected: pause, resume, abort, delete, rerun)",
+                    "Unknown control action: '{}' (expected: pause, resume, abort, delete, rerun, retry_failed, resend_aborted, send_new)",
                     other
                 ));
             }
@@ -339,6 +361,58 @@ impl SidecarHandle {
         self.archive.rename_campaign(campaign_id, new_name, now)?;
         info!("Renamed campaign #{} to '{}'", campaign_id, new_name);
         Ok(())
+    }
+
+    /// Copies a campaign into a new draft (see `Archive::duplicate_campaign`) and gives the
+    /// copy its own attachment files, so editing or deleting them in one campaign never
+    /// touches the other's.
+    pub async fn duplicate_campaign(
+        &self,
+        campaign_id: i64,
+        name: Option<&str>,
+        include_recipients: bool,
+    ) -> Result<BroadcastCampaign> {
+        let now = now_secs();
+        let source = self
+            .archive
+            .get_campaign(campaign_id)?
+            .ok_or_else(|| ArchiveError::NotFound(format!("Campaign #{campaign_id} not found")))?;
+        let new_id = self
+            .archive
+            .duplicate_campaign(campaign_id, name, include_recipients, now)?;
+
+        let attachments =
+            crate::archive::parse_campaign_attachments(source.attachment_path.as_deref());
+        if !attachments.is_empty() {
+            let dir = self
+                .account_manager
+                .base_data_dir()
+                .join("attachments")
+                .join(new_id.to_string());
+            let copied = match copy_attachments(&attachments, &dir) {
+                Ok(copied) => copied,
+                Err(e) => {
+                    let _ = self.archive.delete_campaign(new_id);
+                    let _ = std::fs::remove_dir_all(&dir);
+                    return Err(e);
+                }
+            };
+            self.archive.update_campaign_attachment(
+                new_id,
+                Some(&serde_json::to_string(&copied)?),
+                now,
+            )?;
+        }
+
+        let copy = self
+            .archive
+            .get_campaign(new_id)?
+            .ok_or_else(|| anyhow!("Campaign #{} not found", new_id))?;
+        info!(
+            "Duplicated campaign #{} as draft #{} ('{}') with {} recipients",
+            campaign_id, copy.id, copy.name, copy.total_count
+        );
+        Ok(copy)
     }
 
     pub async fn update_campaign_delay_range(
@@ -523,6 +597,32 @@ impl SidecarHandle {
         );
         Ok(deleted)
     }
+}
+
+/// Copies each attachment (and its thumbnail, when it still exists) into `dir`.
+fn copy_attachments(
+    attachments: &[CampaignAttachment],
+    dir: &Path,
+) -> Result<Vec<CampaignAttachment>> {
+    std::fs::create_dir_all(dir)?;
+    attachments
+        .iter()
+        .map(|a| {
+            let file_path = dir.join(&a.file_name);
+            std::fs::copy(&a.file_path, &file_path)
+                .with_context(|| format!("Could not copy attachment '{}'", a.file_name))?;
+            let thumbnail_path = a.thumbnail_path.as_ref().and_then(|thumb| {
+                let dest = file_path.with_extension("thumb.jpg");
+                std::fs::copy(thumb, &dest).ok()?;
+                Some(dest.to_string_lossy().into_owned())
+            });
+            Ok(CampaignAttachment {
+                file_path: file_path.to_string_lossy().into_owned(),
+                thumbnail_path,
+                ..a.clone()
+            })
+        })
+        .collect()
 }
 
 pub struct SidecarWorker {

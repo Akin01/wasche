@@ -83,7 +83,8 @@ CREATE TABLE IF NOT EXISTS broadcast_recipients (
     claimed_by TEXT,
     outbound_stanza_id TEXT,
     scheduled_at INTEGER,
-    sent_at INTEGER
+    sent_at INTEGER,
+    is_new INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE INDEX IF NOT EXISTS idx_broadcast_recipients_queue 
@@ -297,6 +298,9 @@ pub struct BroadcastCampaign {
     pub scheduled_at: Option<i64>,
     pub created_at: i64,
     pub updated_at: i64,
+    /// Recipients added once the campaign already had targets, not yet sent to by a run.
+    #[serde(default)]
+    pub new_count: i64,
 }
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 pub struct BroadcastRecipient {
@@ -314,6 +318,9 @@ pub struct BroadcastRecipient {
     pub outbound_stanza_id: Option<String>,
     pub scheduled_at: Option<i64>,
     pub sent_at: Option<i64>,
+    /// Added once the campaign already had targets; cleared when a run sends to it or it fails.
+    #[serde(default)]
+    pub is_new: bool,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -520,6 +527,20 @@ const GROUP_SELECT: &str = "SELECT g.id, g.name, g.description,
 const CONTACT_COLUMNS: &str =
     "c.id, c.full_name, c.first_name, c.push_name, c.phone_number, c.avatar_url, c.updated_at";
 
+const CAMPAIGN_SELECT: &str = "SELECT id, account_id, name, template_body, attachment_path, status,
+        total_count, sent_count, failed_count, min_delay_secs,
+        max_delay_secs, scheduled_at, created_at, updated_at,
+        (SELECT COALESCE(SUM(r.sent_count), broadcast_campaigns.sent_count)
+         FROM broadcast_campaign_runs r
+         WHERE r.campaign_id = broadcast_campaigns.id) AS total_sent_all_runs,
+        (SELECT COUNT(*) FROM broadcast_recipients n
+         WHERE n.campaign_id = broadcast_campaigns.id AND n.is_new = 1) AS new_count
+     FROM broadcast_campaigns";
+
+const RECIPIENT_COLUMNS: &str = "id, campaign_id, jid, phone_number, display_name,
+        custom_fields_json, status, error_reason, retry_count, max_retries,
+        claimed_at, outbound_stanza_id, scheduled_at, sent_at, is_new";
+
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 pub struct CampaignRun {
     pub id: i64,
@@ -612,6 +633,10 @@ impl Archive {
         );
         let _ = connection.execute(
             "ALTER TABLE broadcast_recipients ADD COLUMN claimed_by TEXT",
+            [],
+        );
+        let _ = connection.execute(
+            "ALTER TABLE broadcast_recipients ADD COLUMN is_new INTEGER NOT NULL DEFAULT 0",
             [],
         );
         let _ = connection.execute(
@@ -735,9 +760,78 @@ impl Archive {
         Ok(conn.last_insert_rowid())
     }
 
+    /// Copies a campaign into a new draft with the same sender pool, template and delay range,
+    /// and with `include_recipients` every recipient reset to queued (none of them new).
+    /// Attachments are left out: their files belong to the source campaign, so the caller
+    /// copies them and stores the copy's list. Returns the new campaign's id.
+    pub fn duplicate_campaign(
+        &self,
+        campaign_id: i64,
+        name: Option<&str>,
+        include_recipients: bool,
+        now: i64,
+    ) -> Result<i64> {
+        let mut conn = self.conn.lock().unwrap();
+        let tx = conn.transaction()?;
+        let source: Option<(String, String, String, u32, u32)> = tx
+            .query_row(
+                "SELECT account_id, name, template_body, min_delay_secs, max_delay_secs
+                 FROM broadcast_campaigns WHERE id = ?1",
+                params![campaign_id],
+                |row| {
+                    Ok((
+                        row.get(0)?,
+                        row.get(1)?,
+                        row.get(2)?,
+                        row.get(3)?,
+                        row.get(4)?,
+                    ))
+                },
+            )
+            .optional()?;
+        let Some((account_id, source_name, template_body, min_delay, max_delay)) = source else {
+            return Err(campaign_not_found(campaign_id));
+        };
+        let name = match name.map(str::trim) {
+            Some("") => {
+                return Err(ArchiveError::Invalid("Campaign name cannot be blank".into()).into());
+            }
+            Some(name) => name.to_string(),
+            None => format!("{source_name} (copy)"),
+        };
+
+        tx.execute(
+            "INSERT INTO broadcast_campaigns (
+                account_id, name, template_body, status, min_delay_secs, max_delay_secs,
+                created_at, updated_at
+            ) VALUES (?1, ?2, ?3, 'draft', ?4, ?5, ?6, ?6)",
+            params![account_id, name, template_body, min_delay, max_delay, now],
+        )?;
+        let new_id = tx.last_insert_rowid();
+
+        if include_recipients {
+            let copied = tx.execute(
+                "INSERT INTO broadcast_recipients (
+                    campaign_id, jid, phone_number, display_name, custom_fields_json, status
+                )
+                SELECT ?1, jid, phone_number, display_name, custom_fields_json, 'queued'
+                FROM broadcast_recipients WHERE campaign_id = ?2 ORDER BY id",
+                params![new_id, campaign_id],
+            )?;
+            tx.execute(
+                "UPDATE broadcast_campaigns SET total_count = ?1 WHERE id = ?2",
+                params![copied as i64, new_id],
+            )?;
+        }
+
+        tx.commit()?;
+        Ok(new_id)
+    }
+
     /// Queues recipients (skipping ones already in the campaign) and auto-seeds every
     /// recipient with a WhatsApp user JID into `contacts` and into `account_contacts` for each
-    /// managed sender account of the campaign, all in one transaction.
+    /// managed sender account of the campaign, all in one transaction. When the campaign
+    /// already has recipients, the added ones are flagged new (`is_new`).
     pub fn add_recipients(
         &self,
         campaign_id: i64,
@@ -756,14 +850,20 @@ impl Archive {
             .optional()?;
         let sender_accounts =
             resolve_managed_senders(&tx, campaign_accounts.as_deref().unwrap_or_default())?;
+        // Decided before inserting, so a campaign's first batch is never new.
+        let mark_new: bool = tx.query_row(
+            "SELECT EXISTS (SELECT 1 FROM broadcast_recipients WHERE campaign_id = ?1)",
+            params![campaign_id],
+            |row| row.get(0),
+        )?;
 
         let mut outcome = AddRecipientsOutcome::default();
         {
             let mut insert_recipient = tx.prepare_cached(
                 "INSERT INTO broadcast_recipients (
-                    campaign_id, jid, phone_number, display_name, custom_fields_json, status
+                    campaign_id, jid, phone_number, display_name, custom_fields_json, status, is_new
                 ) 
-                SELECT ?1, ?2, ?3, ?4, ?5, 'queued'
+                SELECT ?1, ?2, ?3, ?4, ?5, 'queued', ?6
                 WHERE NOT EXISTS (
                     SELECT 1 FROM broadcast_recipients 
                     WHERE campaign_id = ?1 
@@ -780,6 +880,7 @@ impl Archive {
                     r.phone_number,
                     r.display_name,
                     r.custom_fields_json,
+                    mark_new,
                 ])?;
                 outcome.seeded += seed_recipient_contact(&tx, r, &sender_accounts, now)?;
             }
@@ -823,15 +924,7 @@ impl Archive {
 
     pub fn get_campaign(&self, campaign_id: i64) -> Result<Option<BroadcastCampaign>> {
         let conn = self.conn.lock().unwrap();
-        let mut stmt = conn.prepare(
-            "SELECT id, account_id, name, template_body, attachment_path, status,
-                    total_count, sent_count, failed_count, min_delay_secs,
-                    max_delay_secs, scheduled_at, created_at, updated_at,
-                    (SELECT COALESCE(SUM(r.sent_count), broadcast_campaigns.sent_count)
-                     FROM broadcast_campaign_runs r
-                     WHERE r.campaign_id = broadcast_campaigns.id) as total_sent_all_runs
-             FROM broadcast_campaigns WHERE id = ?1",
-        )?;
+        let mut stmt = conn.prepare(&format!("{CAMPAIGN_SELECT} WHERE id = ?1"))?;
 
         stmt.query_row(params![campaign_id], Self::map_campaign_row)
             .optional()
@@ -844,14 +937,7 @@ impl Archive {
         status_filter: Option<&str>,
     ) -> Result<Vec<BroadcastCampaign>> {
         let conn = self.conn.lock().unwrap();
-        let mut sql = "SELECT id, account_id, name, template_body, attachment_path, status,
-                              total_count, sent_count, failed_count, min_delay_secs,
-                              max_delay_secs, scheduled_at, created_at, updated_at,
-                              (SELECT COALESCE(SUM(r.sent_count), broadcast_campaigns.sent_count)
-                               FROM broadcast_campaign_runs r
-                               WHERE r.campaign_id = broadcast_campaigns.id) as total_sent_all_runs
-                       FROM broadcast_campaigns WHERE 1=1"
-            .to_string();
+        let mut sql = format!("{CAMPAIGN_SELECT} WHERE 1=1");
 
         let mut params_vec: Vec<Box<dyn rusqlite::ToSql>> = Vec::new();
         if let Some(acc) = account_id {
@@ -893,6 +979,27 @@ impl Archive {
             created_at: row.get(12)?,
             updated_at: row.get(13)?,
             total_sent_all_runs: row.get(14).ok(),
+            new_count: row.get(15)?,
+        })
+    }
+
+    fn map_recipient_row(row: &rusqlite::Row) -> rusqlite::Result<BroadcastRecipient> {
+        Ok(BroadcastRecipient {
+            id: row.get(0)?,
+            campaign_id: row.get(1)?,
+            jid: row.get(2)?,
+            phone_number: row.get(3)?,
+            display_name: row.get(4)?,
+            custom_fields_json: row.get(5)?,
+            status: row.get(6)?,
+            error_reason: row.get(7)?,
+            retry_count: row.get(8)?,
+            max_retries: row.get(9)?,
+            claimed_at: row.get(10)?,
+            outbound_stanza_id: row.get(11)?,
+            scheduled_at: row.get(12)?,
+            sent_at: row.get(13)?,
+            is_new: row.get(14)?,
         })
     }
 
@@ -1536,35 +1643,15 @@ impl Archive {
     ) -> Result<Option<BroadcastRecipient>> {
         let conn = self.conn.lock().unwrap();
 
-        let mut stmt = conn.prepare(
-            "SELECT id, campaign_id, jid, phone_number, display_name,
-                    custom_fields_json, status, error_reason, retry_count, max_retries,
-                    claimed_at, outbound_stanza_id, scheduled_at, sent_at
-             FROM broadcast_recipients
+        let mut stmt = conn.prepare(&format!(
+            "SELECT {RECIPIENT_COLUMNS} FROM broadcast_recipients
              WHERE campaign_id = ?1 AND status = 'queued' AND (scheduled_at IS NULL OR scheduled_at <= ?2)
-             ORDER BY id ASC LIMIT 1",
-        )?;
+             ORDER BY id ASC LIMIT 1"
+        ))?;
 
-        stmt.query_row(params![campaign_id, now], |row| {
-            Ok(BroadcastRecipient {
-                id: row.get(0)?,
-                campaign_id: row.get(1)?,
-                jid: row.get(2)?,
-                phone_number: row.get(3)?,
-                display_name: row.get(4)?,
-                custom_fields_json: row.get(5)?,
-                status: row.get(6)?,
-                error_reason: row.get(7)?,
-                retry_count: row.get(8)?,
-                max_retries: row.get(9)?,
-                claimed_at: row.get(10)?,
-                outbound_stanza_id: row.get(11)?,
-                scheduled_at: row.get(12)?,
-                sent_at: row.get(13)?,
-            })
-        })
-        .optional()
-        .map_err(Into::into)
+        stmt.query_row(params![campaign_id, now], Self::map_recipient_row)
+            .optional()
+            .map_err(Into::into)
     }
 
     pub fn claim_next_recipient(
@@ -1592,34 +1679,14 @@ impl Archive {
         }
 
         let mut recipient_opt = {
-            let mut stmt = tx.prepare(
-                "SELECT id, campaign_id, jid, phone_number, display_name,
-                        custom_fields_json, status, error_reason, retry_count, max_retries,
-                        claimed_at, outbound_stanza_id, scheduled_at, sent_at
-                 FROM broadcast_recipients
+            let mut stmt = tx.prepare(&format!(
+                "SELECT {RECIPIENT_COLUMNS} FROM broadcast_recipients
                  WHERE campaign_id = ?1 AND status = 'queued' AND (scheduled_at IS NULL OR scheduled_at <= ?2)
-                 ORDER BY id ASC LIMIT 1",
-            )?;
+                 ORDER BY id ASC LIMIT 1"
+            ))?;
 
-            stmt.query_row(params![campaign_id, now], |row| {
-                Ok(BroadcastRecipient {
-                    id: row.get(0)?,
-                    campaign_id: row.get(1)?,
-                    jid: row.get(2)?,
-                    phone_number: row.get(3)?,
-                    display_name: row.get(4)?,
-                    custom_fields_json: row.get(5)?,
-                    status: row.get(6)?,
-                    error_reason: row.get(7)?,
-                    retry_count: row.get(8)?,
-                    max_retries: row.get(9)?,
-                    claimed_at: row.get(10)?,
-                    outbound_stanza_id: row.get(11)?,
-                    scheduled_at: row.get(12)?,
-                    sent_at: row.get(13)?,
-                })
-            })
-            .optional()?
+            stmt.query_row(params![campaign_id, now], Self::map_recipient_row)
+                .optional()?
         };
 
         if let Some(ref mut r) = recipient_opt {
@@ -1845,6 +1912,72 @@ impl Archive {
         Ok(run_id)
     }
 
+    /// Starts a run that sends only to the campaign's new recipients (`is_new`), leaving every
+    /// other recipient's result as it is. Only a finished campaign (completed, failed or
+    /// aborted) qualifies: starting or resuming any other one already sends every queued
+    /// recipient.
+    pub fn send_to_new_recipients(&self, campaign_id: i64, now: i64) -> Result<i64> {
+        let mut conn = self.conn.lock().unwrap();
+        let tx = conn.transaction()?;
+
+        let status: Option<String> = tx
+            .query_row(
+                "SELECT status FROM broadcast_campaigns WHERE id = ?1",
+                params![campaign_id],
+                |row| row.get(0),
+            )
+            .optional()?;
+        let Some(status) = status else {
+            return Err(campaign_not_found(campaign_id));
+        };
+        if !matches!(status.as_str(), "completed" | "failed" | "aborted") {
+            return Err(ArchiveError::Invalid(format!(
+                "Campaign #{campaign_id} is {status}: sending to new recipients only works on a completed, failed or aborted campaign"
+            ))
+            .into());
+        }
+
+        let new_count: i64 = tx.query_row(
+            "SELECT COUNT(*) FROM broadcast_recipients WHERE campaign_id = ?1 AND is_new = 1",
+            params![campaign_id],
+            |row| row.get(0),
+        )?;
+        if new_count == 0 {
+            return Err(ArchiveError::Invalid(format!(
+                "Campaign #{campaign_id} has no new recipients to send to"
+            ))
+            .into());
+        }
+
+        let next_run: i64 = tx.query_row(
+            "SELECT COALESCE(MAX(run_number), 0) + 1 FROM broadcast_campaign_runs WHERE campaign_id = ?1",
+            params![campaign_id],
+            |row| row.get(0),
+        )?;
+        tx.execute(
+            "INSERT INTO broadcast_campaign_runs (
+                campaign_id, run_number, status, total_count, sent_count, failed_count, started_at
+            ) VALUES (?1, ?2, 'running', ?3, 0, 0, ?4)",
+            params![campaign_id, next_run, new_count, now],
+        )?;
+        let run_id = tx.last_insert_rowid();
+
+        tx.execute(
+            "UPDATE broadcast_campaigns SET status = 'running', updated_at = ?1 WHERE id = ?2",
+            params![now, campaign_id],
+        )?;
+        tx.execute(
+            "UPDATE broadcast_recipients
+             SET status = 'queued', error_reason = NULL, retry_count = 0, scheduled_at = NULL,
+                 sent_at = NULL, outbound_stanza_id = NULL, claimed_at = NULL, claimed_by = NULL
+             WHERE campaign_id = ?1 AND is_new = 1",
+            params![campaign_id],
+        )?;
+
+        tx.commit()?;
+        Ok(run_id)
+    }
+
     pub fn requeue_recipient(&self, campaign_id: i64, recipient_id: i64, now: i64) -> Result<()> {
         let mut conn = self.conn.lock().unwrap();
         let tx = conn.transaction()?;
@@ -1907,7 +2040,8 @@ impl Archive {
 
         tx.execute(
             "UPDATE broadcast_recipients 
-             SET status = ?1, error_reason = ?2, sent_at = ?3, claimed_at = NULL, claimed_by = NULL 
+             SET status = ?1, error_reason = ?2, sent_at = ?3, claimed_at = NULL, claimed_by = NULL,
+                 is_new = CASE WHEN ?1 IN ('sent', 'failed') THEN 0 ELSE is_new END
              WHERE id = ?4",
             params![status, error_reason, sent_at, recipient_id],
         )?;
@@ -2097,18 +2231,22 @@ impl Archive {
         offset: usize,
     ) -> Result<Vec<BroadcastRecipient>> {
         let conn = self.conn.lock().unwrap();
-        let mut sql = "SELECT id, campaign_id, jid, phone_number, display_name,
-                    custom_fields_json, status, error_reason, retry_count, max_retries,
-                    claimed_at, outbound_stanza_id, scheduled_at, sent_at
-             FROM broadcast_recipients
-             WHERE campaign_id = ?1"
-            .to_string();
+        let mut sql =
+            format!("SELECT {RECIPIENT_COLUMNS} FROM broadcast_recipients WHERE campaign_id = ?1");
 
         let mut params: Vec<Box<dyn rusqlite::ToSql>> = vec![Box::new(campaign_id)];
 
-        if let Some(st) = status.map(|s| s.trim()).filter(|s| !s.is_empty()) {
-            params.push(Box::new(st.to_lowercase()));
-            sql.push_str(&format!(" AND lower(status) = ?{}", params.len()));
+        // `new` is not a delivery status: it selects the recipients flagged `is_new`.
+        match status
+            .map(|s| s.trim().to_lowercase())
+            .filter(|s| !s.is_empty())
+        {
+            Some(st) if st == "new" => sql.push_str(" AND is_new = 1"),
+            Some(st) => {
+                params.push(Box::new(st));
+                sql.push_str(&format!(" AND lower(status) = ?{}", params.len()));
+            }
+            None => {}
         }
 
         if let Some(q) = query.map(|s| s.trim()).filter(|s| !s.is_empty()) {
@@ -2136,24 +2274,7 @@ impl Archive {
             .iter()
             .map(|p| &**p as &dyn rusqlite::ToSql)
             .collect::<Vec<_>>();
-        let rows = stmt.query_map(rusqlite_params.as_slice(), |row| {
-            Ok(BroadcastRecipient {
-                id: row.get(0)?,
-                campaign_id: row.get(1)?,
-                jid: row.get(2)?,
-                phone_number: row.get(3)?,
-                display_name: row.get(4)?,
-                custom_fields_json: row.get(5)?,
-                status: row.get(6)?,
-                error_reason: row.get(7)?,
-                retry_count: row.get(8)?,
-                max_retries: row.get(9)?,
-                claimed_at: row.get(10)?,
-                outbound_stanza_id: row.get(11)?,
-                scheduled_at: row.get(12)?,
-                sent_at: row.get(13)?,
-            })
-        })?;
+        let rows = stmt.query_map(rusqlite_params.as_slice(), Self::map_recipient_row)?;
 
         let mut recipients = Vec::new();
         for r in rows {
@@ -2969,6 +3090,10 @@ fn group_by_name(conn: &Connection, name: &str) -> Result<Option<ContactGroup>> 
     )
     .optional()
     .map_err(Into::into)
+}
+
+fn campaign_not_found(campaign_id: i64) -> anyhow::Error {
+    ArchiveError::NotFound(format!("Campaign #{campaign_id} not found")).into()
 }
 
 fn group_not_found(group_id: i64) -> anyhow::Error {
@@ -3955,5 +4080,219 @@ mod tests {
                 ("628123456789@s.whatsapp.net", "+628123456789", Some("Budi")),
             ]
         );
+    }
+
+    fn new_recipient(phone: &str, fields: Option<&str>) -> NewRecipient {
+        NewRecipient {
+            jid: format!("{}@s.whatsapp.net", phone.trim_start_matches('+')),
+            phone_number: phone.to_string(),
+            display_name: Some(format!("Contact {phone}")),
+            custom_fields_json: fields.map(ToString::to_string),
+        }
+    }
+
+    fn recipients_by_phone(archive: &Archive, campaign_id: i64) -> Vec<(String, String, bool)> {
+        archive
+            .list_recipients_for_campaign(campaign_id, None, None, 100, 0)
+            .unwrap()
+            .into_iter()
+            .map(|r| (r.phone_number, r.status, r.is_new))
+            .collect()
+    }
+
+    #[test]
+    fn test_new_recipients_flag_and_send_to_new_only() {
+        let archive = Archive::in_memory().unwrap();
+        let id = archive
+            .create_campaign("default", "Promo", "Hi {name}", None, 20, 45, None, 1000)
+            .unwrap();
+        archive
+            .add_recipients(
+                id,
+                &[new_recipient("+111", None), new_recipient("+222", None)],
+            )
+            .unwrap();
+        // A campaign's first batch is never new.
+        assert_eq!(archive.get_campaign(id).unwrap().unwrap().new_count, 0);
+        // A draft sends every queued recipient on start, so send_new refuses it.
+        assert!(matches!(
+            archive_error(archive.send_to_new_recipients(id, 1001).unwrap_err()),
+            ArchiveError::Invalid(_)
+        ));
+
+        for r in archive
+            .list_recipients_for_campaign(id, None, None, 100, 0)
+            .unwrap()
+        {
+            archive
+                .update_recipient_status(r.id, "sent", None, Some(1002))
+                .unwrap();
+        }
+        archive
+            .update_campaign_status(id, "completed", 1003)
+            .unwrap();
+
+        // "+222" is already a target: skipped, not flagged.
+        let outcome = archive
+            .add_recipients(
+                id,
+                &[
+                    new_recipient("+222", None),
+                    new_recipient("+333", None),
+                    new_recipient("+444", None),
+                ],
+            )
+            .unwrap();
+        assert_eq!(outcome.added, 2);
+        assert_eq!(archive.get_campaign(id).unwrap().unwrap().new_count, 2);
+        let new_only: Vec<String> = archive
+            .list_recipients_for_campaign(id, None, Some("new"), 100, 0)
+            .unwrap()
+            .into_iter()
+            .map(|r| r.phone_number)
+            .collect();
+        assert_eq!(new_only, ["+333", "+444"]);
+
+        let run_id = archive.send_to_new_recipients(id, 1004).unwrap();
+        let run = archive.get_run(run_id).unwrap().unwrap();
+        assert_eq!((run.status.as_str(), run.total_count), ("running", 2));
+        assert_eq!(archive.get_campaign(id).unwrap().unwrap().status, "running");
+        // Only the new recipients are queued; the ones already sent to keep their result.
+        let queued: Vec<i64> = archive
+            .list_recipients_for_campaign(id, None, Some("queued"), 100, 0)
+            .unwrap()
+            .into_iter()
+            .map(|r| r.id)
+            .collect();
+        assert_eq!(queued.len(), 2);
+        assert_eq!(
+            archive
+                .list_recipients_for_campaign(id, None, Some("sent"), 100, 0)
+                .unwrap()
+                .len(),
+            2
+        );
+
+        archive
+            .update_recipient_status(queued[0], "sent", None, Some(1005))
+            .unwrap();
+        archive
+            .update_recipient_status(queued[1], "failed", Some("not on WhatsApp"), None)
+            .unwrap();
+        assert_eq!(
+            recipients_by_phone(&archive, id),
+            [
+                ("+111".to_string(), "sent".to_string(), false),
+                ("+222".to_string(), "sent".to_string(), false),
+                ("+333".to_string(), "sent".to_string(), false),
+                ("+444".to_string(), "failed".to_string(), false),
+            ]
+        );
+        archive
+            .update_campaign_status(id, "completed", 1006)
+            .unwrap();
+        assert!(matches!(
+            archive_error(archive.send_to_new_recipients(id, 1007).unwrap_err()),
+            ArchiveError::Invalid(_)
+        ));
+        assert!(matches!(
+            archive_error(archive.send_to_new_recipients(999, 1007).unwrap_err()),
+            ArchiveError::NotFound(_)
+        ));
+    }
+
+    #[test]
+    fn test_duplicate_campaign_with_and_without_recipients() {
+        let archive = Archive::in_memory().unwrap();
+        let id = archive
+            .create_campaign(
+                "sales, support",
+                "Promo",
+                "Hi {name}",
+                None,
+                15,
+                60,
+                None,
+                1000,
+            )
+            .unwrap();
+        archive
+            .add_recipients(
+                id,
+                &[
+                    new_recipient("+111", Some(r#"{"invoice_no":"A-1"}"#)),
+                    new_recipient("+222", None),
+                ],
+            )
+            .unwrap();
+        archive
+            .add_recipients(id, &[new_recipient("+333", None)])
+            .unwrap();
+        let first = archive
+            .list_recipients_for_campaign(id, None, None, 1, 0)
+            .unwrap();
+        archive
+            .update_recipient_status(first[0].id, "sent", None, Some(1001))
+            .unwrap();
+        archive
+            .update_campaign_status(id, "completed", 1002)
+            .unwrap();
+
+        let copy_id = archive.duplicate_campaign(id, None, true, 2000).unwrap();
+        let copy = archive.get_campaign(copy_id).unwrap().unwrap();
+        assert_eq!(copy.name, "Promo (copy)");
+        assert_eq!(
+            (
+                copy.account_id.as_str(),
+                copy.template_body.as_str(),
+                copy.status.as_str()
+            ),
+            ("sales, support", "Hi {name}", "draft")
+        );
+        assert_eq!((copy.min_delay_secs, copy.max_delay_secs), (15, 60));
+        assert_eq!(
+            (copy.total_count, copy.sent_count, copy.new_count),
+            (3, 0, 0)
+        );
+        assert!(archive.list_runs_for_campaign(copy_id).unwrap().is_empty());
+        // Every recipient is queued again, not new, and keeps its template variables.
+        assert_eq!(
+            recipients_by_phone(&archive, copy_id),
+            [
+                ("+111".to_string(), "queued".to_string(), false),
+                ("+222".to_string(), "queued".to_string(), false),
+                ("+333".to_string(), "queued".to_string(), false),
+            ]
+        );
+        assert_eq!(
+            archive.campaign_custom_field_keys(copy_id).unwrap(),
+            ["invoice_no"]
+        );
+        // The source is untouched.
+        assert_eq!(archive.get_campaign(id).unwrap().unwrap().new_count, 1);
+
+        let empty_id = archive
+            .duplicate_campaign(id, Some("  April promo  "), false, 2001)
+            .unwrap();
+        let empty = archive.get_campaign(empty_id).unwrap().unwrap();
+        assert_eq!((empty.name.as_str(), empty.total_count), ("April promo", 0));
+        assert!(recipients_by_phone(&archive, empty_id).is_empty());
+
+        assert!(matches!(
+            archive_error(
+                archive
+                    .duplicate_campaign(id, Some(" "), true, 2002)
+                    .unwrap_err()
+            ),
+            ArchiveError::Invalid(_)
+        ));
+        assert!(matches!(
+            archive_error(
+                archive
+                    .duplicate_campaign(999, None, true, 2002)
+                    .unwrap_err()
+            ),
+            ArchiveError::NotFound(_)
+        ));
     }
 }
