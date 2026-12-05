@@ -32,7 +32,9 @@ import {
   Pencil,
   Clock,
   FileText,
-  History
+  History,
+  Copy,
+  Send
 } from '../../icons';
 import { MaskedPhone } from '../MaskedPhone';
 import Segmented from '../Segmented';
@@ -195,6 +197,24 @@ export default function CampaignMacroCards(props: {
             </button>
           </Show>
 
+          <Show
+            when={
+              (props.campaign.new_count ?? 0) > 0 &&
+              (props.campaign.status === 'completed' ||
+                props.campaign.status === 'failed' ||
+                props.campaign.status === 'aborted')
+            }
+          >
+            <button
+              class="h-8 px-3.5 leading-(--text-xs--line-height) shadow-xs active:scale-95"
+              title="Send only to the new target contacts, in a new run"
+              onClick={() => controlCampaign(props.campaign.id, 'send_new')}
+            >
+              <Send size={13} />
+              <span>Send to new ({props.campaign.new_count})</span>
+            </button>
+          </Show>
+
           <Show when={abortedCount() > 0 && props.campaign.status !== 'running'}>
             <button
               class="h-8 px-3.5 leading-(--text-xs--line-height) shadow-xs active:scale-95"
@@ -216,6 +236,22 @@ export default function CampaignMacroCards(props: {
               <span>Retry failed ({props.campaign.failed_count})</span>
             </button>
           </Show>
+
+          <button
+            class="h-8 px-3.5 leading-(--text-xs--line-height) shadow-xs active:scale-95"
+            title="Copy this campaign into a new draft"
+            onClick={() =>
+              setActiveModal({
+                type: 'duplicate_campaign',
+                campaignId: props.campaign.id,
+                currentName: props.campaign.name,
+                targetCount: props.campaign.total_count
+              })
+            }
+          >
+            <Copy size={13} />
+            <span>Duplicate</span>
+          </button>
 
           <button
             class="h-8 px-3.5 leading-(--text-xs--line-height) shadow-xs active:scale-95"

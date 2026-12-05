@@ -10,6 +10,7 @@ import DirectMessageModal from './modals/DirectMessageModal';
 import AddContactsModal from './modals/AddContactsModal';
 import CreateCampaignModal from './modals/CreateCampaignModal';
 import RenameModal from './modals/RenameModal';
+import DuplicateCampaignModal from './modals/DuplicateCampaignModal';
 import ConfirmModal from './modals/ConfirmModal';
 import VideoTrimmerModal from './modals/VideoTrimmerModal';
 import PhotoStudioModal from './modals/PhotoStudioModal';
@@ -49,6 +50,8 @@ export default function Modals() {
         return 'New campaign';
       case 'rename_campaign':
         return 'Rename campaign';
+      case 'duplicate_campaign':
+        return 'Duplicate campaign';
       case 'rename_account':
         return 'Rename WhatsApp account';
       case 'edit_contact':
@@ -92,6 +95,7 @@ export default function Modals() {
       case 'edit_photo':
         return 'max-w-2xl';
       case 'confirm':
+      case 'duplicate_campaign':
         return 'max-w-md';
       case 'pair_phone':
       case 'add_account':
@@ -224,6 +228,22 @@ export default function Modals() {
                   initialName={(modal() as any)?.currentName || ''}
                   onClose={handleClose}
                 />
+              </Show>
+
+              <Show
+                when={(() => {
+                  const m = modal();
+                  return m?.type === 'duplicate_campaign' ? m : null;
+                })()}
+              >
+                {(m) => (
+                  <DuplicateCampaignModal
+                    campaignId={m().campaignId}
+                    currentName={m().currentName}
+                    targetCount={m().targetCount}
+                    onClose={handleClose}
+                  />
+                )}
               </Show>
 
               <Show when={modal()?.type === 'confirm'}>

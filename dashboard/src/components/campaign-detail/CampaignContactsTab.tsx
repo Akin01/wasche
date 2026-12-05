@@ -1,4 +1,4 @@
-import { createSignal, createMemo, Show, For } from 'solid-js';
+import { createSignal, createMemo, createEffect, Show, For } from 'solid-js';
 import { Checkbox } from '@kobalte/core/checkbox';
 import { deleteRecipients, setActiveModal } from '../store';
 import type { Recipient } from '../types';
@@ -17,6 +17,16 @@ export default function CampaignContactsTab(props: {
   const [searchQuery, setSearchQuery] = createSignal('');
   const [recipientStatusFilter, setRecipientStatusFilter] = createSignal<string>('all');
   const [selectedRecipientIds, setSelectedRecipientIds] = createSignal<number[]>([]);
+  // The tab stays mounted when another campaign opens (e.g. a duplicate): start that one clean,
+  // so a filter or selection never carries over to recipients of a different campaign.
+  createEffect(
+    () => props.campaignId,
+    () => {
+      setSearchQuery('');
+      setRecipientStatusFilter('all');
+      setSelectedRecipientIds([]);
+    }
+  );
 
   /** Each recipient's template variables, parsed once per recipients change. */
   const customFields = createMemo(() => {
@@ -70,21 +80,27 @@ export default function CampaignContactsTab(props: {
     return numeric;
   });
 
+  /** Recipients matching a filter key: `new` is the `is_new` flag, the rest are statuses. */
+  const matchesFilter = (r: Recipient, key: string) =>
+    key === 'new' ? !!r.is_new : r.status.toLowerCase() === key;
   const statusCount = (key: string) =>
     key === 'all'
       ? props.recipients.length
-      : props.recipients.filter((r) => r.status.toLowerCase() === key).length;
+      : props.recipients.filter((r) => matchesFilter(r, key)).length;
   const statusOptions = () =>
-    (['all', 'queued', 'sent', 'failed'] as const).map((key) => ({
-      value: key as string,
-      label: (
-        <span class="inline-flex items-center gap-1.5">
-          <span>{key === 'all' ? 'All' : STATUS_STYLE[key].label}</span>
-          <span class="tabular-nums text-[11px] opacity-70">{statusCount(key)}</span>
-        </span>
-      ),
-      disabled: key !== 'all' && statusCount(key) === 0 && recipientStatusFilter() !== key
-    }));
+    (['all', 'new', 'queued', 'sent', 'failed'] as const)
+      // "New" only matters while some targets are new; hide it otherwise.
+      .filter((key) => key !== 'new' || statusCount(key) > 0 || recipientStatusFilter() === key)
+      .map((key) => ({
+        value: key as string,
+        label: (
+          <span class="inline-flex items-center gap-1.5">
+            <span>{key === 'all' ? 'All' : key === 'new' ? 'New' : STATUS_STYLE[key].label}</span>
+            <span class="tabular-nums text-[11px] opacity-70">{statusCount(key)}</span>
+          </span>
+        ),
+        disabled: key !== 'all' && statusCount(key) === 0 && recipientStatusFilter() !== key
+      }));
 
   const rowJid = (r: Recipient) =>
     r.jid && r.jid.includes('@') ? r.jid : `${r.phone_number.replace(/\D/g, '')}@s.whatsapp.net`;
@@ -93,7 +109,7 @@ export default function CampaignContactsTab(props: {
     let recs = props.recipients;
     const st = recipientStatusFilter().toLowerCase();
     if (st !== 'all') {
-      recs = recs.filter((r) => r.status.toLowerCase() === st);
+      recs = recs.filter((r) => matchesFilter(r, st));
     }
     const q = searchQuery().toLowerCase().trim();
     if (q) {
@@ -379,7 +395,17 @@ export default function CampaignContactsTab(props: {
                         </span>
                       </td>
                       <td>
-                        <StatusChip status={r.status} />
+                        <div class="flex items-center gap-1.5">
+                          <StatusChip status={r.status} />
+                          <Show when={r.is_new}>
+                            <span
+                              class="inline-flex items-center h-5 px-1.5 rounded-md border border-text-muted/60 text-[11px] font-medium text-text-main whitespace-nowrap"
+                              title="Added after this campaign already had targets; not sent to yet"
+                            >
+                              New
+                            </span>
+                          </Show>
+                        </div>
                       </td>
                       <For each={customColumns()}>
                         {(key) => {

@@ -9,7 +9,7 @@ import {
 } from './store';
 import { Progress } from '@kobalte/core/progress';
 import { Checkbox } from '@kobalte/core/checkbox';
-import { Pencil, Trash2, Plus, Check, X, Search } from 'lucide-solid';
+import { Pencil, Trash2, Plus, Check, X, Search, Copy } from 'lucide-solid';
 
 const numberFormat = new Intl.NumberFormat();
 
@@ -163,6 +163,29 @@ export default function CampaignsView() {
               </button>
             }
           >
+            <Show
+              when={
+                selectedCampaignIds().length === 1 &&
+                campaigns().find((c) => c.id === selectedCampaignIds()[0])
+              }
+            >
+              {(c) => (
+                <button
+                  class="btn-secondary leading-(--text-xs--line-height) animate-fade"
+                  onClick={() =>
+                    setActiveModal({
+                      type: 'duplicate_campaign',
+                      campaignId: c().id,
+                      currentName: c().name,
+                      targetCount: c().total_count
+                    })
+                  }
+                >
+                  <Copy size={13} />
+                  <span>Duplicate</span>
+                </button>
+              )}
+            </Show>
             <button
               class="btn-danger leading-(--text-xs--line-height) animate-fade"
               onClick={handleMultiDelete}

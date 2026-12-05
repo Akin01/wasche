@@ -45,6 +45,8 @@ export interface Campaign {
   account_id: string;
   created_at: number;
   updated_at: number;
+  /** Recipients added after the campaign already had targets, not sent to yet. */
+  new_count?: number;
 }
 
 export interface AttachmentInfo {
@@ -66,6 +68,8 @@ export interface Recipient {
   error_reason?: string | null;
   scheduled_at?: number | null;
   sent_at?: number | null;
+  /** Added after the campaign already had targets; cleared once a run sends to it. */
+  is_new?: boolean;
 }
 
 export interface CampaignRun {
@@ -396,6 +400,7 @@ export type ActiveModal =
   | { type: 'import_contacts' }
   | { type: 'create_campaign'; preserveState?: boolean }
   | { type: 'rename_campaign'; campaignId: number; currentName: string }
+  | { type: 'duplicate_campaign'; campaignId: number; currentName: string; targetCount: number }
   | { type: 'rename_account'; accountId: string; currentName: string }
   | { type: 'edit_contact'; jid: string; currentName: string }
   | { type: 'confirm'; title: string; message: string; onConfirm: () => void | Promise<void> }
