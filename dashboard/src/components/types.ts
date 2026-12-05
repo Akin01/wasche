@@ -29,6 +29,49 @@ export interface Account {
   is_active: boolean;
   phone_number?: string | null;
   push_name?: string | null;
+  /** Days of history the phone is asked for when this number is linked. */
+  link_history_days?: number;
+  /** The history the phone is sending, or sent last. */
+  history_sync?: HistorySyncRun | null;
+}
+
+/** History a phone sends in parts: right after linking, or after a full history sync request. */
+export interface HistorySyncRun {
+  started_ms: number;
+  last_ms: number;
+  parts: number;
+  /** New messages stored. */
+  messages: number;
+  /** Percent sent, as the phone reported it; phones do not always report it. */
+  progress: number | null;
+  /** `quiet`: nothing new for 3 minutes without reaching 100%. */
+  state: 'receiving' | 'done' | 'quiet';
+}
+
+/** A full history sync request to an account's phone and what came of it. */
+export interface FullHistorySync {
+  account_id: string;
+  request_id: string;
+  requested_ms: number;
+  from: number | null;
+  days: number | null;
+  state: 'pending' | 'answered' | 'no_answer';
+  response:
+    | 'success'
+    | 'time_expired'
+    | 'declined'
+    | 'generic_error'
+    | 'not_business'
+    | 'hosted_device_not_connected'
+    | 'hosted_device_login_time_not_set'
+    | 'multi_provider_not_configured'
+    | 'unknown'
+    | null;
+  answered_ms: number | null;
+  messages_received: number;
+  last_received_ms: number | null;
+  /** The state in plain words. */
+  message: string;
 }
 export interface Campaign {
   id: number;

@@ -21,13 +21,18 @@ macro_rules! unread_message_filter {
     };
 }
 
+mod full_history_sync;
 mod group_chats;
+mod history_sync_progress;
 mod media_children;
 mod message_changes;
 mod message_search;
 mod personal_chats;
 mod read_state;
 
+pub use full_history_sync::{
+    FULL_SYNC_ANSWER_TIMEOUT_MS, FullHistorySync, FullSyncResponse, FullSyncState,
+};
 pub use group_chats::{
     ChatHistorySync, ChatKind, ChatMessage, ChatMessageChanges, ChatMessagePage, ChatMessageRow,
     GroupChat, GroupChatDetail, GroupChatHistoryInfo, GroupChatMetadata, GroupChatOverview,
@@ -35,6 +40,7 @@ pub use group_chats::{
     MessageAround, MessageOrigin, ShownContent, StoredMedia, chat_kind, shown_content,
     shown_message,
 };
+pub use history_sync_progress::{HistorySyncRun, HistorySyncRunState};
 #[cfg(test)]
 pub(crate) use media_children::fixtures as media_fixtures;
 pub use media_children::{ChildOf, MediaAssociation, media_child_of};
@@ -106,7 +112,8 @@ CREATE INDEX IF NOT EXISTS idx_contacts_search
 
 CREATE TABLE IF NOT EXISTS managed_accounts (
     account_id TEXT PRIMARY KEY,
-    created_at INTEGER NOT NULL
+    created_at INTEGER NOT NULL,
+    link_history_days INTEGER   -- days of history asked for when the number is linked; NULL: default
 );
 
 CREATE TABLE IF NOT EXISTS account_contacts (
@@ -601,7 +608,13 @@ impl Archive {
         read_state::prune_receipts(&connection)?;
         media_children::prune_pending(&connection)?;
         message_changes::prune(&connection)?;
+        full_history_sync::migrate(&connection)?;
+        history_sync_progress::migrate(&connection)?;
 
+        let _ = connection.execute(
+            "ALTER TABLE managed_accounts ADD COLUMN link_history_days INTEGER",
+            [],
+        );
         let _ = connection.execute(
             "ALTER TABLE broadcast_campaigns ADD COLUMN account_id TEXT NOT NULL DEFAULT 'default'",
             [],
@@ -715,6 +728,8 @@ impl Archive {
         message_changes::migrate(&connection)?;
         media_children::migrate(&connection)?;
         message_changes::migrate_history_stubs(&connection)?;
+        full_history_sync::migrate(&connection)?;
+        history_sync_progress::migrate(&connection)?;
         Ok(Self {
             conn: Arc::new(Mutex::new(connection)),
         })
@@ -2356,6 +2371,30 @@ impl Archive {
         Ok(())
     }
 
+    /// Days of history the phone is asked for when the account's number is linked; `None`
+    /// when not set (the engine's default) or the account is not managed.
+    pub fn link_history_days(&self, account_id: &str) -> Result<Option<u32>> {
+        let conn = self.conn.lock().unwrap();
+        Ok(conn
+            .query_row(
+                "SELECT link_history_days FROM managed_accounts WHERE account_id = ?1",
+                params![account_id],
+                |row| row.get::<_, Option<u32>>(0),
+            )
+            .optional()?
+            .flatten())
+    }
+
+    /// Sets the days of history asked for at linking; `false` when the account is not managed.
+    pub fn set_link_history_days(&self, account_id: &str, days: u32) -> Result<bool> {
+        let conn = self.conn.lock().unwrap();
+        let changed = conn.execute(
+            "UPDATE managed_accounts SET link_history_days = ?2 WHERE account_id = ?1",
+            params![account_id, days],
+        )?;
+        Ok(changed > 0)
+    }
+
     pub fn remove_managed_account(&self, account_id: &str) -> Result<()> {
         let mut conn = self.conn.lock().unwrap();
         let tx = conn.transaction()?;
@@ -2391,6 +2430,8 @@ impl Archive {
             "chat_message_pending_changes",
             "chat_message_removals",
             "chat_media_purges",
+            "wa_full_history_syncs",
+            "wa_history_sync_runs",
         ] {
             tx.execute(
                 &format!("DELETE FROM {table} WHERE account_id = ?1"),
@@ -2446,6 +2487,8 @@ impl Archive {
             "chat_message_pending_changes",
             "chat_message_removals",
             "chat_media_purges",
+            "wa_full_history_syncs",
+            "wa_history_sync_runs",
         ] {
             tx.execute(
                 &format!("UPDATE {table} SET account_id = ?1 WHERE account_id = ?2"),
@@ -3352,6 +3395,24 @@ fn seed_recipient_contact(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn test_link_history_days_per_managed_account() {
+        let archive = Archive::in_memory().unwrap();
+        archive.add_managed_account("sales", 1).unwrap();
+        assert_eq!(archive.link_history_days("sales").unwrap(), None);
+        assert!(archive.set_link_history_days("sales", 730).unwrap());
+        assert_eq!(archive.link_history_days("sales").unwrap(), Some(730));
+        // Unmanaged accounts have no setting to change.
+        assert!(!archive.set_link_history_days("ghost", 730).unwrap());
+        assert_eq!(archive.link_history_days("ghost").unwrap(), None);
+        // Re-registering an account keeps its setting; removing it drops it.
+        archive.add_managed_account("sales", 2).unwrap();
+        assert_eq!(archive.link_history_days("sales").unwrap(), Some(730));
+        archive.remove_managed_account("sales").unwrap();
+        archive.add_managed_account("sales", 3).unwrap();
+        assert_eq!(archive.link_history_days("sales").unwrap(), None);
+    }
 
     #[test]
     fn test_contact_links_belong_to_managed_accounts() {

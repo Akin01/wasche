@@ -1,6 +1,7 @@
 import { createSignal, onSettled, Show } from 'solid-js';
-import { showToast, fetchAccounts, setActiveModal } from '../store';
-import { Smartphone, QrCode, RefreshCw, RotateCcw } from '../../icons';
+import { showToast, fetchAccounts, setActiveModal, accounts, setLinkHistoryDays } from '../store';
+import { Smartphone, QrCode, RefreshCw, RotateCcw, History } from '../../icons';
+import LinkHistoryField, { historyLength } from '../LinkHistoryField';
 
 export default function QrScanModal(props: {
   accountId: string;
@@ -44,6 +45,26 @@ export default function QrScanModal(props: {
       }
     } catch {}
     setTimeout(() => setIsQrRotating(false), 500);
+  };
+
+  const linkDays = () =>
+    accounts().find((a) => a.account_id === props.accountId)?.link_history_days ?? 365;
+  const [savingDays, setSavingDays] = createSignal(false);
+  /** A new period restarts pairing, so the QR shown next carries it. */
+  const changeLinkDays = async (days: number) => {
+    if (days === linkDays()) return;
+    setSavingDays(true);
+    setIsQrRotating(true);
+    try {
+      await setLinkHistoryDays(props.accountId, days);
+      setQrCountdown(QR_TIMEOUT_SECS);
+      showToast(`The new QR code asks for ${historyLength(days)} of history`, 'success');
+    } catch (e: unknown) {
+      setIsQrRotating(false);
+      showToast(e instanceof Error ? e.message : String(e), 'error');
+    } finally {
+      setSavingDays(false);
+    }
   };
 
   const startQrPolling = (accId: string) => {
@@ -113,6 +134,19 @@ export default function QrScanModal(props: {
           <li>Point your phone camera to scan the QR code below</li>
         </ol>
       </div>
+
+      <section
+        class="bg-panel border border-border-light rounded-xl p-3 px-4 space-y-2"
+        aria-labelledby="qr-link-history"
+      >
+        <div class="flex items-center gap-2 text-xs font-semibold text-text-main">
+          <History size={14} class="text-accent" />
+          <h3 id="qr-link-history" class="m-0 text-xs font-semibold">
+            History to load when linking
+          </h3>
+        </div>
+        <LinkHistoryField days={linkDays()} onChange={changeLinkDays} disabled={savingDays()} />
+      </section>
 
       <div class="bg-panel p-6 rounded-2xl border border-border-light flex flex-col items-center justify-center min-h-[340px]">
         <Show

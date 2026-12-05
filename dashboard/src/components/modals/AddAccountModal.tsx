@@ -1,9 +1,11 @@
 import { createSignal } from 'solid-js';
 import { setActiveModal, fetchAccounts, showToast } from '../store';
+import LinkHistoryField from '../LinkHistoryField';
 
 export default function AddAccountModal(props: { onClose: () => void }) {
   const [newAccountId, setNewAccountId] = createSignal('');
   const [newAccountPhone, setNewAccountPhone] = createSignal('');
+  const [historyDays, setHistoryDays] = createSignal(365);
 
   const handleSubmit = async () => {
     const id = newAccountId().trim();
@@ -17,7 +19,8 @@ export default function AddAccountModal(props: { onClose: () => void }) {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           account_id: id,
-          phone: newAccountPhone().trim() || undefined
+          phone: newAccountPhone().trim() || undefined,
+          link_history_days: historyDays()
         })
       });
       const data = await res.json();
@@ -66,6 +69,12 @@ export default function AddAccountModal(props: { onClose: () => void }) {
           onInput={(e) => setNewAccountPhone(e.currentTarget.value)}
         />
       </div>
+      <fieldset class="m-0 p-0 border-0 min-w-0">
+        <legend class="block text-xs font-semibold text-text-muted mb-1.5">
+          History to load when linking
+        </legend>
+        <LinkHistoryField days={historyDays()} onChange={setHistoryDays} />
+      </fieldset>
       <div class="flex items-center justify-end gap-2.5 pt-4 border-t border-border">
         <button class="btn-cancel leading-(--text-xs--line-height)" onClick={() => props.onClose()}>
           Cancel

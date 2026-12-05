@@ -3,6 +3,8 @@ import { phoneText } from './MaskedPhone';
 import { sendBlockMessage } from './chats/format';
 import type {
   Account,
+  FullHistorySync,
+  HistorySyncRun,
   Campaign,
   CampaignDetails,
   Chat,
@@ -1332,6 +1334,61 @@ export async function sendDirectMessage(
     const msg = e instanceof Error ? e.message : String(e);
     showToast(`Could not send the message: ${msg}`, 'error');
   }
+}
+
+const fullSyncApi = (accountId: string) =>
+  `/api/accounts/${encodeURIComponent(accountId)}/history/full-sync`;
+
+/** The account's latest full history sync request; `null` when there is none. */
+export async function fetchFullHistorySync(accountId: string): Promise<FullHistorySync | null> {
+  const res = await fetch(fullSyncApi(accountId));
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+  return data.request ?? null;
+}
+
+/** The history the account's phone is sending, or sent last; `null` when none came yet. */
+export async function fetchHistorySyncProgress(accountId: string): Promise<HistorySyncRun | null> {
+  const res = await fetch(`/api/accounts/${encodeURIComponent(accountId)}/history/progress`);
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+  return data.progress ?? null;
+}
+
+/** Asks the account's phone for the history of every chat over `days` days from `from` (unix seconds). */
+export async function requestFullHistorySync(
+  accountId: string,
+  from: number,
+  days: number
+): Promise<FullHistorySync> {
+  const res = await fetch(fullSyncApi(accountId), {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ from, days })
+  });
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+  return data.request;
+}
+
+/**
+ * Sets how many days of history the account's phone is asked for when linked. An unlinked
+ * account restarts pairing so its next QR or code carries it; `linked` means it applies when the
+ * number is linked again.
+ */
+export async function setLinkHistoryDays(
+  accountId: string,
+  days: number
+): Promise<{ days: number; linked: boolean }> {
+  const res = await fetch(`/api/accounts/${encodeURIComponent(accountId)}/link-history`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ days })
+  });
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+  await fetchAccounts();
+  return data;
 }
 
 export async function syncContacts() {
