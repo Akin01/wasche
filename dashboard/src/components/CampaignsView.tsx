@@ -163,29 +163,6 @@ export default function CampaignsView() {
               </button>
             }
           >
-            <Show
-              when={
-                selectedCampaignIds().length === 1 &&
-                campaigns().find((c) => c.id === selectedCampaignIds()[0])
-              }
-            >
-              {(c) => (
-                <button
-                  class="btn-secondary leading-(--text-xs--line-height) animate-fade"
-                  onClick={() =>
-                    setActiveModal({
-                      type: 'duplicate_campaign',
-                      campaignId: c().id,
-                      currentName: c().name,
-                      targetCount: c().total_count
-                    })
-                  }
-                >
-                  <Copy size={13} />
-                  <span>Duplicate</span>
-                </button>
-              )}
-            </Show>
             <button
               class="btn-danger leading-(--text-xs--line-height) animate-fade"
               onClick={handleMultiDelete}
@@ -232,6 +209,9 @@ export default function CampaignsView() {
                 <th>Status</th>
                 <th style={{ 'min-width': '180px' }}>Delivered</th>
                 <th>Delay</th>
+                <th>
+                  <span class="sr-only">Actions</span>
+                </th>
               </tr>
             </thead>
             <tbody>
@@ -239,7 +219,7 @@ export default function CampaignsView() {
                 when={filteredCampaigns().length > 0}
                 fallback={
                   <tr>
-                    <td colspan="7" class="text-center text-text-muted">
+                    <td colspan="8" class="text-center text-text-muted">
                       <Show
                         when={searchQuery()}
                         fallback={
@@ -396,6 +376,27 @@ export default function CampaignsView() {
                           <span class="text-xs text-text-muted tabular-nums whitespace-nowrap">
                             {c.min_delay_secs}&ndash;{c.max_delay_secs}s
                           </span>
+                        </td>
+
+                        <td style={{ 'text-align': 'right' }}>
+                          <button
+                            type="button"
+                            class="btn-secondary h-7 px-2 xl:px-2.5 leading-(--text-xs--line-height)"
+                            title={`Copy '${c.name}' into a new draft`}
+                            aria-label={`Duplicate ${c.name}`}
+                            onClick={() =>
+                              setActiveModal({
+                                type: 'duplicate_campaign',
+                                campaignId: c.id,
+                                currentName: c.name,
+                                targetCount: c.total_count
+                              })
+                            }
+                          >
+                            <Copy size={13} />
+                            {/* The label needs room the table only has on wide screens. */}
+                            <span class="max-xl:hidden">Duplicate</span>
+                          </button>
                         </td>
                       </tr>
                     );
