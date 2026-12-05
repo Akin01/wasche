@@ -336,12 +336,19 @@ impl WhatsAppEngine {
             tx: self.event_tx.clone(),
         };
 
+        let link_history_days = self
+            .archive
+            .link_history_days(&self.account_id())
+            .ok()
+            .flatten()
+            .unwrap_or(DEFAULT_LINK_HISTORY_DAYS);
         let bot = Bot::builder()
             .with_backend(store)
             // Links as WhatsApp's Windows app, which asks the phone for a full history backfill
-            // (up to a year) at pairing and answers older-history requests; a browser link only
-            // gets recent messages. The library ties these four fields together, so the whole
-            // Windows row is set. They only take effect when a device is linked.
+            // (`link_history_days`, a year unless the account sets another) at pairing and
+            // answers older-history requests; a browser link only gets recent messages. The
+            // library ties these four fields together, so the whole Windows row is set. They
+            // only take effect when a device is linked.
             .with_device_props(
                 DevicePropsOverride::new()
                     .with_os("Windows".to_string())
@@ -349,7 +356,7 @@ impl WhatsAppEngine {
                     .with_require_full_sync(true)
                     .with_history_sync_config({
                         let mut config = default_history_sync_config();
-                        config.full_sync_days_limit = Some(365);
+                        config.full_sync_days_limit = Some(link_history_days);
                         config.on_demand_ready = Some(true);
                         config.complete_on_demand_ready = Some(true);
                         config
@@ -2263,8 +2270,13 @@ fn history_status_name(kind: wa::conversation::EndOfHistoryTransferType) -> &'st
     }
 }
 
-/// Longest period a full history sync request may ask for, in days.
+/// Longest period a full history sync request, or the history asked for at linking, may span,
+/// in days.
 pub const MAX_FULL_SYNC_DAYS: u32 = 3650;
+
+/// Days of history the phone is asked for when a number is linked, unless the account sets
+/// another; WhatsApp's Windows app asks for the same.
+pub const DEFAULT_LINK_HISTORY_DAYS: u32 = 365;
 
 fn full_sync_response(
     code: wa::message::peer_data_operation_request_response_message::peer_data_operation_result::FullHistorySyncOnDemandResponseCode,

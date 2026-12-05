@@ -352,8 +352,16 @@ impl WebDashboard {
                 }
             }
 
+            let link_history_days = match link_history_days_param(request_str) {
+                Ok(days) => days,
+                Err(response) => return response,
+            };
             if let Some(id) = account_id {
-                match self.account_manager.add_account(&id).await {
+                match self
+                    .account_manager
+                    .add_account(&id, link_history_days)
+                    .await
+                {
                     Ok(engine) => {
                         let mut pairing_code = None;
                         if let Some(p) = phone {
@@ -512,7 +520,15 @@ impl WebDashboard {
             let acc_id = path
                 .trim_start_matches("/api/accounts/")
                 .trim_end_matches("/reset-pairing");
-            match self.account_manager.reset_account_pairing(acc_id).await {
+            let link_history_days = match link_history_days_param(request_str) {
+                Ok(days) => days,
+                Err(response) => return response,
+            };
+            match self
+                .account_manager
+                .reset_account_pairing(acc_id, link_history_days)
+                .await
+            {
                 Ok(_) => ("200 OK", "application/json", b"{\"success\":true}".to_vec()),
                 Err(e) => (
                     "400 Bad Request",
@@ -576,6 +592,12 @@ impl WebDashboard {
                     format!(r#"{{"error":"{}"}}"#, e).into_bytes(),
                 ),
             }
+        } else if path.starts_with("/api/accounts/") && path.ends_with("/link-history") {
+            let acc_id = percent_decode_str(
+                path.trim_start_matches("/api/accounts/")
+                    .trim_end_matches("/link-history"),
+            );
+            self.link_history_api(method, &acc_id, request_str).await
         } else if path.starts_with("/api/accounts/") && path.ends_with("/history/full-sync") {
             let acc_id = percent_decode_str(
                 path.trim_start_matches("/api/accounts/")
@@ -3420,6 +3442,37 @@ impl WebDashboard {
         }
     }
 
+    /// `PUT /api/accounts/:id/link-history` with `{ "days": n }` sets the history the phone is
+    /// asked for when the number is linked: `{ "days", "linked" }`, where `linked` means it
+    /// applies at the next link after a pairing reset.
+    async fn link_history_api(
+        &self,
+        method: &str,
+        account_id: &str,
+        request_str: &str,
+    ) -> ApiResponse {
+        if method != "PUT" {
+            return error_response("405 Method Not Allowed", "Method not allowed");
+        }
+        let days = request_json(request_str)
+            .and_then(|body| body.get("days").and_then(json_i64))
+            .and_then(|d| u32::try_from(d).ok());
+        let Some(days) = days else {
+            return error_response("400 Bad Request", "days must be a whole number of days");
+        };
+        match self
+            .account_manager
+            .set_link_history_days(account_id, days)
+            .await
+        {
+            Ok(link) => json_response("200 OK", &serde_json::json!(link)),
+            Err(e) => match chat_error_response(&e) {
+                Some(response) => response,
+                None => error_response("500 Internal Server Error", &e.to_string()),
+            },
+        }
+    }
+
     /// `POST /api/accounts/:id/history/full-sync` with `{ "from"?: unix seconds, "days"?: n }`
     /// asks the phone for a full history sync (202 with the request); `GET` reads the latest
     /// request. Both answer `{ "request": … }`.
@@ -3643,6 +3696,24 @@ fn static_mime(mime: &str) -> &'static str {
         other if other.starts_with("image/") => "image/jpeg",
         other if other.starts_with("video/") => "video/mp4",
         _ => "application/octet-stream",
+    }
+}
+
+/// The optional `link_history_days` of an account add or pairing reset body; a 400 response
+/// when it is not a whole number of days (the range is checked by the account manager).
+fn link_history_days_param(request_str: &str) -> Result<Option<u32>, ApiResponse> {
+    let value = request_json(request_str).and_then(|body| body.get("link_history_days").cloned());
+    match value {
+        None | Some(serde_json::Value::Null) => Ok(None),
+        Some(value) => json_i64(&value)
+            .and_then(|d| u32::try_from(d).ok())
+            .map(Some)
+            .ok_or_else(|| {
+                error_response(
+                    "400 Bad Request",
+                    "link_history_days must be a whole number of days",
+                )
+            }),
     }
 }
 
@@ -4956,5 +5027,67 @@ mod tests {
 
         let (status, _) = call(&web, "DELETE", uri, None).await;
         assert_eq!(status, "405 Method Not Allowed");
+    }
+
+    #[tokio::test]
+    async fn test_link_history_route() {
+        let (web, archive, _dir) = dashboard().await;
+        archive.add_managed_account("sales", 1).unwrap();
+        let uri = "/api/accounts/sales/link-history";
+
+        for body in [
+            json!({ "days": 0 }),
+            json!({ "days": 3651 }),
+            json!({ "days": "two years" }),
+            json!({}),
+        ] {
+            let (status, res) = call(&web, "PUT", uri, Some(body.clone())).await;
+            assert_eq!(status, "400 Bad Request", "{body}: {res}");
+        }
+        assert_eq!(archive.link_history_days("sales").unwrap(), None);
+
+        // An account without a running engine is not linked; its next pairing carries it.
+        let (status, res) = call(&web, "PUT", uri, Some(json!({ "days": 1825 }))).await;
+        assert_eq!(status, "200 OK", "{res}");
+        assert_eq!(res, json!({ "days": 1825, "linked": false }));
+        assert_eq!(archive.link_history_days("sales").unwrap(), Some(1825));
+
+        let (status, _) = call(
+            &web,
+            "PUT",
+            "/api/accounts/ghost/link-history",
+            Some(json!({ "days": 730 })),
+        )
+        .await;
+        assert_eq!(status, "404 Not Found");
+        let (status, _) = call(&web, "GET", uri, None).await;
+        assert_eq!(status, "405 Method Not Allowed");
+
+        // Adding or re-pairing an account refuses a period outside 1..=3650 days before
+        // touching it.
+        for (uri, body) in [
+            (
+                "/api/accounts",
+                json!({ "account_id": "fresh", "link_history_days": 0 }),
+            ),
+            (
+                "/api/accounts",
+                json!({ "account_id": "fresh", "link_history_days": "a lot" }),
+            ),
+            (
+                "/api/accounts/sales/reset-pairing",
+                json!({ "link_history_days": 5000 }),
+            ),
+        ] {
+            let (status, res) = call(&web, "POST", uri, Some(body.clone())).await;
+            assert_eq!(status, "400 Bad Request", "{uri} {body}: {res}");
+        }
+        assert!(
+            !archive
+                .get_managed_accounts()
+                .unwrap()
+                .contains(&"fresh".to_string())
+        );
+        assert_eq!(archive.link_history_days("sales").unwrap(), Some(1825));
     }
 }

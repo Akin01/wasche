@@ -110,7 +110,8 @@ CREATE INDEX IF NOT EXISTS idx_contacts_search
 
 CREATE TABLE IF NOT EXISTS managed_accounts (
     account_id TEXT PRIMARY KEY,
-    created_at INTEGER NOT NULL
+    created_at INTEGER NOT NULL,
+    link_history_days INTEGER   -- days of history asked for when the number is linked; NULL: default
 );
 
 CREATE TABLE IF NOT EXISTS account_contacts (
@@ -607,6 +608,10 @@ impl Archive {
         message_changes::prune(&connection)?;
         full_history_sync::migrate(&connection)?;
 
+        let _ = connection.execute(
+            "ALTER TABLE managed_accounts ADD COLUMN link_history_days INTEGER",
+            [],
+        );
         let _ = connection.execute(
             "ALTER TABLE broadcast_campaigns ADD COLUMN account_id TEXT NOT NULL DEFAULT 'default'",
             [],
@@ -2362,6 +2367,30 @@ impl Archive {
         Ok(())
     }
 
+    /// Days of history the phone is asked for when the account's number is linked; `None`
+    /// when not set (the engine's default) or the account is not managed.
+    pub fn link_history_days(&self, account_id: &str) -> Result<Option<u32>> {
+        let conn = self.conn.lock().unwrap();
+        Ok(conn
+            .query_row(
+                "SELECT link_history_days FROM managed_accounts WHERE account_id = ?1",
+                params![account_id],
+                |row| row.get::<_, Option<u32>>(0),
+            )
+            .optional()?
+            .flatten())
+    }
+
+    /// Sets the days of history asked for at linking; `false` when the account is not managed.
+    pub fn set_link_history_days(&self, account_id: &str, days: u32) -> Result<bool> {
+        let conn = self.conn.lock().unwrap();
+        let changed = conn.execute(
+            "UPDATE managed_accounts SET link_history_days = ?2 WHERE account_id = ?1",
+            params![account_id, days],
+        )?;
+        Ok(changed > 0)
+    }
+
     pub fn remove_managed_account(&self, account_id: &str) -> Result<()> {
         let mut conn = self.conn.lock().unwrap();
         let tx = conn.transaction()?;
@@ -3360,6 +3389,24 @@ fn seed_recipient_contact(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn test_link_history_days_per_managed_account() {
+        let archive = Archive::in_memory().unwrap();
+        archive.add_managed_account("sales", 1).unwrap();
+        assert_eq!(archive.link_history_days("sales").unwrap(), None);
+        assert!(archive.set_link_history_days("sales", 730).unwrap());
+        assert_eq!(archive.link_history_days("sales").unwrap(), Some(730));
+        // Unmanaged accounts have no setting to change.
+        assert!(!archive.set_link_history_days("ghost", 730).unwrap());
+        assert_eq!(archive.link_history_days("ghost").unwrap(), None);
+        // Re-registering an account keeps its setting; removing it drops it.
+        archive.add_managed_account("sales", 2).unwrap();
+        assert_eq!(archive.link_history_days("sales").unwrap(), Some(730));
+        archive.remove_managed_account("sales").unwrap();
+        archive.add_managed_account("sales", 3).unwrap();
+        assert_eq!(archive.link_history_days("sales").unwrap(), None);
+    }
 
     #[test]
     fn test_contact_links_belong_to_managed_accounts() {

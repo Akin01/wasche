@@ -15,7 +15,7 @@ async fn setup_test_server() -> WascheMcpServer {
     let account_manager = AccountManager::init(dir.path().to_path_buf(), archive.clone())
         .await
         .unwrap();
-    let _ = account_manager.add_account("default").await;
+    let _ = account_manager.add_account("default", None).await;
     let (sidecar_handle, _worker) = SidecarHandle::new(archive, account_manager.clone());
 
     WascheMcpServer::new(account_manager, Arc::new(sidecar_handle))
@@ -45,8 +45,9 @@ async fn test_mcp_multi_account_management() {
 
     // 2. Add 'sales' account
     let add_res = server
-        .whatsapp_add_account(Parameters(AccountRequiredParams {
+        .whatsapp_add_account(Parameters(LinkAccountParams {
             account_id: "sales".to_string(),
+            link_history_days: Some(730),
         }))
         .await
         .unwrap();
@@ -56,6 +57,28 @@ async fn test_mcp_multi_account_management() {
     let accounts_json = server.whatsapp_list_accounts().await.unwrap();
     assert!(accounts_json.contains("sales"));
     assert!(accounts_json.contains("default"));
+    // The history asked for at linking: as set for 'sales', a year for 'default'.
+    let accounts: serde_json::Value = serde_json::from_str(&accounts_json).unwrap();
+    let days = |id: &str| {
+        accounts
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|a| a["account_id"] == id)
+            .unwrap()["link_history_days"]
+            .clone()
+    };
+    assert_eq!(days("sales"), 730);
+    assert_eq!(days("default"), 365);
+    assert!(
+        server
+            .whatsapp_add_account(Parameters(LinkAccountParams {
+                account_id: "archive".to_string(),
+                link_history_days: Some(0),
+            }))
+            .await
+            .is_err()
+    );
 
     // 4. Switch active account to 'sales'
     let switch_res = server

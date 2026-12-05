@@ -275,6 +275,18 @@ pub struct AccountRequiredParams {
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct LinkAccountParams {
+    #[schemars(
+        description = "Account ID identifier (e.g. 'work', 'sales', 'support', 'second_number')"
+    )]
+    pub account_id: String,
+    #[schemars(
+        description = "Optional days of history (1-3650) to ask the phone for when the number is linked, e.g. 730 for two years. Defaults to the account's setting, 365 when never set. The phone may send less."
+    )]
+    pub link_history_days: Option<u32>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub struct RenameAccountParams {
     #[schemars(description = "Existing account ID to rename (e.g. 'work')")]
     pub old_account_id: String,
@@ -993,14 +1005,17 @@ impl WascheMcpServer {
     }
 
     #[tool(
-        description = "Create and register a new WhatsApp account/number connection (e.g. 'work', 'sales'). Begins pairing process immediately."
+        description = "Create and register a new WhatsApp account/number connection (e.g. 'work', 'sales'). Begins pairing process immediately. `link_history_days` sets how far back the phone is asked to send history when the number is linked (365 days by default)."
     )]
     pub async fn whatsapp_add_account(
         &self,
-        Parameters(params): Parameters<AccountRequiredParams>,
+        Parameters(params): Parameters<LinkAccountParams>,
     ) -> Result<String, String> {
         if self.bridge_port.is_some() {
-            let body = serde_json::json!({ "account_id": params.account_id });
+            let body = serde_json::json!({
+                "account_id": params.account_id,
+                "link_history_days": params.link_history_days,
+            });
             let _ = self.bridge_post_json("/api/accounts/add", &body)?;
             return Ok(format!(
                 "Account '{}' registered successfully. You can now call 'whatsapp_get_qr_code' or 'whatsapp_pair_with_phone' for account '{}'.",
@@ -1009,7 +1024,7 @@ impl WascheMcpServer {
         }
         let account_manager = self.account_manager.as_ref().unwrap();
         account_manager
-            .add_account(&params.account_id)
+            .add_account(&params.account_id, params.link_history_days)
             .await
             .map_err(|e| e.to_string())?;
 
@@ -1902,17 +1917,17 @@ impl WascheMcpServer {
     }
 
     #[tool(
-        description = "Reset local pairing session and keys for an account, preparing it for re-pairing via QR or phone code."
+        description = "Reset local pairing session and keys for an account, preparing it for re-pairing via QR or phone code. `link_history_days` sets how far back the phone is asked to send history when the number is linked again (365 days by default)."
     )]
     pub async fn whatsapp_reset_account_pairing(
         &self,
-        Parameters(params): Parameters<AccountRequiredParams>,
+        Parameters(params): Parameters<LinkAccountParams>,
     ) -> Result<String, String> {
         if self.bridge_port.is_some() {
-            self.bridge_post_empty(&format!(
-                "/api/accounts/{}/reset-pairing",
-                params.account_id
-            ))?;
+            self.bridge_post_json(
+                &format!("/api/accounts/{}/reset-pairing", params.account_id),
+                &serde_json::json!({ "link_history_days": params.link_history_days }),
+            )?;
             return Ok(format!(
                 "Reset pairing for account '{}'. Call 'whatsapp_get_qr_code' or 'whatsapp_pair_with_phone' to link.",
                 params.account_id
@@ -1920,7 +1935,7 @@ impl WascheMcpServer {
         }
         let account_manager = self.account_manager.as_ref().unwrap();
         account_manager
-            .reset_account_pairing(&params.account_id)
+            .reset_account_pairing(&params.account_id, params.link_history_days)
             .await
             .map_err(|e| e.to_string())?;
 

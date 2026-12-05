@@ -1,9 +1,25 @@
 import { createSignal, Show } from 'solid-js';
-import { showToast } from '../store';
+import { accounts, setLinkHistoryDays, showToast } from '../store';
+import LinkHistoryField from '../LinkHistoryField';
 
 export default function PairPhoneModal(props: { accountId: string; onClose: () => void }) {
   const [pairCode, setPairCode] = createSignal<string | null>(null);
   const [pairPhoneInput, setPairPhoneInput] = createSignal('');
+  const [savingDays, setSavingDays] = createSignal(false);
+  const linkDays = () =>
+    accounts().find((a) => a.account_id === props.accountId)?.link_history_days ?? 365;
+  /** A new period restarts pairing, so it is set before a code is requested. */
+  const changeLinkDays = async (days: number) => {
+    if (days === linkDays()) return;
+    setSavingDays(true);
+    try {
+      await setLinkHistoryDays(props.accountId, days);
+    } catch (e: unknown) {
+      showToast(e instanceof Error ? e.message : String(e), 'error');
+    } finally {
+      setSavingDays(false);
+    }
+  };
 
   const handleRequestCode = async () => {
     const phone = pairPhoneInput().trim();
@@ -46,6 +62,16 @@ export default function PairPhoneModal(props: { accountId: string; onClose: () =
           onInput={(e) => setPairPhoneInput(e.currentTarget.value)}
         />
       </div>
+      <fieldset class="m-0 p-0 border-0 min-w-0">
+        <legend class="block text-xs font-semibold text-text-muted mb-1.5">
+          History to load when linking
+        </legend>
+        <LinkHistoryField
+          days={linkDays()}
+          onChange={changeLinkDays}
+          disabled={savingDays() || pairCode() !== null}
+        />
+      </fieldset>
 
       <Show when={pairCode()}>
         <div class="p-4 bg-panel rounded-xl border border-accent text-center space-y-1">
@@ -61,7 +87,11 @@ export default function PairPhoneModal(props: { accountId: string; onClose: () =
         <button class="btn-cancel leading-(--text-xs--line-height)" onClick={() => props.onClose()}>
           Cancel
         </button>
-        <button class="btn-accent leading-(--text-xs--line-height)" onClick={handleRequestCode}>
+        <button
+          class="btn-accent leading-(--text-xs--line-height)"
+          onClick={handleRequestCode}
+          disabled={savingDays()}
+        >
           Request pairing code
         </button>
       </div>

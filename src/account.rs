@@ -13,8 +13,9 @@ use crate::archive::{
     GroupSendBlock, MessageAnchor, MessageTarget, PersonalChatDetail, chat_kind,
 };
 use crate::whatsapp::{
-    ChatError, ChatReadOutcome, ConnectionStatus, DeleteScope, MediaQuality, MessageDeletion,
-    WhatsAppEngine, chat_jid_from_input, check_editable, deletion_for_everyone,
+    ChatError, ChatReadOutcome, ConnectionStatus, DEFAULT_LINK_HISTORY_DAYS, DeleteScope,
+    MAX_FULL_SYNC_DAYS, MediaQuality, MessageDeletion, WhatsAppEngine, chat_jid_from_input,
+    check_editable, deletion_for_everyone,
 };
 
 /// Cached group chat metadata younger than this is served without asking WhatsApp.
@@ -27,6 +28,32 @@ pub struct AccountSummary {
     pub phone_number: Option<String>,
     pub push_name: Option<String>,
     pub is_active: bool,
+    /// Days of history the phone is asked for when this number is linked.
+    #[serde(default = "default_link_history_days")]
+    pub link_history_days: u32,
+}
+
+fn default_link_history_days() -> u32 {
+    DEFAULT_LINK_HISTORY_DAYS
+}
+
+/// The days of history asked for when an account's number is linked, after a change.
+#[derive(Clone, Debug, Serialize, PartialEq, Eq)]
+pub struct LinkHistory {
+    pub days: u32,
+    /// The number is linked already, so the period applies when it is linked again
+    /// (after a pairing reset); otherwise the next QR or pairing code carries it.
+    pub linked: bool,
+}
+
+fn check_link_history_days(days: u32) -> Result<()> {
+    if !(1..=MAX_FULL_SYNC_DAYS).contains(&days) {
+        return Err(ChatError::Invalid(format!(
+            "link_history_days must be between 1 and {MAX_FULL_SYNC_DAYS}"
+        ))
+        .into());
+    }
+    Ok(())
 }
 
 /// A failed `?refresh=1` of one account's group chat list.
@@ -172,7 +199,16 @@ impl AccountManager {
         Ok(engine)
     }
 
-    pub async fn reset_account_pairing(&self, account_id: &str) -> Result<Arc<WhatsAppEngine>> {
+    /// Wipes the account's pairing and starts a new pairing session; `link_history_days`, when
+    /// given, becomes the history asked for when the number is linked again.
+    pub async fn reset_account_pairing(
+        &self,
+        account_id: &str,
+        link_history_days: Option<u32>,
+    ) -> Result<Arc<WhatsAppEngine>> {
+        if let Some(days) = link_history_days {
+            check_link_history_days(days)?;
+        }
         let clean_id = account_id.trim();
         let mut lock = self.accounts.write().await;
         if let Some(engine) = lock.remove(clean_id) {
@@ -201,11 +237,23 @@ impl AccountManager {
         std::fs::create_dir_all(&account_dir)?;
         drop(lock);
 
+        if let Some(days) = link_history_days {
+            self.archive.set_link_history_days(clean_id, days)?;
+        }
         info!("Reset session and pairing store for account '{}'", clean_id);
         self.spawn_account_engine(clean_id).await
     }
 
-    pub async fn add_account(&self, account_id: &str) -> Result<Arc<WhatsAppEngine>> {
+    /// Registers an account and starts pairing it; `link_history_days` is the history its phone
+    /// is asked for when linked (a year when absent).
+    pub async fn add_account(
+        &self,
+        account_id: &str,
+        link_history_days: Option<u32>,
+    ) -> Result<Arc<WhatsAppEngine>> {
+        if let Some(days) = link_history_days {
+            check_link_history_days(days)?;
+        }
         let clean_id = account_id.trim();
         if clean_id.is_empty() {
             return Err(anyhow!("Account ID cannot be empty"));
@@ -248,10 +296,45 @@ impl AccountManager {
             .unwrap_or_default()
             .as_secs() as i64;
         let _ = self.archive.add_managed_account(clean_id, now);
+        if let Some(days) = link_history_days {
+            self.archive.set_link_history_days(clean_id, days)?;
+        }
 
         let engine = self.spawn_account_engine(clean_id).await?;
         info!("Added new WhatsApp account '{}'", clean_id);
         Ok(engine)
+    }
+
+    /// Sets the days of history the phone is asked for when the account's number is linked.
+    /// An unlinked account's pairing session restarts so its next QR or pairing code carries
+    /// the period; a linked one keeps running and uses it when it is linked again.
+    pub async fn set_link_history_days(&self, account_id: &str, days: u32) -> Result<LinkHistory> {
+        check_link_history_days(days)?;
+        if !self.archive.set_link_history_days(account_id, days)? {
+            return Err(ChatError::NotFound(format!("Account '{account_id}' not found")).into());
+        }
+        let engine = self.accounts.read().await.get(account_id).cloned();
+        let Some(engine) = engine else {
+            return Ok(LinkHistory {
+                days,
+                linked: false,
+            });
+        };
+        let linked = engine.read_stored_identity().0.is_some()
+            || matches!(
+                engine.get_status().await,
+                ConnectionStatus::Connected { .. }
+            );
+        if !linked {
+            let removed = self.accounts.write().await.remove(account_id);
+            if let Some(old) = removed {
+                old.shutdown().await;
+            }
+            tokio::time::sleep(tokio::time::Duration::from_millis(150)).await;
+            self.spawn_account_engine(account_id).await?;
+            info!("Restarted pairing for account '{account_id}' to ask for {days} days of history");
+        }
+        Ok(LinkHistory { days, linked })
     }
 
     pub async fn remove_account(&self, account_id: &str) -> Result<()> {
@@ -473,6 +556,12 @@ impl AccountManager {
                 phone_number: phone,
                 push_name: name,
                 is_active: *id == active_id,
+                link_history_days: self
+                    .archive
+                    .link_history_days(id)
+                    .ok()
+                    .flatten()
+                    .unwrap_or(DEFAULT_LINK_HISTORY_DAYS),
             });
         }
 

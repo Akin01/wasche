@@ -29,6 +29,8 @@ export interface Account {
   is_active: boolean;
   phone_number?: string | null;
   push_name?: string | null;
+  /** Days of history the phone is asked for when this number is linked. */
+  link_history_days?: number;
 }
 
 /** A full history sync request to an account's phone and what came of it. */

@@ -27,14 +27,14 @@ Parameter notation:
 | Tool Name | Parameters | Description |
 | :--- | :--- | :--- |
 | `whatsapp_list_accounts` | _none_ | Lists all registered accounts, connection states (`Connected`, `Connecting`, `Disconnected`), phone numbers, and active indicator. |
-| `whatsapp_add_account` | `account_id` | Registers a new account identifier and begins pairing. |
+| `whatsapp_add_account` | `account_id`, optional `link_history_days` | Registers a new account identifier and begins pairing. `link_history_days` (1–3650, default 365) is how far back the phone is asked to send history when the number is linked; the phone may send less. |
 | `whatsapp_set_active_account` | `account_id` | Switches the default active account for subsequent operations. |
 | `whatsapp_remove_account` | `account_id` | Shuts down account engine, drops connection, and removes local workspace. |
 | `whatsapp_rename_account` | `old_account_id`, `new_account_id` | Renames an account identifier across databases, directories, and campaigns. |
 | `whatsapp_get_status` | `account_id?` | Checks WhatsApp connection status, paired phone number, and push name. |
 | `whatsapp_get_qr_code` | `account_id?` | Generates WhatsApp pairing QR code (raw string, terminal ASCII, deep link, local HTML file). |
 | `whatsapp_pair_with_phone` | `phone_number`, `account_id?` | Requests an 8-character pairing code to link phone without scanning QR. |
-| `whatsapp_reset_account_pairing` | `account_id` | Clears local pairing session and keys for an account, preparing it for re-pairing. |
+| `whatsapp_reset_account_pairing` | `account_id`, optional `link_history_days` | Clears local pairing session and keys for an account, preparing it for re-pairing. `link_history_days` sets the history asked for when the number is linked again. |
 
 ## 2. Direct Messaging & Media (3 Tools)
 

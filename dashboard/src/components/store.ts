@@ -1362,6 +1362,26 @@ export async function requestFullHistorySync(
   return data.request;
 }
 
+/**
+ * Sets how many days of history the account's phone is asked for when linked. An unlinked
+ * account restarts pairing so its next QR or code carries it; `linked` means it applies when the
+ * number is linked again.
+ */
+export async function setLinkHistoryDays(
+  accountId: string,
+  days: number
+): Promise<{ days: number; linked: boolean }> {
+  const res = await fetch(`/api/accounts/${encodeURIComponent(accountId)}/link-history`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ days })
+  });
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+  await fetchAccounts();
+  return data;
+}
+
 export async function syncContacts() {
   try {
     const res = await fetch('/api/contacts/sync', { method: 'POST' });
