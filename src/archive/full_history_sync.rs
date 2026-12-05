@@ -20,8 +20,8 @@ CREATE TABLE IF NOT EXISTS wa_full_history_syncs (
     account_id        TEXT NOT NULL,
     request_id        TEXT NOT NULL,
     requested_ms      INTEGER NOT NULL,
-    from_ts           INTEGER,                  -- unix seconds the period starts at; NULL: now
-    days              INTEGER,                  -- length of the period; NULL: the phone's default
+    from_ts           INTEGER,                  -- unix seconds of the period's first day; NULL: the phone's default
+    days              INTEGER,                  -- length of the period from from_ts; NULL: the phone's default
     response          TEXT,                     -- FullSyncResponse::as_str; NULL: no answer yet
     answered_ms       INTEGER,
     messages_received INTEGER NOT NULL DEFAULT 0, -- new messages stored since the answer
@@ -100,7 +100,7 @@ impl FullSyncResponse {
             Self::Declined => "The request was declined on the phone.",
             Self::GenericError => "The phone could not share its history. Try again later.",
             Self::NotBusiness => {
-                "Your phone only shares full history from the WhatsApp Business app. Re-link this number to load its full history: WhatsApp sends it right after linking."
+                "Only the WhatsApp Business app shares full history on request. Re-link this number to load its history: WhatsApp sends it right after linking."
             }
             Self::HostedDeviceNotConnected
             | Self::HostedDeviceLoginTimeNotSet
@@ -128,7 +128,7 @@ pub struct FullHistorySync {
     pub account_id: String,
     pub request_id: String,
     pub requested_ms: i64,
-    /// Unix seconds the requested period starts at; `None`: now.
+    /// Unix seconds of the requested period's first day; `None`: the phone's default.
     pub from: Option<i64>,
     /// Length of the requested period in days; `None`: the phone's default.
     pub days: Option<i64>,

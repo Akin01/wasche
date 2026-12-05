@@ -1346,15 +1346,16 @@ export async function fetchFullHistorySync(accountId: string): Promise<FullHisto
   return data.request ?? null;
 }
 
-/** Asks the account's phone for the history of every chat over the last `days` days. */
+/** Asks the account's phone for the history of every chat over `days` days from `from` (unix seconds). */
 export async function requestFullHistorySync(
   accountId: string,
+  from: number,
   days: number
 ): Promise<FullHistorySync> {
   const res = await fetch(fullSyncApi(accountId), {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ days })
+    body: JSON.stringify({ from, days })
   });
   const data = await res.json();
   if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);

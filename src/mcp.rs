@@ -917,12 +917,12 @@ pub struct RequestFullHistorySyncParams {
     #[serde(default)]
     pub account_id: Option<String>,
     #[schemars(
-        description = "Optional length of the period to sync, in days (1-3650), e.g. 30, 90 or 365. Defaults to what the phone shares."
+        description = "Optional length of the period to sync in days (1-3650), counted from `from`. Leave it out with `from` to sync from that date until today; give it alone for the last N days, e.g. 30, 90 or 365."
     )]
     #[serde(default)]
     pub days: Option<u32>,
     #[schemars(
-        description = "Optional unix timestamp in seconds the period starts at. Defaults to now."
+        description = "Optional unix timestamp in seconds of a past date: the history of every chat since that day is requested (until today, unless `days` ends the period sooner). Defaults to what the phone shares."
     )]
     #[serde(default)]
     pub from: Option<u64>,
@@ -3265,7 +3265,7 @@ impl WascheMcpServer {
     }
 
     #[tool(
-        description = "Ask the account's primary phone for a full history sync: the history of every chat (group and personal), optionally limited to `days` back from `from`. Use it to fill chats that have no stored messages, which whatsapp_sync_chat_history cannot reach. Waits up to 15 seconds for the phone's answer and returns the request: `state` (pending, answered, no_answer), `response` (success, declined, not_business, …), `messages_received` and a plain `message`. Only phones on the WhatsApp Business app share full history this way; a regular phone answers `not_business`, and re-linking the number is then the way to load its history. One request per account waits for an answer at a time."
+        description = "Ask the account's primary phone for a full history sync: the history of every chat (group and personal) since a past date `from` (unix seconds) until today, or for `days` days from it. Use it to fill chats that have no stored messages, or a past period, which whatsapp_sync_chat_history cannot reach. Waits up to 15 seconds for the phone's answer and returns the request: `state` (pending, answered, no_answer), `response` (success, declined, not_business, …), `messages_received` and a plain `message`. Only phones on the WhatsApp Business app share full history this way; a regular phone answers `not_business` whatever the period, and re-linking the number is then the way to load its history. One request per account waits for an answer at a time."
     )]
     pub async fn whatsapp_request_full_history_sync(
         &self,

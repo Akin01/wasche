@@ -1367,10 +1367,12 @@ impl WhatsAppEngine {
         Ok(anchor)
     }
 
-    /// Asks the primary phone for the history of every chat (`days` back from `from`, unix
-    /// seconds; the phone's defaults when absent). Returns as soon as the request is sent. The
-    /// phone answers with a response code (see [`FullSyncResponse`]); any history it shares
-    /// arrives as history syncs. One request per account waits for an answer at a time.
+    /// Asks the primary phone for the history of every chat over a period: `days` days from
+    /// `from` (unix seconds, a past date). With `from` alone, the period runs from that day to
+    /// today; the phone's defaults apply to what is absent. Returns as
+    /// soon as the request is sent. The phone answers with a response code (see
+    /// [`FullSyncResponse`]); any history it shares arrives as history syncs. One request per
+    /// account waits for an answer at a time.
     pub async fn request_full_history_sync(
         &self,
         from: Option<u64>,
@@ -1381,6 +1383,14 @@ impl WhatsAppEngine {
                 ChatError::Invalid("from must be a unix timestamp in seconds".into()).into(),
             );
         }
+        if from.is_some_and(|from| from as i64 > now_secs()) {
+            return Err(ChatError::Invalid("from must not be in the future".into()).into());
+        }
+        // A date alone means "since then": the days up to and including today.
+        let days = match (from, days) {
+            (Some(from), None) => Some(((now_secs() - from as i64) / 86_400 + 1) as u32),
+            _ => days,
+        };
         if let Some(days) = days
             && !(1..=MAX_FULL_SYNC_DAYS).contains(&days)
         {
@@ -4461,8 +4471,27 @@ mod tests {
             code(engine.request_full_history_sync(Some(0), None).await),
             "invalid"
         );
+        let tomorrow = (now_secs() + 86_400) as u64;
         assert_eq!(
-            code(engine.request_full_history_sync(None, Some(30)).await),
+            code(
+                engine
+                    .request_full_history_sync(Some(tomorrow), Some(1))
+                    .await
+            ),
+            "invalid"
+        );
+        // A date alone runs up to today, so one older than the longest period is refused.
+        let too_old = (now_secs() - (i64::from(MAX_FULL_SYNC_DAYS) + 10) * 86_400) as u64;
+        assert_eq!(
+            code(engine.request_full_history_sync(Some(too_old), None).await),
+            "invalid"
+        );
+        assert_eq!(
+            code(
+                engine
+                    .request_full_history_sync(Some(1_767_225_600), None)
+                    .await
+            ),
             "offline"
         );
         // Nothing was recorded for the refused requests.
