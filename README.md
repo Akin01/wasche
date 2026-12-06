@@ -29,7 +29,7 @@
 - **One Shared Daemon for Every Agent**: A background daemon owns the WhatsApp connections, scheduler and dashboard. Each MCP client process is a thin bridge to it, started and stopped by its client without affecting the daemon, so every agent and session on the machine talks to the same WhatsApp process.
 - **Multi-Sender Account Pooling & Load Balancing**: Pool multiple WhatsApp numbers into a single campaign (`account_id: "Grlossy, sales"` or `"all"`) with parallel workers and strict per-account typing mutual exclusion.
 - **Anti-Ban Heuristics**: Proportional typing presence (`Chatstate::Composing`), configurable randomized inter-recipient jitter (e.g. 5–15s or 20–45s), single-flight transaction locks, pre-persisted idempotency stanza IDs, and 3-strike circuit breakers with operator-action auto-quarantine reset.
-- **Embedded Web Dashboard (SPA)**: Modern client-side SPA (SolidJS v2 + Vite 8) embedded directly into the binary via `rust-embed` (`http://127.0.0.1:3030`), featuring live delivery log streams, automatic run focus on re-run, instant campaign search, inline jitter editor, and multi-account selection popover.
+- **Embedded Web Dashboard (SPA)**: Modern client-side SPA (SolidJS v2 + Vite 8) embedded directly into the binary via `rust-embed` (`http://127.0.0.1:3030`), featuring a Chats page (group and personal chats side by side, message search, read state, deletes and edits), history sync from the phone, live delivery log streams, automatic run focus on re-run, instant campaign search, campaign duplication, a template editor that checks variables as you type, and multi-account selection popover.
 - **SQLite Durability**: Complete local storage for Noise E2EE session keys, campaign queues, contacts, and delivery audit logs with automatic WAL checkpointing.
 
 ## Quick start
@@ -100,7 +100,7 @@ Message bodies of WhatsApp chats, both group chats and personal 1:1 chats, with 
 
 - [MCP Tools Reference](docs/mcp-tools.md): every tool and its parameters
 - [Daemon & MCP Clients](docs/daemon-and-mcp-clients.md): process model, sharing one daemon across agents, mixed versions, upgrades and troubleshooting
-- [Architecture Specification](docs/whatsapp-mcp-scheduler-architecture.md): system diagram, multi-account model, pacing and scheduler internals
+- [Architecture Specification](docs/whatsapp-mcp-scheduler-architecture.md): system diagram, multi-account model, pacing and scheduler internals, chat storage and REST API
 - [Development](docs/development.md): demo data fixtures
 - [Broadcast Durability & Anti-Abuse Realities](docs/broadcast-durability-and-anti-abuse.md)
 - [WhatsApp Media & Multi-Attachment Protocol Realities](docs/whatsapp-media-multi-attachment-realities.md)

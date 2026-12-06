@@ -63,12 +63,13 @@ Add to your workspace `.mcp.json`:
 
 ## Key Features
 
-- **48 Native MCP Tools**: Full programmatic control across Account Lifecycle (9), Direct Messaging (3), Contacts (5), Contact Groups & Import (9), Broadcast Campaigns (8), Queue & Media Attachments (10), Execution Runs & Logs (3), and Dashboard Monitoring (1).
-- **Contact Groups & CSV/Excel Import**: Segment contacts into named groups, queue a whole group into a campaign, and import `.csv` / `.xlsx` / `.xls` files with international phone normalization; extra columns become `{template}` variables.
-- **Primary Daemon & Lightweight MCP Bridge**: Multiple AI agent subagents or parallel sessions connect smoothly without TCP socket or SQLite lock collisions; secondary instances auto-proxy via lightweight REST bridge.
+- **58 Native MCP Tools**: Full programmatic control across Account Lifecycle (9), Direct Messaging (3), Contacts (5), Contact Groups & Import (9), Broadcast Campaigns (9), Queue & Media Attachments (10), Execution Runs & Logs (3), Dashboard Monitoring (1), and WhatsApp Chats (9).
+- **WhatsApp Chats**: Read, search and answer the group and personal chats of every linked number, with read state, deletions and edits; load older history per chat or ask the phone for a full history sync.
+- **Contact Groups & CSV/Excel Import**: Segment contacts into named groups, queue a whole group into a campaign, and import `.csv` / `.xlsx` / `.xls` files with international phone normalization; extra columns become `{template}` variables, and `{sender_name}` / `{device_name}` sign each message with its sender.
+- **One Shared Daemon**: A background `wasche daemon` owns the WhatsApp connections, scheduler and dashboard; every MCP client process is a thin bridge to it, so agents and sessions share one WhatsApp process and stopping a client never stops campaigns.
 - **Multi-Sender Account Pooling & Load Balancing**: Pool multiple WhatsApp numbers into a single campaign (`account_id: "Grlossy, sales"` or `"all"`) with SIM-level typing mutual exclusion.
 - **Anti-Ban Pacing Heuristics**: Dynamic typing presence (`Chatstate::Composing`), configurable randomized inter-recipient jitter (e.g. 5–15s or 20–45s), single-flight transaction locks, pre-persisted stanza IDs, and 3-strike circuit breakers.
-- **Embedded Web Dashboard (SPA)**: Modern SolidJS v2 + Vite 8 browser interface on `http://127.0.0.1:3030` featuring live progress tracking, auto-opened run logs on re-run, instant campaign search, inline jitter delay editor, multi-account selection popover, and Photo/Video Studios.
+- **Embedded Web Dashboard (SPA)**: Modern SolidJS v2 + Vite 8 browser interface on `http://127.0.0.1:3030` featuring a Chats page, live progress tracking, auto-opened run logs on re-run, instant campaign search, campaign duplication, multi-account selection popover, and Photo/Video Studios.
 - **Persistent Local State**: SQLite storage for device session keys, recipient queues, contacts, and delivery audit metrics.
 - **Cross-Platform Prebuilt Binaries**: Automatic native binary resolution for Windows (x64), Linux (x64), and macOS (arm64 & x64).
 
@@ -76,7 +77,7 @@ Add to your workspace `.mcp.json`:
 
 ## MCP Tools
 
-Wasche registers **48 MCP tools** in your client: account lifecycle (9), direct messaging (3), contacts (5), contact groups and import (9), broadcast campaigns (8), queue and attachments (10), runs and delivery logs (3), and the dashboard (1).
+Wasche registers **58 MCP tools** in your client: account lifecycle (9), direct messaging (3), contacts (5), contact groups and import (9), broadcast campaigns (9), queue and attachments (10), runs and delivery logs (3), the dashboard (1), and WhatsApp chats (9).
 
 Every tool, with its parameters, is listed in the **[MCP Tools Reference](https://github.com/Akin01/wasche/blob/main/docs/mcp-tools.md)**.
 
