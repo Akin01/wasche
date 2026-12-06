@@ -388,10 +388,16 @@ function FixCard(props: {
   const canRename = () => target() !== '' && target() !== props.keyName;
   const all = () => (props.count > 1 ? ` all ${props.count}` : '');
 
-  /** Likely typo fixes: a few edits away, or one name containing the other. */
-  const isClose = (key: string) =>
-    distance(props.keyName, key) <= Math.max(1, Math.floor(props.keyName.length / 4)) ||
-    (key.length >= 3 && (key.includes(props.keyName) || props.keyName.includes(key)));
+  /** Likely typo fixes: a couple of edits away (a swapped pair counts as two), or one name
+   *  containing the other. */
+  const isClose = (key: string) => {
+    const n = props.keyName.length;
+    const allowed = Math.max(n >= 5 ? 2 : 1, Math.floor(n / 3));
+    return (
+      distance(props.keyName, key) <= allowed ||
+      (key.length >= 3 && (key.includes(props.keyName) || props.keyName.includes(key)))
+    );
+  };
   /** Close matches first, then the rest with imported columns (the usual fix) leading. */
   const choices = createMemo(() => {
     const close: TemplateVariable[] = [];
