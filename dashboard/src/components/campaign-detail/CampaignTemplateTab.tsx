@@ -20,6 +20,7 @@ import TemplateField, {
   type TemplateVariable
 } from './TemplateField';
 import VariablePalette from './VariablePalette';
+import AttachmentViewer from './AttachmentViewer';
 import Segmented from '../Segmented';
 import {
   FileText,
@@ -84,7 +85,6 @@ export default function CampaignTemplateTab(props: {
   const [formatHelperOpen, setFormatHelperOpen] = createSignal(false);
   let emojiWrapRef: HTMLDivElement | undefined;
   let formatWrapRef: HTMLDivElement | undefined;
-  let fileInputRef: HTMLInputElement | undefined;
   let fileInputMediaRef: HTMLInputElement | undefined;
   let fileInputDocRef: HTMLInputElement | undefined;
 
@@ -205,6 +205,13 @@ export default function CampaignTemplateTab(props: {
 
   const mediaCount = () => campaignAttachments().filter((a) => a.send_as !== 'document').length;
   const docCount = () => campaignAttachments().filter((a) => a.send_as === 'document').length;
+  /** Photos sent inline, in album order: the preview's grid and its full-size viewer. */
+  const previewImages = () =>
+    campaignAttachments().filter(
+      (a) => a.send_as !== 'document' && a.mime_type.startsWith('image/')
+    );
+  const [viewing, setViewing] = createSignal<number | null>(null);
+  let viewerOpener: HTMLElement | null = null;
 
   function formatBytes(bytes: number) {
     if (bytes === 0) return '0 B';
@@ -466,14 +473,6 @@ export default function CampaignTemplateTab(props: {
         />
 
         {/* Hidden inputs: one for Photos & Videos (Media) and one for Documents/Raw Attachments */}
-        <input
-          ref={fileInputRef}
-          type="file"
-          multiple
-          class="hidden"
-          accept="image/*,video/*,.pdf,.doc,.docx,.xls,.xlsx,.csv,.txt,.zip"
-          onChange={(e) => handleFileSelect(e)}
-        />
         <input
           ref={fileInputMediaRef}
           type="file"
@@ -895,9 +894,9 @@ export default function CampaignTemplateTab(props: {
               <span class="text-[11px] text-accent font-medium block leading-tight">online</span>
             </div>
           </div>
-          <div class="flex items-center gap-2.5 text-text-muted">
-            <Search size={14} class="hover:text-text-main cursor-pointer" />
-            <MoreVertical size={14} class="hover:text-text-main cursor-pointer" />
+          <div class="flex items-center gap-2.5 text-text-muted" aria-hidden="true">
+            <Search size={14} />
+            <MoreVertical size={14} />
           </div>
         </div>
 
@@ -953,34 +952,34 @@ export default function CampaignTemplateTab(props: {
                               null
                             );
                             return (
-                              <div class="relative overflow-hidden aspect-square flex items-center justify-center bg-black/20">
+                              <button
+                                type="button"
+                                class="relative overflow-hidden aspect-square flex items-center justify-center bg-black/20 hover:bg-black/20 p-0 border-0 rounded-none cursor-zoom-in outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent/70"
+                                aria-label={
+                                  idx() === 3 && previewImages().length > 4
+                                    ? `View all ${previewImages().length} photos`
+                                    : `View ${att.file_name}`
+                                }
+                                onClick={(e) => {
+                                  viewerOpener = e.currentTarget;
+                                  setViewing(idx());
+                                }}
+                              >
                                 <img
                                   src={att.url}
-                                  alt="Media preview"
+                                  alt=""
                                   class="w-full h-full object-cover"
                                   ref={(el) => watchMediaSize(el, setSize)}
                                 />
                                 <Show when={size() && isHdPhoto(size()!.w, size()!.h)}>
                                   <HdBadge w={size()!.w} h={size()!.h} />
                                 </Show>
-                                <Show
-                                  when={
-                                    idx() === 3 &&
-                                    campaignAttachments().filter(
-                                      (a) =>
-                                        a.send_as !== 'document' && a.mime_type.startsWith('image/')
-                                    ).length > 4
-                                  }
-                                >
+                                <Show when={idx() === 3 && previewImages().length > 4}>
                                   <div class="absolute inset-0 bg-black/60 flex items-center justify-center text-white font-bold text-lg">
-                                    +
-                                    {campaignAttachments().filter(
-                                      (a) =>
-                                        a.send_as !== 'document' && a.mime_type.startsWith('image/')
-                                    ).length - 3}
+                                    +{previewImages().length - 3}
                                   </div>
                                 </Show>
-                              </div>
+                              </button>
                             );
                           }}
                         </For>
@@ -1067,20 +1066,25 @@ export default function CampaignTemplateTab(props: {
             </div>
           </div>
 
-          {/* Bottom Chat Bar Mock */}
-          <div class="p-3 px-3.5 bg-card/95 border-t border-border flex items-center gap-2.5 text-text-muted z-10">
-            <Smile size={18} class="hover:text-text-main cursor-pointer shrink-0" />
-            <Paperclip
-              size={18}
-              class="hover:text-text-main cursor-pointer shrink-0"
-              onClick={() => fileInputRef?.click()}
-              title="Attach file"
-            />
+          {/* Bottom chat bar: a picture of WhatsApp's, nothing in it acts. */}
+          <div
+            class="p-3 px-3.5 bg-card/95 border-t border-border flex items-center gap-2.5 text-text-muted z-10"
+            aria-hidden="true"
+          >
+            <Smile size={18} class="shrink-0" />
+            <Paperclip size={18} class="shrink-0" />
             <div class="flex-1 bg-surface border border-border-light rounded-lg px-3.5 py-1.5 text-xs text-text-muted">
               Type a message
             </div>
-            <Mic size={18} class="hover:text-text-main cursor-pointer shrink-0" />
+            <Mic size={18} class="shrink-0" />
           </div>
+          <AttachmentViewer
+            images={previewImages()}
+            index={viewing()}
+            onIndex={(i) => setViewing(i)}
+            onClose={() => setViewing(null)}
+            returnFocus={() => viewerOpener}
+          />
         </div>
       </div>
     </div>
