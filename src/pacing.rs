@@ -99,20 +99,36 @@ pub fn normalize_field_key(raw: &str) -> String {
     key
 }
 
+/// Variables every campaign template can use, whatever its recipients carry. They win over an
+/// imported column with the same key.
+pub const BUILTIN_TEMPLATE_VARIABLES: [&str; 6] = [
+    "name",
+    "first_name",
+    "phone",
+    "jid",
+    "sender_name",
+    "sender_first_name",
+];
+
 /// Interpolates template tokens such as `{name}`, `{first_name}`, `{phone}`, `{jid}`,
-/// and any custom properties present in `custom_fields_json`. `{{name}}` (older templates and
-/// clients) is accepted too, so stored campaigns keep rendering.
+/// `{sender_name}`, `{sender_first_name}`, and any custom properties present in
+/// `custom_fields_json`. `{{name}}` (older templates and clients) is accepted too, so stored
+/// campaigns keep rendering. `sender_name` is the profile name of the account sending this
+/// message; without one, the sender tokens render empty.
 pub fn interpolate_template(
     template: &str,
     display_name: Option<&str>,
     phone_number: &str,
     jid: &str,
     custom_fields_json: Option<&str>,
+    sender_name: Option<&str>,
 ) -> String {
     let mut result = template.to_string();
 
     let full_name = display_name.unwrap_or_default().trim();
     let first_name = full_name.split_whitespace().next().unwrap_or_default();
+    let sender_name = sender_name.unwrap_or_default().trim();
+    let sender_first_name = sender_name.split_whitespace().next().unwrap_or_default();
 
     // Standard variable replacements
     result = replace_token_variations(&result, "name", full_name);
@@ -120,6 +136,8 @@ pub fn interpolate_template(
     result = replace_token_variations(&result, "phone", phone_number);
     result = replace_token_variations(&result, "phone_number", phone_number);
     result = replace_token_variations(&result, "jid", jid);
+    result = replace_token_variations(&result, "sender_name", sender_name);
+    result = replace_token_variations(&result, "sender_first_name", sender_first_name);
 
     // Custom fields from JSON if provided
     if let Some(json_str) = custom_fields_json {
@@ -321,6 +339,7 @@ mod tests {
             "+1234567890",
             "1234567890@s.whatsapp.net",
             Some(custom),
+            None,
         );
         assert_eq!(
             res,
@@ -337,8 +356,37 @@ mod tests {
             "+628123456789",
             "628123456789@s.whatsapp.net",
             Some(custom),
+            None,
         );
         assert_eq!(res, "INV-42 / INV-42 / 2026-12-01 / X1 / {{missing}}");
+    }
+
+    #[test]
+    fn test_template_interpolation_sender_name() {
+        let template = "Hi {first_name}, {sender_first_name} here ({{Sender Name}}).";
+        let render = |sender: Option<&str>, custom: Option<&str>| {
+            interpolate_template(
+                template,
+                Some("Ana Putri"),
+                "+628123456789",
+                "628123456789@s.whatsapp.net",
+                custom,
+                sender,
+            )
+        };
+
+        assert_eq!(
+            render(Some(" Budi Santoso "), None),
+            "Hi Ana, Budi here (Budi Santoso)."
+        );
+        // An imported column with the same key does not override the sending account's name.
+        assert_eq!(
+            render(Some("Budi"), Some(r#"{"sender_name": "Imported"}"#)),
+            "Hi Ana, Budi here (Budi)."
+        );
+        // No profile name: the sender tokens render empty, the rest still fills in.
+        assert_eq!(render(None, None), "Hi Ana,  here ().");
+        assert_eq!(render(Some("  "), None), "Hi Ana,  here ().");
     }
 
     #[test]

@@ -7,11 +7,14 @@ import {
   updateCampaignTemplate,
   fetchCampaignCustomFields,
   showToast,
-  setActiveModal
+  setActiveModal,
+  campaignSenderIds,
+  senderProfileName
 } from '../store';
 import type { Recipient } from '../types';
 import { normalizeHeaderKey } from '../import/spreadsheet';
 import { COMPOSER_BADGE, composerBtn, isHdPhoto, isHdVideo } from '../modals/shared';
+import SenderNameHint from '../SenderNameHint';
 import Segmented from '../Segmented';
 import {
   FileText,
@@ -68,6 +71,8 @@ export default function CampaignTemplateTab(props: {
   campaignName: string;
   initialTemplate: string;
   recipients: Recipient[];
+  /** The campaign's sender pool (`account_id`): a comma-separated list, or `all`. */
+  accountId: string;
 }) {
   const [templateText, setTemplateText] = createSignal<string | null>(null);
   const [emojiPickerOpen, setEmojiPickerOpen] = createSignal(false);
@@ -114,13 +119,24 @@ export default function CampaignTemplateTab(props: {
     { key: 'first_name', hint: 'First name' },
     { key: 'phone', hint: 'Phone number' }
   ];
+  /** Variables of the account sending each message. */
+  const SENDER_VARS = [
+    { key: 'sender_name', hint: "Sender's WhatsApp profile name" },
+    { key: 'sender_first_name', hint: "Sender's first name" }
+  ];
   const BUILTIN_KEYS: Record<string, true> = {
     name: true,
     first_name: true,
     phone: true,
     phone_number: true,
-    jid: true
+    jid: true,
+    sender_name: true,
+    sender_first_name: true
   };
+
+  const senderIds = () => campaignSenderIds(props.accountId);
+  /** Profile name of the first sender that has one, shown in the preview and chip tooltips. */
+  const sampleSenderName = () => senderIds().map(senderProfileName).find(Boolean) ?? '';
   const TOKEN_RE = /\{\{\s*([^{}\n]+?)\s*\}\}|\{\s*([^{}\n]+?)\s*\}/g;
 
   /** Tokens in the current template: normalized keys, and whether any use `{{...}}`. */
@@ -142,8 +158,10 @@ export default function CampaignTemplateTab(props: {
   const convertToSingleBraces = () =>
     setTemplateText(currentTemplate().replace(/\{\{\s*([^{}\n]+?)\s*\}\}/g, '{$1}'));
 
-  /** Example value of a variable for the first recipient, shown in the chip tooltip. */
+  /** Example value of a variable for the first recipient (or sender), shown in the chip tooltip. */
   const sampleValue = (key: string): string | undefined => {
+    if (key === 'sender_name') return sampleSenderName() || undefined;
+    if (key === 'sender_first_name') return sampleSenderName().split(/\s+/)[0] || undefined;
     const first = props.recipients[0];
     if (!first) return undefined;
     if (key === 'name') return first.display_name || undefined;
@@ -294,7 +312,8 @@ export default function CampaignTemplateTab(props: {
     raw: string,
     sampleName = 'Zhidan',
     samplePhone = '+62 853-8922-9489',
-    fields: Record<string, string> = {}
+    fields: Record<string, string> = {},
+    senderName = 'Sender'
   ) => {
     if (!raw) {
       return '<span style="color:var(--color-text-muted); font-style:italic;">Type your message…</span>';
@@ -308,7 +327,11 @@ export default function CampaignTemplateTab(props: {
       `${samplePhone.replace(/\D/g, '')}@s.whatsapp.net`
     );
     text = text.replace(/\{\{\s*([^{}]+?)\s*\}\}|\{\s*([^{}]+?)\s*\}/g, (match, a, b) => {
-      const value = fields[normalizeHeaderKey(String(a ?? b))];
+      const key = normalizeHeaderKey(String(a ?? b));
+      // Sender variables are built in, so they win over an imported column with the same key.
+      if (key === 'sender_name') return senderName;
+      if (key === 'sender_first_name') return senderName.split(/\s+/)[0];
+      const value = fields[key];
       return value === undefined ? match : value;
     });
     text = text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
@@ -422,7 +445,7 @@ export default function CampaignTemplateTab(props: {
                       : 'border-border-light bg-card text-text-secondary hover:border-accent/60 hover:text-accent'
                   ]}
                   aria-label={`Insert {${key}}${hint ? `, ${hint}` : ''}${used() ? ', already in the template' : ''}`}
-                  title={`${hint ? `${hint}. ` : ''}${example() ? `First recipient: ${example()}. ` : ''}Inserts at the cursor.`}
+                  title={`${hint ? `${hint}. ` : ''}${example() ? `${key.startsWith('sender_') ? 'First sender' : 'First recipient'}: ${example()}. ` : ''}Inserts at the cursor.`}
                   onClick={() => insertToken(`{${key}}`)}
                 >
                   <Show when={used()} fallback={<span aria-hidden="true">+</span>}>
@@ -437,6 +460,10 @@ export default function CampaignTemplateTab(props: {
                 <div class="flex items-center gap-1.5 flex-wrap">
                   <span class="text-[11px] text-text-muted w-16 shrink-0">Contact</span>
                   <For each={CONTACT_VARS}>{(v) => chip(v.key, v.hint)}</For>
+                </div>
+                <div class="flex items-center gap-1.5 flex-wrap">
+                  <span class="text-[11px] text-text-muted w-16 shrink-0">Sender</span>
+                  <For each={SENDER_VARS}>{(v) => chip(v.key, v.hint)}</For>
                 </div>
                 <Show when={customFields().length > 0}>
                   <div class="flex items-center gap-1.5 flex-wrap">
@@ -856,6 +883,13 @@ export default function CampaignTemplateTab(props: {
             sent as typed.
           </div>
         </Show>
+        <SenderNameHint
+          senderIds={senderIds()}
+          usesSenderVar={
+            templateTokens().keys.has('sender_name') ||
+            templateTokens().keys.has('sender_first_name')
+          }
+        />
 
         {/* Footer with Character / Word Count & Save Button */}
         <div class="flex items-center justify-between pt-1 px-1 text-xs text-text-muted">
@@ -1043,7 +1077,8 @@ export default function CampaignTemplateTab(props: {
                     currentTemplate(),
                     props.recipients[0]?.display_name || 'Zhidan',
                     props.recipients[0]?.phone_number || '+62 853-8922-9489',
-                    sampleFields()
+                    sampleFields(),
+                    sampleSenderName() || 'Sender'
                   )}
                 />
                 <div class="flex items-center justify-end gap-1.5 mt-1 text-[11px] text-white/70">

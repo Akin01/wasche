@@ -3604,6 +3604,7 @@ mod tests {
             &r.phone_number,
             &r.jid,
             None,
+            None,
         );
         assert_eq!(rendered, "Halo Budi Santoso, sapaan akrab Budi!");
 

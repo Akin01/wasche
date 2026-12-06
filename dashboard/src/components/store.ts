@@ -67,6 +67,19 @@ const getInitialAccounts = (): Account[] => {
   return [];
 };
 export const [accounts, setAccounts] = createSignal<Account[]>(getInitialAccounts());
+/** Account ids of a campaign's sender pool: its `account_id` lists them, or is `all`. */
+export const campaignSenderIds = (accountId: string): string[] =>
+  accountId.trim().toLowerCase() === 'all'
+    ? accounts().map((a) => a.account_id)
+    : accountId
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean);
+/** WhatsApp profile name `{sender_name}` renders to for this account; '' when it has none. */
+export const senderProfileName = (accountId: string): string =>
+  accounts()
+    .find((a) => a.account_id === accountId)
+    ?.push_name?.trim() ?? '';
 export const [campaigns, setCampaigns] = createSignal<Campaign[]>([]);
 /** False until the first campaigns request settles, so views can tell "loading" from "none". */
 export const [campaignsLoaded, setCampaignsLoaded] = createSignal(false);

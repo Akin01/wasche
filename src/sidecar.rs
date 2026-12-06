@@ -966,13 +966,16 @@ impl SidecarWorker {
                 }
             };
 
-            // Render personalized text
+            // Render personalized text. The profile name is read per message, so a sender who
+            // renames their WhatsApp profile mid-campaign signs the next message with the new name.
+            let sender_name = engine.get_client().await.ok().map(|c| c.push_name());
             let rendered_text = interpolate_template(
                 &campaign.template_body,
                 recipient.display_name.as_deref(),
                 &recipient.phone_number,
                 &recipient.jid,
                 recipient.custom_fields_json.as_deref(),
+                sender_name.as_deref(),
             );
 
             // Dynamic typing presence simulation

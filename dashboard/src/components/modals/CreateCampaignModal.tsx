@@ -1,5 +1,12 @@
 import { createSignal, onSettled, Show, For } from 'solid-js';
-import { accounts, showToast, fetchCampaigns, switchView, setActiveModal } from '../store';
+import {
+  accounts,
+  showToast,
+  fetchCampaigns,
+  switchView,
+  setActiveModal,
+  senderProfileName
+} from '../store';
 import { getAccountStatusState } from '../types';
 import {
   EMOJIS,
@@ -50,6 +57,7 @@ import {
 import { MaskedPhone } from '../MaskedPhone';
 import Segmented from '../Segmented';
 import DelayRangeFields, { delayRangeError, messagesPerHour } from '../DelayRangeFields';
+import SenderNameHint from '../SenderNameHint';
 
 const LABEL_CLASS = 'block text-xs font-semibold text-text-muted';
 
@@ -93,6 +101,8 @@ export default function CreateCampaignModal(props: {
         !a.mimeType.startsWith('image/') &&
         !a.mimeType.startsWith('video/')
     ).length;
+  /** Profile name of the first picked sender that has one, shown in the preview. */
+  const sampleSenderName = () => campAccounts().map(senderProfileName).find(Boolean) || 'Sender';
 
   onSettled(() => {
     if (!props.preserveState) {
@@ -672,6 +682,26 @@ export default function CreateCampaignModal(props: {
               >
                 +{'{phone}'}
               </button>
+              <button
+                type="button"
+                style={{
+                  border: '1px solid var(--color-border-light)',
+                  background: 'var(--color-card)'
+                }}
+                // No room beside the composer tools on phones; the Template tab offers it there.
+                class="h-7 px-2.5 leading-(--text-xs--line-height) font-mono active:scale-95 shadow-xs max-sm:hidden"
+                onClick={() =>
+                  insertToken(
+                    'createCampTemplateTextarea',
+                    campTemplate,
+                    setCampTemplate,
+                    ' {sender_name}'
+                  )
+                }
+                title="Insert the WhatsApp profile name of the account sending each message"
+              >
+                +{'{sender_name}'}
+              </button>
             </div>
 
             {/* Floating Bottom-Right Tools (Media, Document, Emoji & Formatting) */}
@@ -828,6 +858,11 @@ export default function CreateCampaignModal(props: {
               {campTemplate().trim() ? campTemplate().trim().split(/\s+/).length : 0} words
             </span>
           </div>
+          <SenderNameHint
+            class="mt-2"
+            senderIds={campAccounts()}
+            usesSenderVar={/\{\{?\s*sender_(first_)?name\s*\}\}?/i.test(campTemplate())}
+          />
         </Show>
 
         {/* 2. AUTHENTIC WHATSAPP CHAT PREVIEW TAB */}
@@ -939,7 +974,12 @@ export default function CreateCampaignModal(props: {
                       <div
                         class="leading-relaxed m-0 text-xs break-words"
                         // eslint-disable-next-line solid/no-innerhtml -- formatWhatsAppText escapes &, < and > before adding its markup
-                        innerHTML={formatWhatsAppText(campTemplate(), 'Budi', '+62 812-3456-7890')}
+                        innerHTML={formatWhatsAppText(
+                          campTemplate(),
+                          'Budi',
+                          '+62 812-3456-7890',
+                          sampleSenderName()
+                        )}
                       />
                     </Show>
 
