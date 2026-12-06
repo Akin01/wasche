@@ -2,7 +2,7 @@ import { createMemo, createSignal, For, Show } from 'solid-js';
 import type { JSX } from '@solidjs/web';
 import { Popover } from '@kobalte/core/popover';
 import { normalizeHeaderKey } from '../import/spreadsheet';
-import { Trash2 } from '../../icons';
+import { Pencil, Search, Trash2 } from '../../icons';
 
 /** A variable a template can use, as the palette and the fix-up popover offer it. */
 export interface TemplateVariable {
@@ -151,7 +151,7 @@ export default function TemplateField(props: {
   });
 
   const [fixing, setFixing] = createSignal<Fixing | null>(null);
-  /** Focus is in the card (the user tabbed in from the caret). */
+  /** Focus is in the card (tabbed in from the caret, or clicked into its search). */
   const [inCard, setInCard] = createSignal(false);
   const fixingEntry = () => {
     const f = fixing();
@@ -173,6 +173,8 @@ export default function TemplateField(props: {
   const scheduleClose = () => {
     clearTimeout(openTimer);
     clearTimeout(closeTimer);
+    // A card the user is working in stays until they finish or dismiss it.
+    if (inCard()) return;
     closeTimer = setTimeout(() => setFixing(null), CLOSE_DELAY_MS);
   };
 
@@ -236,7 +238,7 @@ export default function TemplateField(props: {
   /** Tab while the caret card is up moves focus into it; Escape or a choice brings it back. */
   const focusCard = () => {
     setInCard(true);
-    card?.querySelector<HTMLElement>('button')?.focus();
+    card?.querySelector<HTMLElement>('input')?.focus();
   };
 
   const apply = (text: string) => {
@@ -349,7 +351,7 @@ export default function TemplateField(props: {
             }}
             onCloseAutoFocus={(e: Event) => e.preventDefault()}
           >
-            <div ref={(el) => (card = el)}>
+            <div ref={(el) => (card = el)} onFocusIn={() => setInCard(true)}>
               <Show when={fixingEntry()}>
                 {(entry) => (
                   <FixCard
@@ -371,7 +373,19 @@ export default function TemplateField(props: {
   );
 }
 
-/** What an unknown variable is, and the ways to fix it: a variable, a new name, or removal. */
+/** One row of the fix card's list: a variable to replace with, or a new name to rename to. */
+type FixOption =
+  | { kind: 'variable'; v: TemplateVariable; suggested: boolean }
+  | { kind: 'rename'; key: string };
+
+const LIST_ID = 'template-fix-options';
+const optionId = (i: number) => `template-fix-option-${i}`;
+
+/**
+ * What an unknown variable is, and how to fix it. One search field drives a list: likely fixes
+ * first, then every other variable, and a "Rename to" row once the typed name is new. Arrow keys
+ * move through the list and Enter applies; every fix changes all uses of the variable.
+ */
 function FixCard(props: {
   raw: string;
   keyName: string;
@@ -382,11 +396,8 @@ function FixCard(props: {
   onReplace: (key: string) => void;
   onRemove: () => void;
 }) {
-  // Starts from the variable's own name, and again whenever the card switches to another one.
-  const [name, setName] = createSignal(() => props.keyName);
-  const target = () => normalizeHeaderKey(name());
-  const canRename = () => target() !== '' && target() !== props.keyName;
-  const all = () => (props.count > 1 ? ` all ${props.count}` : '');
+  const [query, setQuery] = createSignal('');
+  const typed = () => normalizeHeaderKey(query());
 
   /** Likely typo fixes: a couple of edits away (a swapped pair counts as two), or one name
    *  containing the other. */
@@ -398,118 +409,159 @@ function FixCard(props: {
       (key.length >= 3 && (key.includes(props.keyName) || props.keyName.includes(key)))
     );
   };
-  /** Close matches first, then the rest with imported columns (the usual fix) leading. */
-  const choices = createMemo(() => {
-    const close: TemplateVariable[] = [];
+
+  /** Suggested fixes first, then the rest with imported columns (the usual fix) leading. */
+  const options = createMemo((): FixOption[] => {
+    const find = typed();
+    const text = query().trim().toLowerCase();
+    const suggested: TemplateVariable[] = [];
     const rest: TemplateVariable[] = [];
-    for (const v of props.variables) (isClose(v.key) ? close : rest).push(v);
+    for (const v of props.variables) {
+      const matches =
+        !find || v.key.includes(find) || (text !== '' && !!v.example?.toLowerCase().includes(text));
+      if (matches) (isClose(v.key) ? suggested : rest).push(v);
+    }
     rest.sort((a, b) => GROUP_ORDER[a.group] - GROUP_ORDER[b.group]);
-    return { close, rest };
+    const list: FixOption[] = [
+      ...suggested.map((v) => ({ kind: 'variable' as const, v, suggested: true })),
+      ...rest.map((v) => ({ kind: 'variable' as const, v, suggested: false }))
+    ];
+    if (find && find !== props.keyName && !props.variables.some((v) => v.key === find)) {
+      list.push({ kind: 'rename', key: find });
+    }
+    return list;
   });
-  const choice = (v: TemplateVariable, close: boolean) => (
-    <button
-      type="button"
-      class={[
-        'h-7 px-2 rounded-md border font-mono text-[11.5px] outline-none focus-visible:ring-2 focus-visible:ring-accent/70',
-        close
-          ? 'border-accent/50 bg-accent/10 text-accent hover:bg-accent/20'
-          : 'border-border-light bg-panel text-text-secondary hover:border-accent/60 hover:text-accent'
-      ]}
-      title={v.example ? `${v.hint}: ${v.example}` : v.hint}
-      aria-label={`Replace${all()} with {${v.key}}, ${v.hint}`}
-      onClick={() => props.onReplace(v.key)}
-    >
-      {`{${v.key}}`}
-    </button>
-  );
+
+  // Back to the first row whenever the list changes.
+  const [active, setActive] = createSignal(() => (options(), 0));
+  const activeIndex = () => Math.min(active(), options().length - 1);
+
+  const pick = (option: FixOption) =>
+    props.onReplace(option.kind === 'variable' ? option.v.key : option.key);
+
+  const move = (step: number) => {
+    const count = options().length;
+    if (count === 0) return;
+    const next = (activeIndex() + step + count) % count;
+    setActive(next);
+    requestAnimationFrame(() =>
+      document.getElementById(optionId(next))?.scrollIntoView({ block: 'nearest' })
+    );
+  };
 
   return (
-    <div class="p-3.5 space-y-3">
-      <div class="space-y-1">
-        <Popover.Title class="m-0 text-[13px] font-semibold text-text-main flex items-center gap-1.5">
+    <div class="flex flex-col">
+      <div class="px-3.5 pt-3 pb-2.5 space-y-0.5">
+        <Popover.Title class="m-0 flex items-baseline gap-1.5 text-[13px] font-semibold text-text-main">
           <span class="font-mono text-warning">{`{${props.raw}}`}</span>
           <span>isn't a variable</span>
         </Popover.Title>
         <Popover.Description class="m-0 text-xs leading-relaxed text-text-muted">
-          No contact, sender or imported field is called{' '}
-          <code class="font-mono text-text-secondary">{props.keyName}</code>, so recipients get it
-          exactly as typed{props.count > 1 ? `. It appears ${props.count} times.` : '.'}
+          Recipients get it exactly as typed.
+          {props.count > 1 ? ` Used ${props.count} times; a fix changes all of them.` : ''}
         </Popover.Description>
       </div>
 
-      <Show when={choices().close.length > 0}>
-        <div class="space-y-1.5">
-          <span class="block text-[11px] font-semibold text-text-secondary">Did you mean</span>
-          <div class="flex flex-wrap gap-1 p-px">
-            <For each={choices().close}>{(v) => choice(v, true)}</For>
-          </div>
-        </div>
-      </Show>
-      <div class="space-y-1.5">
-        <span class="block text-[11px] font-semibold text-text-secondary">
-          {choices().close.length > 0 ? 'Or replace with' : 'Replace with'}
-        </span>
-        <div class="flex flex-wrap gap-1 max-h-28 overflow-y-auto p-px">
-          <For each={choices().rest}>{(v) => choice(v, false)}</For>
+      <div class="px-2.5 pb-1.5">
+        <div class="flex h-8 items-center gap-2 rounded-lg border border-border-light bg-bg px-2.5 focus-within:border-accent">
+          <Search size={13} class="shrink-0 text-text-muted" aria-hidden="true" />
+          <input
+            type="text"
+            role="combobox"
+            aria-label="Find a variable, or type a new name"
+            aria-expanded="true"
+            aria-controls={LIST_ID}
+            aria-activedescendant={options().length > 0 ? optionId(activeIndex()) : undefined}
+            aria-autocomplete="list"
+            autocomplete="off"
+            spellcheck="false"
+            placeholder="Find a variable or type a new name"
+            class="min-w-0 flex-1 bg-transparent text-xs text-text-main placeholder:text-text-muted outline-none"
+            value={query()}
+            onInput={(e) => setQuery(e.currentTarget.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+                e.preventDefault();
+                move(e.key === 'ArrowDown' ? 1 : -1);
+              } else if (e.key === 'Enter') {
+                e.preventDefault();
+                const option = options()[activeIndex()];
+                if (option) pick(option);
+              }
+            }}
+          />
         </div>
       </div>
 
-      <form
-        class="space-y-1.5"
-        onSubmit={(e) => {
-          e.preventDefault();
-          if (canRename()) props.onReplace(target());
-        }}
+      <div
+        id={LIST_ID}
+        role="listbox"
+        aria-label={`Replace {${props.raw}} with`}
+        class="max-h-52 overflow-y-auto px-1.5 pb-1.5"
       >
-        <label
-          for="template-fix-rename"
-          class="block text-[11px] font-semibold text-text-secondary"
-        >
-          Rename{all()}
-        </label>
-        <div class="flex items-center gap-1.5">
-          <div class="flex-1 min-w-0 flex items-center h-8 rounded-md border border-border-light bg-bg px-2 font-mono text-xs text-text-muted focus-within:border-accent">
-            <span aria-hidden="true">{'{'}</span>
-            <input
-              id="template-fix-rename"
-              type="text"
-              autocomplete="off"
-              spellcheck="false"
-              class="flex-1 min-w-0 bg-transparent px-0.5 text-text-main outline-none"
-              value={name()}
-              onInput={(e) => setName(e.currentTarget.value)}
-            />
-            <span aria-hidden="true">{'}'}</span>
-          </div>
-          <button
-            type="submit"
-            class="h-8 px-3 rounded-md text-xs font-medium bg-accent/15 text-accent border border-accent/40 hover:bg-accent/25 disabled:opacity-50 disabled:cursor-not-allowed outline-none focus-visible:ring-2 focus-visible:ring-accent/70"
-            disabled={!canRename()}
-          >
-            Rename
-          </button>
-        </div>
-        <Show when={canRename() && target() !== name().trim()}>
-          <span class="block text-[11px] text-text-muted">
-            Saved as <code class="font-mono text-text-secondary">{`{${target()}}`}</code>
-          </span>
+        <For each={options()}>
+          {(option, i) => (
+            <div
+              id={optionId(i())}
+              role="option"
+              aria-selected={i() === activeIndex() ? 'true' : 'false'}
+              class={[
+                'flex h-8 cursor-pointer items-center gap-2 rounded-md px-2 text-xs',
+                i() === activeIndex() ? 'bg-surface-hover' : ''
+              ]}
+              onPointerMove={() => setActive(i())}
+              onClick={() => pick(option)}
+            >
+              {option.kind === 'rename' ? (
+                <>
+                  <Pencil size={13} class="shrink-0 text-accent" aria-hidden="true" />
+                  <span class="min-w-0 truncate text-text-main">
+                    Rename to <span class="font-mono text-accent">{`{${option.key}}`}</span>
+                  </span>
+                </>
+              ) : (
+                <>
+                  <span
+                    class={[
+                      'shrink-0 font-mono text-[11.5px]',
+                      option.suggested ? 'text-accent' : 'text-text-main'
+                    ]}
+                  >
+                    {`{${option.v.key}}`}
+                  </span>
+                  <span class="min-w-0 flex-1 truncate text-text-muted">{option.v.example}</span>
+                  <span
+                    class={[
+                      'shrink-0 text-[11px]',
+                      option.suggested ? 'text-accent' : 'text-text-muted'
+                    ]}
+                  >
+                    {option.suggested ? 'Did you mean' : option.v.group}
+                  </span>
+                </>
+              )}
+            </div>
+          )}
+        </For>
+        <Show when={options().length === 0}>
+          <p class="m-0 px-2 py-2 text-xs text-text-muted">
+            No other variable matches. Type a different name to rename it.
+          </p>
         </Show>
-      </form>
+      </div>
 
-      <div class="pt-2.5 border-t border-border-light flex items-center justify-between gap-2">
+      <div class="flex items-center justify-between gap-2 border-t border-border-light px-2 py-1.5">
         <button
           type="button"
-          class="h-8 px-2.5 -ml-1 rounded-md text-xs font-medium text-danger hover:bg-danger/10 inline-flex items-center gap-1.5 outline-none focus-visible:ring-2 focus-visible:ring-danger/70"
+          class="h-7 px-2 rounded-md border-transparent bg-transparent text-xs font-medium text-danger hover:bg-danger/10 hover:border-transparent inline-flex items-center gap-1.5 outline-none focus-visible:ring-2 focus-visible:ring-danger/70"
           onClick={() => props.onRemove()}
         >
           <Trash2 size={13} aria-hidden="true" />
-          Remove from message{props.count > 1 ? ` (${props.count})` : ''}
+          {props.count > 1 ? `Remove all ${props.count}` : 'Remove from message'}
         </button>
-        <Show when={props.tabHint}>
-          <span class="text-[11px] text-text-muted">
-            <kbd class="font-sans">Tab</kbd> to choose
-          </span>
-        </Show>
+        <span class="pr-1.5 text-[11px] text-text-muted">
+          {props.tabHint ? 'Tab to fix' : '↑↓ choose, Enter apply'}
+        </span>
       </div>
     </div>
   );
