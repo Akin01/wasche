@@ -1161,6 +1161,7 @@ async fn test_mcp_import_campaign_recipients_from_csv_file() {
         &budi.phone_number,
         &budi.jid,
         budi.custom_fields_json.as_deref(),
+        wasche::TemplateSender::default(),
     );
     assert_eq!(rendered, "Hi Budi, invoice INV-002 for Toko Budi");
     assert_eq!(

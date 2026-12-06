@@ -83,6 +83,7 @@ export default function CampaignDetailView() {
               campaignName={c().name}
               initialTemplate={c().template_body}
               recipients={recipients()}
+              accountId={c().account_id}
             />
           </Show>
 

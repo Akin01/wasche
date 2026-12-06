@@ -1,4 +1,4 @@
-import { createSignal, createEffect, onSettled, Show, For } from 'solid-js';
+import { createSignal, createMemo, createEffect, onSettled, Show, For } from 'solid-js';
 import {
   campaignAttachments,
   uploadCampaignAttachments,
@@ -7,11 +7,20 @@ import {
   updateCampaignTemplate,
   fetchCampaignCustomFields,
   showToast,
-  setActiveModal
+  setActiveModal,
+  campaignSenderIds,
+  senderProfileName
 } from '../store';
 import type { Recipient } from '../types';
 import { normalizeHeaderKey } from '../import/spreadsheet';
 import { COMPOSER_BADGE, composerBtn, isHdPhoto, isHdVideo } from '../modals/shared';
+import TemplateField, {
+  scanTokens,
+  type TemplateNote,
+  type TemplateVariable
+} from './TemplateField';
+import VariablePalette from './VariablePalette';
+import AttachmentViewer from './AttachmentViewer';
 import Segmented from '../Segmented';
 import {
   FileText,
@@ -68,13 +77,14 @@ export default function CampaignTemplateTab(props: {
   campaignName: string;
   initialTemplate: string;
   recipients: Recipient[];
+  /** The campaign's sender pool (`account_id`): a comma-separated list, or `all`. */
+  accountId: string;
 }) {
   const [templateText, setTemplateText] = createSignal<string | null>(null);
   const [emojiPickerOpen, setEmojiPickerOpen] = createSignal(false);
   const [formatHelperOpen, setFormatHelperOpen] = createSignal(false);
   let emojiWrapRef: HTMLDivElement | undefined;
   let formatWrapRef: HTMLDivElement | undefined;
-  let fileInputRef: HTMLInputElement | undefined;
   let fileInputMediaRef: HTMLInputElement | undefined;
   let fileInputDocRef: HTMLInputElement | undefined;
 
@@ -108,49 +118,81 @@ export default function CampaignTemplateTab(props: {
     }
   };
 
-  /** Variables every recipient has, whatever was imported. */
-  const CONTACT_VARS = [
-    { key: 'name', hint: 'Full name' },
-    { key: 'first_name', hint: 'First name' },
-    { key: 'phone', hint: 'Phone number' }
-  ];
-  const BUILTIN_KEYS: Record<string, true> = {
-    name: true,
-    first_name: true,
-    phone: true,
-    phone_number: true,
-    jid: true
-  };
-  const TOKEN_RE = /\{\{\s*([^{}\n]+?)\s*\}\}|\{\s*([^{}\n]+?)\s*\}/g;
+  const senderIds = () => campaignSenderIds(props.accountId);
+  /** Profile name of the first sender that has one, shown in the preview and the examples. */
+  const sampleSenderName = () => senderIds().map(senderProfileName).find(Boolean) ?? '';
 
-  /** Tokens in the current template: normalized keys, and whether any use `{{...}}`. */
-  const templateTokens = () => {
-    const keys = new Set<string>();
-    const unknown = new Set<string>();
+  /** Every variable the template can use, with its value for the first recipient or sender. */
+  const variables = createMemo((): TemplateVariable[] => {
+    const fullName = props.recipients[0]?.display_name?.trim() || undefined;
+    const sender = sampleSenderName() || undefined;
+    const fields = sampleFields();
+    return [
+      { key: 'name', hint: 'Full name', group: 'Contact', example: fullName },
+      {
+        key: 'first_name',
+        hint: 'First name',
+        group: 'Contact',
+        example: fullName?.split(/\s+/)[0]
+      },
+      // Phone numbers stay masked in the UI, so this one shows no example.
+      { key: 'phone', hint: 'Phone number', group: 'Contact' },
+      {
+        key: 'sender_name',
+        hint: "Sender's WhatsApp profile name",
+        group: 'Sender',
+        example: sender
+      },
+      {
+        key: 'sender_first_name',
+        hint: "Sender's first name",
+        group: 'Sender',
+        example: sender?.split(/\s+/)[0]
+      },
+      {
+        key: 'device_name',
+        hint: "Sending device's name in Wasche",
+        group: 'Sender',
+        example: senderIds()[0]
+      },
+      ...customFields().map((key): TemplateVariable => ({
+        key,
+        hint: 'Imported column',
+        group: 'Imported',
+        example: fields[key] || undefined
+      }))
+    ];
+  });
+
+  /** Uses of each variable in the template, and whether any use the legacy `{{...}}` form. */
+  const templateTokens = createMemo(() => {
+    const usage = new Map<string, number>();
     let hasDouble = false;
-    const custom = new Set(customFields().map(normalizeHeaderKey));
-    for (const m of currentTemplate().matchAll(TOKEN_RE)) {
-      if (m[1] !== undefined) hasDouble = true;
-      const raw = (m[1] ?? m[2]).trim();
-      const key = normalizeHeaderKey(raw);
-      keys.add(key);
-      if (key && !BUILTIN_KEYS[key] && !custom.has(key)) unknown.add(`{${raw}}`);
+    for (const t of scanTokens(currentTemplate())) {
+      usage.set(t.key, (usage.get(t.key) ?? 0) + 1);
+      if (t.double) hasDouble = true;
     }
-    return { keys, unknown: [...unknown], hasDouble };
-  };
+    return { usage, hasDouble };
+  });
+
+  /** `{sender_name}` and `{sender_first_name}` come out empty for senders without a profile
+   *  name: their marks carry a note offering `{device_name}`, which every sender has. */
+  const notes = createMemo((): Record<string, TemplateNote> => {
+    const ids = senderIds();
+    const unnamed = ids.filter((id) => !senderProfileName(id));
+    if (unnamed.length === 0) return {};
+    const one = unnamed.length === 1;
+    const who = one ? unnamed[0] : `${unnamed.slice(0, -1).join(', ')} and ${unnamed.at(-1)}`;
+    const note: TemplateNote = {
+      title: unnamed.length === ids.length ? 'will be empty' : 'may be empty',
+      detail: `${who} ${one ? 'has' : 'have'} no WhatsApp profile name, so ${one ? 'its' : 'their'} messages get nothing here. Every sender has a device name.`,
+      replaceWith: variables().find((v) => v.key === 'device_name')
+    };
+    return { sender_name: note, sender_first_name: note };
+  });
 
   const convertToSingleBraces = () =>
     setTemplateText(currentTemplate().replace(/\{\{\s*([^{}\n]+?)\s*\}\}/g, '{$1}'));
-
-  /** Example value of a variable for the first recipient, shown in the chip tooltip. */
-  const sampleValue = (key: string): string | undefined => {
-    const first = props.recipients[0];
-    if (!first) return undefined;
-    if (key === 'name') return first.display_name || undefined;
-    if (key === 'first_name') return first.display_name?.split(/\s+/)[0] || undefined;
-    if (key === 'phone') return undefined; // phone numbers stay masked in the UI
-    return sampleFields()[normalizeHeaderKey(key)] || undefined;
-  };
 
   const isDirty = () => currentTemplate() !== (props.initialTemplate || '');
   const [saving, setSaving] = createSignal(false);
@@ -163,6 +205,13 @@ export default function CampaignTemplateTab(props: {
 
   const mediaCount = () => campaignAttachments().filter((a) => a.send_as !== 'document').length;
   const docCount = () => campaignAttachments().filter((a) => a.send_as === 'document').length;
+  /** Photos sent inline, in album order: the preview's grid and its full-size viewer. */
+  const previewImages = () =>
+    campaignAttachments().filter(
+      (a) => a.send_as !== 'document' && a.mime_type.startsWith('image/')
+    );
+  const [viewing, setViewing] = createSignal<number | null>(null);
+  let viewerOpener: HTMLElement | null = null;
 
   function formatBytes(bytes: number) {
     if (bytes === 0) return '0 B';
@@ -294,7 +343,8 @@ export default function CampaignTemplateTab(props: {
     raw: string,
     sampleName = 'Zhidan',
     samplePhone = '+62 853-8922-9489',
-    fields: Record<string, string> = {}
+    fields: Record<string, string> = {},
+    sender = { name: 'Sender', device: 'Device' }
   ) => {
     if (!raw) {
       return '<span style="color:var(--color-text-muted); font-style:italic;">Type your message…</span>';
@@ -308,7 +358,12 @@ export default function CampaignTemplateTab(props: {
       `${samplePhone.replace(/\D/g, '')}@s.whatsapp.net`
     );
     text = text.replace(/\{\{\s*([^{}]+?)\s*\}\}|\{\s*([^{}]+?)\s*\}/g, (match, a, b) => {
-      const value = fields[normalizeHeaderKey(String(a ?? b))];
+      const key = normalizeHeaderKey(String(a ?? b));
+      // Sender variables are built in, so they win over an imported column with the same key.
+      if (key === 'sender_name') return sender.name;
+      if (key === 'sender_first_name') return sender.name.split(/\s+/)[0];
+      if (key === 'device_name') return sender.device;
+      const value = fields[key];
       return value === undefined ? match : value;
     });
     text = text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
@@ -406,58 +461,18 @@ export default function CampaignTemplateTab(props: {
           </Show>
         </div>
 
-        {/* Variables: click to insert at the cursor; ones already in the template are marked. */}
-        <div class="space-y-2" role="group" aria-label="Insert a variable">
-          {(() => {
-            const chip = (key: string, hint?: string) => {
-              const used = () => templateTokens().keys.has(normalizeHeaderKey(key));
-              const example = () => sampleValue(key);
-              return (
-                <button
-                  type="button"
-                  class={[
-                    'h-7 px-2.5 rounded-md text-[11.5px] font-mono font-normal border outline-none focus-visible:ring-2 focus-visible:ring-accent/70',
-                    used()
-                      ? 'border-accent/50 bg-accent/10 text-accent'
-                      : 'border-border-light bg-card text-text-secondary hover:border-accent/60 hover:text-accent'
-                  ]}
-                  aria-label={`Insert {${key}}${hint ? `, ${hint}` : ''}${used() ? ', already in the template' : ''}`}
-                  title={`${hint ? `${hint}. ` : ''}${example() ? `First recipient: ${example()}. ` : ''}Inserts at the cursor.`}
-                  onClick={() => insertToken(`{${key}}`)}
-                >
-                  <Show when={used()} fallback={<span aria-hidden="true">+</span>}>
-                    <CheckCheck size={12} aria-hidden="true" />
-                  </Show>
-                  {`{${key}}`}
-                </button>
-              );
-            };
-            return (
-              <>
-                <div class="flex items-center gap-1.5 flex-wrap">
-                  <span class="text-[11px] text-text-muted w-16 shrink-0">Contact</span>
-                  <For each={CONTACT_VARS}>{(v) => chip(v.key, v.hint)}</For>
-                </div>
-                <Show when={customFields().length > 0}>
-                  <div class="flex items-center gap-1.5 flex-wrap">
-                    <span class="text-[11px] text-text-muted w-16 shrink-0">Imported</span>
-                    <For each={customFields()}>{(key) => chip(key)}</For>
-                  </div>
-                </Show>
-              </>
-            );
-          })()}
-        </div>
+        <VariablePalette
+          variables={variables()}
+          usage={templateTokens().usage}
+          exampleSource={
+            props.recipients[0]?.display_name
+              ? `the first recipient, ${props.recipients[0].display_name}`
+              : undefined
+          }
+          onInsert={(key) => insertToken(`{${key}}`)}
+        />
 
         {/* Hidden inputs: one for Photos & Videos (Media) and one for Documents/Raw Attachments */}
-        <input
-          ref={fileInputRef}
-          type="file"
-          multiple
-          class="hidden"
-          accept="image/*,video/*,.pdf,.doc,.docx,.xls,.xlsx,.csv,.txt,.zip"
-          onChange={(e) => handleFileSelect(e)}
-        />
         <input
           ref={fileInputMediaRef}
           type="file"
@@ -668,23 +683,22 @@ export default function CampaignTemplateTab(props: {
           </div>
         </Show>
 
-        {/* Textarea with bottom-right emoticon and formatting overlay */}
-        <div class="relative w-full">
-          <textarea
-            id="solidTemplateTextarea"
-            class="w-full h-56 min-h-40 bg-bg border border-border-light rounded-xl p-3.5 pb-12 text-sm text-text-main focus:outline-none focus:border-accent font-sans leading-relaxed resize-y transition-all"
-            value={currentTemplate()}
-            aria-label="Message template"
-            onInput={(e) => setTemplateText(e.currentTarget.value)}
-            onKeyDown={(e) => {
-              if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
-                e.preventDefault();
-                saveTemplate();
-              }
-            }}
-            placeholder="Hi {name}, your invoice {invoice_no} is ready."
-          />
-
+        {/* Message field with its variables marked, and the composer tools over its corner */}
+        <TemplateField
+          id="solidTemplateTextarea"
+          value={currentTemplate()}
+          onChange={(text) => setTemplateText(text)}
+          onKeyDown={(e) => {
+            if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
+              e.preventDefault();
+              saveTemplate();
+            }
+          }}
+          variables={variables()}
+          alsoKnown={['phone_number', 'jid']}
+          notes={notes()}
+          placeholder="Hi {name}, your invoice {invoice_no} is ready."
+        >
           {/* Floating Overlay Buttons on Bottom Right (Media, Document, Emoji, Formatting) */}
           <div class="absolute right-3 bottom-3 flex items-center gap-1.5 z-20">
             {/* 1. Media Floating Button */}
@@ -827,9 +841,9 @@ export default function CampaignTemplateTab(props: {
               </Show>
             </div>
           </div>
-        </div>
+        </TemplateField>
 
-        {/* Template checks: legacy double braces, and variables nothing will fill in. */}
+        {/* Template check: legacy double braces (unknown variables are flagged by the field). */}
         <Show when={templateTokens().hasDouble}>
           <div class="rounded-lg border border-info/30 bg-info/10 px-3 py-2 text-[11px] text-text-secondary flex items-center justify-between gap-3 flex-wrap">
             <span>
@@ -843,17 +857,6 @@ export default function CampaignTemplateTab(props: {
             >
               Convert to {'{name}'}
             </button>
-          </div>
-        </Show>
-        <Show when={templateTokens().unknown.length > 0}>
-          <div
-            role="status"
-            class="rounded-lg border border-warning/30 bg-warning/10 px-3 py-2 text-[11px] text-text-secondary"
-          >
-            <span class="font-mono text-warning">{templateTokens().unknown.join(', ')}</span>{' '}
-            {templateTokens().unknown.length === 1 ? "doesn't" : "don't"} match a contact field or
-            an imported column, so {templateTokens().unknown.length === 1 ? 'it is' : 'they are'}{' '}
-            sent as typed.
           </div>
         </Show>
 
@@ -891,9 +894,9 @@ export default function CampaignTemplateTab(props: {
               <span class="text-[11px] text-accent font-medium block leading-tight">online</span>
             </div>
           </div>
-          <div class="flex items-center gap-2.5 text-text-muted">
-            <Search size={14} class="hover:text-text-main cursor-pointer" />
-            <MoreVertical size={14} class="hover:text-text-main cursor-pointer" />
+          <div class="flex items-center gap-2.5 text-text-muted" aria-hidden="true">
+            <Search size={14} />
+            <MoreVertical size={14} />
           </div>
         </div>
 
@@ -949,34 +952,34 @@ export default function CampaignTemplateTab(props: {
                               null
                             );
                             return (
-                              <div class="relative overflow-hidden aspect-square flex items-center justify-center bg-black/20">
+                              <button
+                                type="button"
+                                class="relative overflow-hidden aspect-square flex items-center justify-center bg-black/20 hover:bg-black/20 p-0 border-0 rounded-none cursor-zoom-in outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent/70"
+                                aria-label={
+                                  idx() === 3 && previewImages().length > 4
+                                    ? `View all ${previewImages().length} photos`
+                                    : `View ${att.file_name}`
+                                }
+                                onClick={(e) => {
+                                  viewerOpener = e.currentTarget;
+                                  setViewing(idx());
+                                }}
+                              >
                                 <img
                                   src={att.url}
-                                  alt="Media preview"
+                                  alt=""
                                   class="w-full h-full object-cover"
                                   ref={(el) => watchMediaSize(el, setSize)}
                                 />
                                 <Show when={size() && isHdPhoto(size()!.w, size()!.h)}>
                                   <HdBadge w={size()!.w} h={size()!.h} />
                                 </Show>
-                                <Show
-                                  when={
-                                    idx() === 3 &&
-                                    campaignAttachments().filter(
-                                      (a) =>
-                                        a.send_as !== 'document' && a.mime_type.startsWith('image/')
-                                    ).length > 4
-                                  }
-                                >
+                                <Show when={idx() === 3 && previewImages().length > 4}>
                                   <div class="absolute inset-0 bg-black/60 flex items-center justify-center text-white font-bold text-lg">
-                                    +
-                                    {campaignAttachments().filter(
-                                      (a) =>
-                                        a.send_as !== 'document' && a.mime_type.startsWith('image/')
-                                    ).length - 3}
+                                    +{previewImages().length - 3}
                                   </div>
                                 </Show>
-                              </div>
+                              </button>
                             );
                           }}
                         </For>
@@ -1043,7 +1046,11 @@ export default function CampaignTemplateTab(props: {
                     currentTemplate(),
                     props.recipients[0]?.display_name || 'Zhidan',
                     props.recipients[0]?.phone_number || '+62 853-8922-9489',
-                    sampleFields()
+                    sampleFields(),
+                    {
+                      name: sampleSenderName() || 'Sender',
+                      device: senderIds()[0] ?? 'Device'
+                    }
                   )}
                 />
                 <div class="flex items-center justify-end gap-1.5 mt-1 text-[11px] text-white/70">
@@ -1059,20 +1066,25 @@ export default function CampaignTemplateTab(props: {
             </div>
           </div>
 
-          {/* Bottom Chat Bar Mock */}
-          <div class="p-3 px-3.5 bg-card/95 border-t border-border flex items-center gap-2.5 text-text-muted z-10">
-            <Smile size={18} class="hover:text-text-main cursor-pointer shrink-0" />
-            <Paperclip
-              size={18}
-              class="hover:text-text-main cursor-pointer shrink-0"
-              onClick={() => fileInputRef?.click()}
-              title="Attach file"
-            />
+          {/* Bottom chat bar: a picture of WhatsApp's, nothing in it acts. */}
+          <div
+            class="p-3 px-3.5 bg-card/95 border-t border-border flex items-center gap-2.5 text-text-muted z-10"
+            aria-hidden="true"
+          >
+            <Smile size={18} class="shrink-0" />
+            <Paperclip size={18} class="shrink-0" />
             <div class="flex-1 bg-surface border border-border-light rounded-lg px-3.5 py-1.5 text-xs text-text-muted">
               Type a message
             </div>
-            <Mic size={18} class="hover:text-text-main cursor-pointer shrink-0" />
+            <Mic size={18} class="shrink-0" />
           </div>
+          <AttachmentViewer
+            images={previewImages()}
+            index={viewing()}
+            onIndex={(i) => setViewing(i)}
+            onClose={() => setViewing(null)}
+            returnFocus={() => viewerOpener}
+          />
         </div>
       </div>
     </div>

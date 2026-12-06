@@ -1474,6 +1474,7 @@ export const Building2 = createIcon([
   ],
   ['path', { d: 'M6 21V5a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v16', key: '16ra0t' }]
 ]);
+export const ChevronLeft = createIcon([['path', { d: 'm15 18-6-6 6-6', key: '1wnfg3' }]]);
 export const ChevronRight = createIcon([['path', { d: 'm9 18 6-6-6-6', key: 'mthhwq' }]]);
 export const ChevronsDownUp = createIcon([
   ['path', { d: 'm7 20 5-5 5 5', key: '13a0gw' }],

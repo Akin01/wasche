@@ -13,8 +13,8 @@ pub use archive::{
 };
 pub use mcp::WascheMcpServer;
 pub use pacing::{
-    calculate_jitter_delay_secs, calculate_typing_duration_ms, interpolate_template,
-    normalize_phone_number, normalize_phone_number_with_default,
+    TemplateSender, calculate_jitter_delay_secs, calculate_typing_duration_ms,
+    interpolate_template, normalize_phone_number, normalize_phone_number_with_default,
 };
 pub use sidecar::{SidecarHandle, SidecarWorker};
 pub use web::WebDashboard;

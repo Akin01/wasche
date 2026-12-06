@@ -2,6 +2,7 @@ import { createMemo, createSignal, onSettled, Show, For } from 'solid-js';
 import { Popover } from '@kobalte/core/popover';
 import {
   accounts,
+  campaignSenderIds,
   campaigns,
   switchView,
   controlCampaign,
@@ -275,15 +276,7 @@ export default function CampaignMacroCards(props: {
       <div class="grid grid-cols-2 lg:grid-cols-4 gap-4 max-sm:gap-2.5">
         {/* 1. Sender Account / Multi-Sender Pool Stat Card */}
         {(() => {
-          const poolList = () => {
-            if (props.campaign.account_id.trim().toLowerCase() === 'all') {
-              return accounts().map((a) => a.account_id);
-            }
-            return props.campaign.account_id
-              .split(',')
-              .map((s) => s.trim())
-              .filter(Boolean);
-          };
+          const poolList = () => campaignSenderIds(props.campaign.account_id);
           const isMulti = () => poolList().length > 1;
 
           return (
