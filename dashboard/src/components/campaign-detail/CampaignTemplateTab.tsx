@@ -1,4 +1,4 @@
-import { createSignal, createEffect, onSettled, Show, For } from 'solid-js';
+import { createSignal, createMemo, createEffect, onSettled, Show, For } from 'solid-js';
 import {
   campaignAttachments,
   uploadCampaignAttachments,
@@ -15,6 +15,8 @@ import type { Recipient } from '../types';
 import { normalizeHeaderKey } from '../import/spreadsheet';
 import { COMPOSER_BADGE, composerBtn, isHdPhoto, isHdVideo } from '../modals/shared';
 import SenderNameHint from '../SenderNameHint';
+import TemplateField, { scanTokens, type TemplateVariable } from './TemplateField';
+import VariablePalette from './VariablePalette';
 import Segmented from '../Segmented';
 import {
   FileText,
@@ -113,62 +115,59 @@ export default function CampaignTemplateTab(props: {
     }
   };
 
-  /** Variables every recipient has, whatever was imported. */
-  const CONTACT_VARS = [
-    { key: 'name', hint: 'Full name' },
-    { key: 'first_name', hint: 'First name' },
-    { key: 'phone', hint: 'Phone number' }
-  ];
-  /** Variables of the account sending each message. */
-  const SENDER_VARS = [
-    { key: 'sender_name', hint: "Sender's WhatsApp profile name" },
-    { key: 'sender_first_name', hint: "Sender's first name" }
-  ];
-  const BUILTIN_KEYS: Record<string, true> = {
-    name: true,
-    first_name: true,
-    phone: true,
-    phone_number: true,
-    jid: true,
-    sender_name: true,
-    sender_first_name: true
-  };
-
   const senderIds = () => campaignSenderIds(props.accountId);
-  /** Profile name of the first sender that has one, shown in the preview and chip tooltips. */
+  /** Profile name of the first sender that has one, shown in the preview and the examples. */
   const sampleSenderName = () => senderIds().map(senderProfileName).find(Boolean) ?? '';
-  const TOKEN_RE = /\{\{\s*([^{}\n]+?)\s*\}\}|\{\s*([^{}\n]+?)\s*\}/g;
 
-  /** Tokens in the current template: normalized keys, and whether any use `{{...}}`. */
-  const templateTokens = () => {
-    const keys = new Set<string>();
-    const unknown = new Set<string>();
+  /** Every variable the template can use, with its value for the first recipient or sender. */
+  const variables = createMemo((): TemplateVariable[] => {
+    const fullName = props.recipients[0]?.display_name?.trim() || undefined;
+    const sender = sampleSenderName() || undefined;
+    const fields = sampleFields();
+    return [
+      { key: 'name', hint: 'Full name', group: 'Contact', example: fullName },
+      {
+        key: 'first_name',
+        hint: 'First name',
+        group: 'Contact',
+        example: fullName?.split(/\s+/)[0]
+      },
+      // Phone numbers stay masked in the UI, so this one shows no example.
+      { key: 'phone', hint: 'Phone number', group: 'Contact' },
+      {
+        key: 'sender_name',
+        hint: "Sender's WhatsApp profile name",
+        group: 'Sender',
+        example: sender
+      },
+      {
+        key: 'sender_first_name',
+        hint: "Sender's first name",
+        group: 'Sender',
+        example: sender?.split(/\s+/)[0]
+      },
+      ...customFields().map((key): TemplateVariable => ({
+        key,
+        hint: 'Imported column',
+        group: 'Imported',
+        example: fields[key] || undefined
+      }))
+    ];
+  });
+
+  /** Uses of each variable in the template, and whether any use the legacy `{{...}}` form. */
+  const templateTokens = createMemo(() => {
+    const usage = new Map<string, number>();
     let hasDouble = false;
-    const custom = new Set(customFields().map(normalizeHeaderKey));
-    for (const m of currentTemplate().matchAll(TOKEN_RE)) {
-      if (m[1] !== undefined) hasDouble = true;
-      const raw = (m[1] ?? m[2]).trim();
-      const key = normalizeHeaderKey(raw);
-      keys.add(key);
-      if (key && !BUILTIN_KEYS[key] && !custom.has(key)) unknown.add(`{${raw}}`);
+    for (const t of scanTokens(currentTemplate())) {
+      usage.set(t.key, (usage.get(t.key) ?? 0) + 1);
+      if (t.double) hasDouble = true;
     }
-    return { keys, unknown: [...unknown], hasDouble };
-  };
+    return { usage, hasDouble };
+  });
 
   const convertToSingleBraces = () =>
     setTemplateText(currentTemplate().replace(/\{\{\s*([^{}\n]+?)\s*\}\}/g, '{$1}'));
-
-  /** Example value of a variable for the first recipient (or sender), shown in the chip tooltip. */
-  const sampleValue = (key: string): string | undefined => {
-    if (key === 'sender_name') return sampleSenderName() || undefined;
-    if (key === 'sender_first_name') return sampleSenderName().split(/\s+/)[0] || undefined;
-    const first = props.recipients[0];
-    if (!first) return undefined;
-    if (key === 'name') return first.display_name || undefined;
-    if (key === 'first_name') return first.display_name?.split(/\s+/)[0] || undefined;
-    if (key === 'phone') return undefined; // phone numbers stay masked in the UI
-    return sampleFields()[normalizeHeaderKey(key)] || undefined;
-  };
 
   const isDirty = () => currentTemplate() !== (props.initialTemplate || '');
   const [saving, setSaving] = createSignal(false);
@@ -429,52 +428,16 @@ export default function CampaignTemplateTab(props: {
           </Show>
         </div>
 
-        {/* Variables: click to insert at the cursor; ones already in the template are marked. */}
-        <div class="space-y-2" role="group" aria-label="Insert a variable">
-          {(() => {
-            const chip = (key: string, hint?: string) => {
-              const used = () => templateTokens().keys.has(normalizeHeaderKey(key));
-              const example = () => sampleValue(key);
-              return (
-                <button
-                  type="button"
-                  class={[
-                    'h-7 px-2.5 rounded-md text-[11.5px] font-mono font-normal border outline-none focus-visible:ring-2 focus-visible:ring-accent/70',
-                    used()
-                      ? 'border-accent/50 bg-accent/10 text-accent'
-                      : 'border-border-light bg-card text-text-secondary hover:border-accent/60 hover:text-accent'
-                  ]}
-                  aria-label={`Insert {${key}}${hint ? `, ${hint}` : ''}${used() ? ', already in the template' : ''}`}
-                  title={`${hint ? `${hint}. ` : ''}${example() ? `${key.startsWith('sender_') ? 'First sender' : 'First recipient'}: ${example()}. ` : ''}Inserts at the cursor.`}
-                  onClick={() => insertToken(`{${key}}`)}
-                >
-                  <Show when={used()} fallback={<span aria-hidden="true">+</span>}>
-                    <CheckCheck size={12} aria-hidden="true" />
-                  </Show>
-                  {`{${key}}`}
-                </button>
-              );
-            };
-            return (
-              <>
-                <div class="flex items-center gap-1.5 flex-wrap">
-                  <span class="text-[11px] text-text-muted w-16 shrink-0">Contact</span>
-                  <For each={CONTACT_VARS}>{(v) => chip(v.key, v.hint)}</For>
-                </div>
-                <div class="flex items-center gap-1.5 flex-wrap">
-                  <span class="text-[11px] text-text-muted w-16 shrink-0">Sender</span>
-                  <For each={SENDER_VARS}>{(v) => chip(v.key, v.hint)}</For>
-                </div>
-                <Show when={customFields().length > 0}>
-                  <div class="flex items-center gap-1.5 flex-wrap">
-                    <span class="text-[11px] text-text-muted w-16 shrink-0">Imported</span>
-                    <For each={customFields()}>{(key) => chip(key)}</For>
-                  </div>
-                </Show>
-              </>
-            );
-          })()}
-        </div>
+        <VariablePalette
+          variables={variables()}
+          usage={templateTokens().usage}
+          exampleSource={
+            props.recipients[0]?.display_name
+              ? `the first recipient, ${props.recipients[0].display_name}`
+              : undefined
+          }
+          onInsert={(key) => insertToken(`{${key}}`)}
+        />
 
         {/* Hidden inputs: one for Photos & Videos (Media) and one for Documents/Raw Attachments */}
         <input
@@ -695,23 +658,21 @@ export default function CampaignTemplateTab(props: {
           </div>
         </Show>
 
-        {/* Textarea with bottom-right emoticon and formatting overlay */}
-        <div class="relative w-full">
-          <textarea
-            id="solidTemplateTextarea"
-            class="w-full h-56 min-h-40 bg-bg border border-border-light rounded-xl p-3.5 pb-12 text-sm text-text-main focus:outline-none focus:border-accent font-sans leading-relaxed resize-y transition-all"
-            value={currentTemplate()}
-            aria-label="Message template"
-            onInput={(e) => setTemplateText(e.currentTarget.value)}
-            onKeyDown={(e) => {
-              if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
-                e.preventDefault();
-                saveTemplate();
-              }
-            }}
-            placeholder="Hi {name}, your invoice {invoice_no} is ready."
-          />
-
+        {/* Message field with its variables marked, and the composer tools over its corner */}
+        <TemplateField
+          id="solidTemplateTextarea"
+          value={currentTemplate()}
+          onChange={(text) => setTemplateText(text)}
+          onKeyDown={(e) => {
+            if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
+              e.preventDefault();
+              saveTemplate();
+            }
+          }}
+          variables={variables()}
+          alsoKnown={['phone_number', 'jid']}
+          placeholder="Hi {name}, your invoice {invoice_no} is ready."
+        >
           {/* Floating Overlay Buttons on Bottom Right (Media, Document, Emoji, Formatting) */}
           <div class="absolute right-3 bottom-3 flex items-center gap-1.5 z-20">
             {/* 1. Media Floating Button */}
@@ -854,9 +815,9 @@ export default function CampaignTemplateTab(props: {
               </Show>
             </div>
           </div>
-        </div>
+        </TemplateField>
 
-        {/* Template checks: legacy double braces, and variables nothing will fill in. */}
+        {/* Template check: legacy double braces (unknown variables are flagged by the field). */}
         <Show when={templateTokens().hasDouble}>
           <div class="rounded-lg border border-info/30 bg-info/10 px-3 py-2 text-[11px] text-text-secondary flex items-center justify-between gap-3 flex-wrap">
             <span>
@@ -872,22 +833,11 @@ export default function CampaignTemplateTab(props: {
             </button>
           </div>
         </Show>
-        <Show when={templateTokens().unknown.length > 0}>
-          <div
-            role="status"
-            class="rounded-lg border border-warning/30 bg-warning/10 px-3 py-2 text-[11px] text-text-secondary"
-          >
-            <span class="font-mono text-warning">{templateTokens().unknown.join(', ')}</span>{' '}
-            {templateTokens().unknown.length === 1 ? "doesn't" : "don't"} match a contact field or
-            an imported column, so {templateTokens().unknown.length === 1 ? 'it is' : 'they are'}{' '}
-            sent as typed.
-          </div>
-        </Show>
         <SenderNameHint
           senderIds={senderIds()}
           usesSenderVar={
-            templateTokens().keys.has('sender_name') ||
-            templateTokens().keys.has('sender_first_name')
+            templateTokens().usage.has('sender_name') ||
+            templateTokens().usage.has('sender_first_name')
           }
         />
 

@@ -34,6 +34,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 - **WhatsApp engine** pinned to the oxidezap/whatsapp-rust commit that adds the full history sync request (oxidezap/whatsapp-rust#2192), until a release includes it.
 - **Add contacts** reports how many were added and how many were already in the campaign or invalid, instead of the number submitted.
+- **Template editor**: variables are marked in the message as you type, known ones tinted and unknown ones underlined. Hovering an unknown variable, or moving the caret into it and pressing Tab, opens a card to replace it with a variable (close matches first), rename it, or remove it, everywhere it appears. The warning box under the message is gone. The variable buttons are grouped under Contact, Sender and Imported, show their value for the first recipient or sender, and count how often each is used.
 
 ## [0.4.0] - 2026-12-02
 

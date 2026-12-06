@@ -1217,6 +1217,19 @@
     @apply z-50 max-w-64 rounded-lg border border-border-light bg-card px-2.5 py-1 text-xs text-text-main shadow-xl;
   }
 
+  /* Variables marked in the message template, drawn in the mirror behind its textarea.
+     Background and underline only: anything that changes glyph metrics would shift the marks
+     off their text. Unknown ones get a wavy underline, so they do not rely on color alone. */
+  .template-token {
+    background: color-mix(in oklab, var(--color-accent) 16%, transparent);
+  }
+  .template-token-unknown {
+    background: var(--color-warning-dim);
+    text-decoration: underline wavy var(--color-warning);
+    text-decoration-thickness: 1.5px;
+    text-underline-offset: 4px;
+  }
+
   /* Unread count. */
   .count-pill {
     @apply inline-flex h-[18px] min-w-[18px] shrink-0 items-center justify-center rounded-full bg-accent px-1 text-[11px] leading-none font-bold text-bg tabular-nums;
