@@ -67,7 +67,7 @@ Sending to a group chat is refused when the account is offline, has left the gro
 | `whatsapp_delete_broadcast` | `campaign_id` | Permanently deletes a broadcast campaign and its associated recipient queue from SQLite. |
 | `whatsapp_rename_campaign` | `campaign_id`, `new_name` | Renames an existing broadcast campaign. |
 | `whatsapp_duplicate_campaign` | `campaign_id`, `include_recipients`, `new_name?` | Copies a campaign into a new draft: template, sender accounts, delay range and attachments (as its own files). `include_recipients: true` copies every recipient with its template variables, reset to `queued`; `false` starts the copy with none. |
-| `whatsapp_update_campaign_template` | `campaign_id`, `template` | Updates the message template body of an existing campaign (supports `{name}`, `{phone}`, `{sender_name}`, `{key}`). |
+| `whatsapp_update_campaign_template` | `campaign_id`, `template` | Updates the message template body of an existing campaign (supports `{name}`, `{phone}`, `{sender_name}`, `{device_name}`, `{key}`). |
 | `whatsapp_update_campaign_delay_range` | `campaign_id`, `min_delay_secs`, `max_delay_secs` | Updates the anti-ban delay jitter range (minimum and maximum random delay between messages in seconds). |
 
 ## 5. Campaign Queue, Attachments & Multi-Sender Pooling (10 Tools)
@@ -75,7 +75,7 @@ Sending to a group chat is refused when the account is offline, has left the gro
 | Tool Name | Parameters | Description |
 | :--- | :--- | :--- |
 | `whatsapp_list_campaign_recipients` | `campaign_id`, `query?`, `status?`, `limit?`, `offset?` | Lists target recipient contacts of a campaign with optional search by name/number and status filter (`queued`, `sent`, `failed`, `aborted`, or `new`). Recipients added to a campaign that already had recipients are flagged `is_new` until a run sends to them. |
-| `whatsapp_list_campaign_variables` | `campaign_id` | Lists the template variables a campaign can use: built-in `{name}`, `{first_name}`, `{phone}`, `{jid}`, `{sender_name}` and `{sender_first_name}` (profile name of the account sending each message) plus every imported column its recipients carry (e.g. `{invoice_no}`). |
+| `whatsapp_list_campaign_variables` | `campaign_id` | Lists the template variables a campaign can use: built-in `{name}`, `{first_name}`, `{phone}`, `{jid}`, `{sender_name}` and `{sender_first_name}` (profile name of the account sending each message), `{device_name}` (that account's device name in Wasche) plus every imported column its recipients carry (e.g. `{invoice_no}`). |
 | `whatsapp_add_campaign_recipients` | `campaign_id`, `recipients?`, `group_id?`, `group_name?`, `default_country_code?` | Adds target recipients (with optional custom variable fields) and/or every member of a contact group. Invalid numbers are reported and skipped; valid recipients are saved to the contacts archive. |
 | `whatsapp_delete_campaign_recipients` | `campaign_id`, `recipient_ids` | Removes target recipient contacts from an existing broadcast campaign queue. |
 | `whatsapp_resend_recipient` | `campaign_id`, `recipient_id` | Requeues an individual recipient that previously failed or was aborted. |

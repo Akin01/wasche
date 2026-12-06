@@ -141,7 +141,7 @@ fn campaign_recipients_fixture_queues_with_template_variables() {
         &alice.phone_number,
         &alice.jid,
         alice.custom_fields_json.as_deref(),
-        None,
+        wasche::TemplateSender::default(),
     );
     assert_eq!(
         rendered,

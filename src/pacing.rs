@@ -101,34 +101,44 @@ pub fn normalize_field_key(raw: &str) -> String {
 
 /// Variables every campaign template can use, whatever its recipients carry. They win over an
 /// imported column with the same key.
-pub const BUILTIN_TEMPLATE_VARIABLES: [&str; 6] = [
+pub const BUILTIN_TEMPLATE_VARIABLES: [&str; 7] = [
     "name",
     "first_name",
     "phone",
     "jid",
     "sender_name",
     "sender_first_name",
+    "device_name",
 ];
 
+/// The account sending a campaign message, for the sender variables.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct TemplateSender<'a> {
+    /// Its WhatsApp profile name: `{sender_name}` and `{sender_first_name}`.
+    pub profile_name: Option<&'a str>,
+    /// Its device name in Wasche (the account id): `{device_name}`.
+    pub device_name: Option<&'a str>,
+}
+
 /// Interpolates template tokens such as `{name}`, `{first_name}`, `{phone}`, `{jid}`,
-/// `{sender_name}`, `{sender_first_name}`, and any custom properties present in
-/// `custom_fields_json`. `{{name}}` (older templates and clients) is accepted too, so stored
-/// campaigns keep rendering. `sender_name` is the profile name of the account sending this
-/// message; without one, the sender tokens render empty.
+/// `{sender_name}`, `{sender_first_name}`, `{device_name}`, and any custom properties present
+/// in `custom_fields_json`. `{{name}}` (older templates and clients) is accepted too, so stored
+/// campaigns keep rendering. A sender value that is missing renders empty.
 pub fn interpolate_template(
     template: &str,
     display_name: Option<&str>,
     phone_number: &str,
     jid: &str,
     custom_fields_json: Option<&str>,
-    sender_name: Option<&str>,
+    sender: TemplateSender<'_>,
 ) -> String {
     let mut result = template.to_string();
 
     let full_name = display_name.unwrap_or_default().trim();
     let first_name = full_name.split_whitespace().next().unwrap_or_default();
-    let sender_name = sender_name.unwrap_or_default().trim();
+    let sender_name = sender.profile_name.unwrap_or_default().trim();
     let sender_first_name = sender_name.split_whitespace().next().unwrap_or_default();
+    let device_name = sender.device_name.unwrap_or_default().trim();
 
     // Standard variable replacements
     result = replace_token_variations(&result, "name", full_name);
@@ -138,6 +148,7 @@ pub fn interpolate_template(
     result = replace_token_variations(&result, "jid", jid);
     result = replace_token_variations(&result, "sender_name", sender_name);
     result = replace_token_variations(&result, "sender_first_name", sender_first_name);
+    result = replace_token_variations(&result, "device_name", device_name);
 
     // Custom fields from JSON if provided
     if let Some(json_str) = custom_fields_json {
@@ -339,7 +350,7 @@ mod tests {
             "+1234567890",
             "1234567890@s.whatsapp.net",
             Some(custom),
-            None,
+            TemplateSender::default(),
         );
         assert_eq!(
             res,
@@ -356,37 +367,49 @@ mod tests {
             "+628123456789",
             "628123456789@s.whatsapp.net",
             Some(custom),
-            None,
+            TemplateSender::default(),
         );
         assert_eq!(res, "INV-42 / INV-42 / 2026-12-01 / X1 / {{missing}}");
     }
 
     #[test]
     fn test_template_interpolation_sender_name() {
-        let template = "Hi {first_name}, {sender_first_name} here ({{Sender Name}}).";
-        let render = |sender: Option<&str>, custom: Option<&str>| {
-            interpolate_template(
-                template,
-                Some("Ana Putri"),
-                "+628123456789",
-                "628123456789@s.whatsapp.net",
-                custom,
-                sender,
-            )
-        };
+        let template =
+            "Hi {first_name}, {sender_first_name} here ({{Sender Name}}, {device_name}).";
+        let render =
+            |profile_name: Option<&str>, device_name: Option<&str>, custom: Option<&str>| {
+                interpolate_template(
+                    template,
+                    Some("Ana Putri"),
+                    "+628123456789",
+                    "628123456789@s.whatsapp.net",
+                    custom,
+                    TemplateSender {
+                        profile_name,
+                        device_name,
+                    },
+                )
+            };
 
         assert_eq!(
-            render(Some(" Budi Santoso "), None),
-            "Hi Ana, Budi here (Budi Santoso)."
+            render(Some(" Budi Santoso "), Some("Sales Team"), None),
+            "Hi Ana, Budi here (Budi Santoso, Sales Team)."
         );
-        // An imported column with the same key does not override the sending account's name.
+        // An imported column with the same key does not override the sending account's values.
         assert_eq!(
-            render(Some("Budi"), Some(r#"{"sender_name": "Imported"}"#)),
-            "Hi Ana, Budi here (Budi)."
+            render(
+                Some("Budi"),
+                Some("sales"),
+                Some(r#"{"sender_name": "Imported", "device_name": "Imported"}"#)
+            ),
+            "Hi Ana, Budi here (Budi, sales)."
         );
-        // No profile name: the sender tokens render empty, the rest still fills in.
-        assert_eq!(render(None, None), "Hi Ana,  here ().");
-        assert_eq!(render(Some("  "), None), "Hi Ana,  here ().");
+        // No profile name: those tokens render empty, the device name and the rest still fill in.
+        assert_eq!(
+            render(None, Some("sales"), None),
+            "Hi Ana,  here (, sales)."
+        );
+        assert_eq!(render(Some("  "), None, None), "Hi Ana,  here (, ).");
     }
 
     #[test]

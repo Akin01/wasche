@@ -146,6 +146,12 @@ export default function CampaignTemplateTab(props: {
         group: 'Sender',
         example: sender?.split(/\s+/)[0]
       },
+      {
+        key: 'device_name',
+        hint: "Sending device's name in Wasche",
+        group: 'Sender',
+        example: senderIds()[0]
+      },
       ...customFields().map((key): TemplateVariable => ({
         key,
         hint: 'Imported column',
@@ -312,7 +318,7 @@ export default function CampaignTemplateTab(props: {
     sampleName = 'Zhidan',
     samplePhone = '+62 853-8922-9489',
     fields: Record<string, string> = {},
-    senderName = 'Sender'
+    sender = { name: 'Sender', device: 'Device' }
   ) => {
     if (!raw) {
       return '<span style="color:var(--color-text-muted); font-style:italic;">Type your message…</span>';
@@ -328,8 +334,9 @@ export default function CampaignTemplateTab(props: {
     text = text.replace(/\{\{\s*([^{}]+?)\s*\}\}|\{\s*([^{}]+?)\s*\}/g, (match, a, b) => {
       const key = normalizeHeaderKey(String(a ?? b));
       // Sender variables are built in, so they win over an imported column with the same key.
-      if (key === 'sender_name') return senderName;
-      if (key === 'sender_first_name') return senderName.split(/\s+/)[0];
+      if (key === 'sender_name') return sender.name;
+      if (key === 'sender_first_name') return sender.name.split(/\s+/)[0];
+      if (key === 'device_name') return sender.device;
       const value = fields[key];
       return value === undefined ? match : value;
     });
@@ -1028,7 +1035,10 @@ export default function CampaignTemplateTab(props: {
                     props.recipients[0]?.display_name || 'Zhidan',
                     props.recipients[0]?.phone_number || '+62 853-8922-9489',
                     sampleFields(),
-                    sampleSenderName() || 'Sender'
+                    {
+                      name: sampleSenderName() || 'Sender',
+                      device: senderIds()[0] ?? 'Device'
+                    }
                   )}
                 />
                 <div class="flex items-center justify-end gap-1.5 mt-1 text-[11px] text-white/70">

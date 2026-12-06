@@ -974,12 +974,10 @@ export default function CreateCampaignModal(props: {
                       <div
                         class="leading-relaxed m-0 text-xs break-words"
                         // eslint-disable-next-line solid/no-innerhtml -- formatWhatsAppText escapes &, < and > before adding its markup
-                        innerHTML={formatWhatsAppText(
-                          campTemplate(),
-                          'Budi',
-                          '+62 812-3456-7890',
-                          sampleSenderName()
-                        )}
+                        innerHTML={formatWhatsAppText(campTemplate(), 'Budi', '+62 812-3456-7890', {
+                          name: sampleSenderName(),
+                          device: campAccounts()[0] ?? 'Device'
+                        })}
                       />
                     </Show>
 

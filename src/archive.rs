@@ -3604,7 +3604,7 @@ mod tests {
             &r.phone_number,
             &r.jid,
             None,
-            None,
+            crate::pacing::TemplateSender::default(),
         );
         assert_eq!(rendered, "Halo Budi Santoso, sapaan akrab Budi!");
 

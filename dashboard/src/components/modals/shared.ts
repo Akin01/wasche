@@ -103,13 +103,13 @@ export function formatBytes(bytes: number) {
 
 /**
  * WhatsApp-style HTML of a message with sample values for its variables. Sender variables are
- * filled only when `senderName` is given: direct messages have no template.
+ * filled only when `sender` is given: direct messages have no template.
  */
 export function formatWhatsAppText(
   raw: string,
   sampleName = 'Budi',
   samplePhone = '+62 812-3456-7890',
-  senderName?: string
+  sender?: { name: string; device: string }
 ) {
   if (!raw) return '';
   const escapeHtml = (s: string) =>
@@ -117,16 +117,18 @@ export function formatWhatsAppText(
   let text = escapeHtml(raw)
     .replace(/\{\{name\}\}|\{name\}/gi, sampleName)
     .replace(/\{\{phone\}\}|\{phone\}/gi, samplePhone);
-  if (senderName !== undefined) {
-    // Callbacks, so a `$` in a profile name is not read as a replacement pattern.
-    const safeSender = escapeHtml(senderName);
+  if (sender) {
+    // Callbacks, so a `$` in a name is not read as a replacement pattern.
+    const safeSender = escapeHtml(sender.name);
     const safeSenderFirst = safeSender.split(/\s+/)[0];
+    const safeDevice = escapeHtml(sender.device);
     text = text
       .replace(/\{\{\s*sender_name\s*\}\}|\{\s*sender_name\s*\}/gi, () => safeSender)
       .replace(
         /\{\{\s*sender_first_name\s*\}\}|\{\s*sender_first_name\s*\}/gi,
         () => safeSenderFirst
-      );
+      )
+      .replace(/\{\{\s*device_name\s*\}\}|\{\s*device_name\s*\}/gi, () => safeDevice);
   }
   text = text.replace(
     /```([\s\S]*?)```/g,

@@ -402,7 +402,7 @@ pub struct ScheduleBroadcastParams {
     #[schemars(description = "Descriptive campaign name")]
     pub name: String,
     #[schemars(
-        description = "Message template supporting {name}, {first_name}, {phone}, {sender_name} (profile name of the sending account), {sender_first_name}, and custom variables such as {invoice_no}"
+        description = "Message template supporting {name}, {first_name}, {phone}, {sender_name} (profile name of the sending account), {sender_first_name}, {device_name} (the sending account's device name in Wasche), and custom variables such as {invoice_no}"
     )]
     pub template: String,
     #[schemars(description = "List of recipient targets")]
@@ -460,7 +460,7 @@ pub struct UpdateCampaignTemplateParams {
     #[schemars(description = "ID of the broadcast campaign")]
     pub campaign_id: i64,
     #[schemars(
-        description = "New message template content supporting {name}, {first_name}, {phone}, {sender_name} (profile name of the sending account), {sender_first_name}, and custom variables such as {invoice_no}"
+        description = "New message template content supporting {name}, {first_name}, {phone}, {sender_name} (profile name of the sending account), {sender_first_name}, {device_name} (the sending account's device name in Wasche), and custom variables such as {invoice_no}"
     )]
     pub template: String,
 }
@@ -2323,7 +2323,7 @@ impl WascheMcpServer {
     }
 
     #[tool(
-        description = "List the template variables a campaign can use: the built-in {name}, {first_name}, {phone}, {jid}, {sender_name} and {sender_first_name} (profile name of the account sending each message), plus every imported column its recipients carry (e.g. {invoice_no}). Use them in whatsapp_update_campaign_template."
+        description = "List the template variables a campaign can use: the built-in {name}, {first_name}, {phone}, {jid}, {sender_name} and {sender_first_name} (profile name of the account sending each message), {device_name} (that account's device name in Wasche), plus every imported column its recipients carry (e.g. {invoice_no}). Use them in whatsapp_update_campaign_template."
     )]
     pub async fn whatsapp_list_campaign_variables(
         &self,
