@@ -1229,6 +1229,13 @@
     text-decoration-thickness: 1.5px;
     text-underline-offset: 4px;
   }
+  /* A known variable with a note (e.g. empty for some senders): dotted, so it reads as a
+     caution rather than an error. */
+  .template-token-noted {
+    text-decoration: underline dotted var(--color-warning);
+    text-decoration-thickness: 2px;
+    text-underline-offset: 4px;
+  }
 
   /* Unread count. */
   .count-pill {

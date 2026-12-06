@@ -14,8 +14,11 @@ import {
 import type { Recipient } from '../types';
 import { normalizeHeaderKey } from '../import/spreadsheet';
 import { COMPOSER_BADGE, composerBtn, isHdPhoto, isHdVideo } from '../modals/shared';
-import SenderNameHint from '../SenderNameHint';
-import TemplateField, { scanTokens, type TemplateVariable } from './TemplateField';
+import TemplateField, {
+  scanTokens,
+  type TemplateNote,
+  type TemplateVariable
+} from './TemplateField';
 import VariablePalette from './VariablePalette';
 import Segmented from '../Segmented';
 import {
@@ -170,6 +173,22 @@ export default function CampaignTemplateTab(props: {
       if (t.double) hasDouble = true;
     }
     return { usage, hasDouble };
+  });
+
+  /** `{sender_name}` and `{sender_first_name}` come out empty for senders without a profile
+   *  name: their marks carry a note offering `{device_name}`, which every sender has. */
+  const notes = createMemo((): Record<string, TemplateNote> => {
+    const ids = senderIds();
+    const unnamed = ids.filter((id) => !senderProfileName(id));
+    if (unnamed.length === 0) return {};
+    const one = unnamed.length === 1;
+    const who = one ? unnamed[0] : `${unnamed.slice(0, -1).join(', ')} and ${unnamed.at(-1)}`;
+    const note: TemplateNote = {
+      title: unnamed.length === ids.length ? 'will be empty' : 'may be empty',
+      detail: `${who} ${one ? 'has' : 'have'} no WhatsApp profile name, so ${one ? 'its' : 'their'} messages get nothing here. Every sender has a device name.`,
+      replaceWith: variables().find((v) => v.key === 'device_name')
+    };
+    return { sender_name: note, sender_first_name: note };
   });
 
   const convertToSingleBraces = () =>
@@ -678,6 +697,7 @@ export default function CampaignTemplateTab(props: {
           }}
           variables={variables()}
           alsoKnown={['phone_number', 'jid']}
+          notes={notes()}
           placeholder="Hi {name}, your invoice {invoice_no} is ready."
         >
           {/* Floating Overlay Buttons on Bottom Right (Media, Document, Emoji, Formatting) */}
@@ -840,13 +860,6 @@ export default function CampaignTemplateTab(props: {
             </button>
           </div>
         </Show>
-        <SenderNameHint
-          senderIds={senderIds()}
-          usesSenderVar={
-            templateTokens().usage.has('sender_name') ||
-            templateTokens().usage.has('sender_first_name')
-          }
-        />
 
         {/* Footer with Character / Word Count & Save Button */}
         <div class="flex items-center justify-between pt-1 px-1 text-xs text-text-muted">

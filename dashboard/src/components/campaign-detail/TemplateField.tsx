@@ -15,6 +15,20 @@ export interface TemplateVariable {
   example?: string;
 }
 
+/**
+ * A caution about a known variable, shown on the variable itself: dotted underline, and a card
+ * on hover or caret. Used where a variable can come out empty, e.g. `{sender_name}` for a sender
+ * without a WhatsApp profile name.
+ */
+export interface TemplateNote {
+  /** Follows the variable in the card title, e.g. "may be empty". */
+  title: string;
+  /** Why, in plain words. */
+  detail: string;
+  /** A variable to offer instead, which every use is replaced with. */
+  replaceWith?: TemplateVariable;
+}
+
 /** One `{token}` (or legacy `{{token}}`) in a template, with its offsets in the text. */
 export interface TemplateToken {
   start: number;
@@ -95,8 +109,9 @@ const GROUP_ORDER: Record<TemplateVariable['group'], number> = {
 
 /**
  * The message textarea with its variables marked in place: known ones tinted, unknown ones with
- * a wavy warning underline. Hovering an unknown one, or putting the caret in it, opens a card to
- * replace, rename or remove it; from the caret, Tab moves focus into the card.
+ * a wavy warning underline, and ones with a note (`notes`) with a dotted one. Hovering a marked
+ * variable, or putting the caret in it, opens a card: replace, rename or remove an unknown one,
+ * or read the note and take its suggested replacement. From the caret, Tab moves focus into it.
  *
  * The marks live in a mirror behind a transparent textarea: same box, font and wrapping, so each
  * mark sits under its own text, and the mirror scrolls with the field.
@@ -109,6 +124,8 @@ export default function TemplateField(props: {
   variables: TemplateVariable[];
   /** Keys that render but are not offered as replacements (aliases such as `phone_number`). */
   alsoKnown?: string[];
+  /** Cautions about known variables, by key. */
+  notes?: Record<string, TemplateNote>;
   placeholder?: string;
   /** Composer tools drawn over the bottom-right corner of the field. */
   children?: JSX.Element;
@@ -153,10 +170,32 @@ export default function TemplateField(props: {
   const [fixing, setFixing] = createSignal<Fixing | null>(null);
   /** Focus is in the card (tabbed in from the caret, or clicked into its search). */
   const [inCard, setInCard] = createSignal(false);
-  const fixingEntry = () => {
+  /** Known variables with a note: their mark and card come from the note. */
+  const noteFor = (t: TemplateToken) => (isUnknown(t) ? undefined : props.notes?.[t.key]);
+  const isFlagged = (t: TemplateToken) => isUnknown(t) || noteFor(t) !== undefined;
+  /** Noted variables in order of first use, for the screen reader description. */
+  const noted = createMemo(() => {
+    const seen = new Map<string, { raw: string; note: TemplateNote }>();
+    for (const t of tokens()) {
+      const note = noteFor(t);
+      if (note && !seen.has(t.key)) seen.set(t.key, { raw: t.raw, note });
+    }
+    return [...seen.values()];
+  });
+
+  /** The open card: the fix card for an unknown variable. */
+  const unknownCard = () => {
     const f = fixing();
     return f ? unknown().find((u) => u.key === f.key) : undefined;
   };
+  /** The open card: a known variable's note, with how often the variable is used. */
+  const noteCard = createMemo(() => {
+    const f = fixing();
+    const note = f && known().has(f.key) ? props.notes?.[f.key] : undefined;
+    if (!f || !note) return undefined;
+    const count = tokens().filter((t) => t.key === f.key).length;
+    return count > 0 ? { key: f.key, raw: f.raw, count, note } : undefined;
+  });
 
   const tokenSpan = (index: number) =>
     mirror?.querySelector<HTMLElement>(`[data-token="${index}"]`) ?? null;
@@ -182,7 +221,7 @@ export default function TemplateField(props: {
   const hit = (x: number, y: number) => {
     const list = tokens();
     for (let index = 0; index < list.length; index++) {
-      if (!isUnknown(list[index])) continue;
+      if (!isFlagged(list[index])) continue;
       const rects = tokenSpan(index)?.getClientRects() ?? [];
       for (let line = 0; line < rects.length; line++) {
         const r = rects[line];
@@ -227,7 +266,7 @@ export default function TemplateField(props: {
     if (!field || field.selectionStart !== field.selectionEnd) return;
     const at = field.selectionStart;
     const list = tokens();
-    const index = list.findIndex((t) => at > t.start && at < t.end && isUnknown(t));
+    const index = list.findIndex((t) => at > t.start && at < t.end && isFlagged(t));
     if (index < 0) {
       if (fixing()?.via === 'caret') close();
       return;
@@ -238,7 +277,7 @@ export default function TemplateField(props: {
   /** Tab while the caret card is up moves focus into it; Escape or a choice brings it back. */
   const focusCard = () => {
     setInCard(true);
-    card?.querySelector<HTMLElement>('input')?.focus();
+    card?.querySelector<HTMLElement>('input, button')?.focus();
   };
 
   const apply = (text: string) => {
@@ -264,7 +303,9 @@ export default function TemplateField(props: {
                   class={
                     isUnknown(part.token)
                       ? 'template-token-unknown rounded-[3px]'
-                      : 'template-token rounded-[3px]'
+                      : noteFor(part.token)
+                        ? 'template-token template-token-noted rounded-[3px]'
+                        : 'template-token rounded-[3px]'
                   }
                 >
                   {part.text}
@@ -283,7 +324,9 @@ export default function TemplateField(props: {
           class="relative block w-full h-56 min-h-40 bg-transparent border border-border-light rounded-xl p-3.5 pb-12 text-sm text-text-main focus:outline-none focus:border-accent font-sans leading-relaxed whitespace-pre-wrap [overflow-wrap:break-word] [scrollbar-gutter:stable] resize-y transition-colors"
           value={props.value}
           aria-label="Message template"
-          aria-describedby={unknown().length > 0 ? `${props.id}-unknown` : undefined}
+          aria-describedby={
+            unknown().length > 0 || noted().length > 0 ? `${props.id}-marks` : undefined
+          }
           placeholder={props.placeholder}
           onInput={(e) => {
             if (fixing()) close();
@@ -314,19 +357,25 @@ export default function TemplateField(props: {
       </div>
 
       {/* Marks are visual only: screen readers get the same facts as the field's description. */}
-      <Show when={unknown().length > 0}>
-        <span id={`${props.id}-unknown`} class="sr-only">
-          {unknown().length === 1 ? '1 variable does not' : `${unknown().length} variables do not`}{' '}
-          match a contact, sender or imported field and will be sent as typed:{' '}
-          {unknown()
-            .map((u) => `{${u.raw}}`)
-            .join(', ')}
-          . Move the caret into one and press Tab to replace, rename or remove it.
+      <Show when={unknown().length > 0 || noted().length > 0}>
+        <span id={`${props.id}-marks`} class="sr-only">
+          <Show when={unknown().length > 0}>
+            {unknown().length === 1
+              ? '1 variable does not'
+              : `${unknown().length} variables do not`}{' '}
+            match a contact, sender or imported field and will be sent as typed:{' '}
+            {unknown()
+              .map((u) => `{${u.raw}}`)
+              .join(', ')}
+            .{' '}
+          </Show>
+          <For each={noted()}>{(n) => `{${n.raw}} ${n.note.title}: ${n.note.detail} `}</For>
+          Move the caret into a marked variable and press Tab to fix it.
         </span>
       </Show>
 
       <Popover
-        open={fixing() !== null && fixingEntry() !== undefined}
+        open={unknownCard() !== undefined || noteCard() !== undefined}
         onOpenChange={(open) => {
           if (!open) close();
         }}
@@ -352,7 +401,7 @@ export default function TemplateField(props: {
             onCloseAutoFocus={(e: Event) => e.preventDefault()}
           >
             <div ref={(el) => (card = el)} onFocusIn={() => setInCard(true)}>
-              <Show when={fixingEntry()}>
+              <Show when={unknownCard()}>
                 {(entry) => (
                   <FixCard
                     raw={entry().raw}
@@ -362,6 +411,17 @@ export default function TemplateField(props: {
                     tabHint={fixing()?.via === 'caret' && !inCard()}
                     onReplace={(key) => apply(rewriteTokens(props.value, entry().key, `{${key}}`))}
                     onRemove={() => apply(rewriteTokens(props.value, entry().key, ''))}
+                  />
+                )}
+              </Show>
+              <Show when={noteCard()}>
+                {(entry) => (
+                  <NoteCard
+                    raw={entry().raw}
+                    count={entry().count}
+                    note={entry().note}
+                    tabHint={fixing()?.via === 'caret' && !inCard()}
+                    onReplace={(key) => apply(rewriteTokens(props.value, entry().key, `{${key}}`))}
                   />
                 )}
               </Show>
@@ -563,6 +623,53 @@ function FixCard(props: {
           {props.tabHint ? 'Tab to fix' : '↑↓ choose, Enter apply'}
         </span>
       </div>
+    </div>
+  );
+}
+
+/** A known variable's note, with its suggested replacement when it has one. */
+function NoteCard(props: {
+  raw: string;
+  count: number;
+  note: TemplateNote;
+  /** Show how to reach the card from the keyboard (it opened from the caret). */
+  tabHint: boolean;
+  onReplace: (key: string) => void;
+}) {
+  return (
+    <div class="flex flex-col">
+      <div class="px-3.5 pt-3 pb-2.5 space-y-0.5">
+        <Popover.Title class="m-0 flex items-baseline gap-1.5 text-[13px] font-semibold text-text-main">
+          <span class="font-mono text-accent">{`{${props.raw}}`}</span>
+          <span>{props.note.title}</span>
+        </Popover.Title>
+        <Popover.Description class="m-0 text-xs leading-relaxed text-text-muted">
+          {props.note.detail}
+        </Popover.Description>
+      </div>
+      <Show when={props.note.replaceWith}>
+        {(v) => (
+          <div class="px-1.5 pb-1.5">
+            <button
+              type="button"
+              class="flex h-8 w-full items-center gap-2 rounded-md border-transparent bg-transparent px-2 text-xs font-normal text-text-main hover:bg-surface-hover hover:border-transparent focus-visible:bg-surface-hover outline-none"
+              onClick={() => props.onReplace(v().key)}
+            >
+              <span class="shrink-0">Use</span>
+              <span class="shrink-0 font-mono text-[11.5px] text-accent">{`{${v().key}}`}</span>
+              <span class="min-w-0 flex-1 truncate text-left text-text-muted">{v().example}</span>
+              <span class="shrink-0 text-[11px] text-text-muted">
+                {props.count > 1 ? `Replace all ${props.count}` : 'Replace'}
+              </span>
+            </button>
+          </div>
+        )}
+      </Show>
+      <Show when={props.tabHint}>
+        <div class="border-t border-border-light px-3.5 py-1.5 text-right text-[11px] text-text-muted">
+          Tab to choose
+        </div>
+      </Show>
     </div>
   );
 }
