@@ -33,7 +33,7 @@ flowchart TB
     subgraph MCPLayer["2. MCP Protocol Server (rmcp)"]
         Transport["Transport Layer\n(stdio / JSON-RPC)"]
         Router["Tool Router\n(#[tool_router])"]
-        Tools["48 MCP Tools Catalog\n• Lifecycle (9) • Messaging (3)\n• Contacts (5) • Groups & Import (9)\n• Campaigns (8) • Queues & Media (10)\n• Runs & Logs (3) • Dashboard (1)"]
+        Tools["58 MCP Tools Catalog\n• Lifecycle (9) • Messaging (3)\n• Contacts (5) • Groups & Import (9)\n• Campaigns (9) • Queues & Media (10)\n• Runs & Logs (3) • Dashboard (1)\n• WhatsApp Chats (9)"]
         BridgeDetection{"Daemon answering\non port 3030?"}
         SpawnDaemon["Start `wasche daemon`\n(detached; outlives the MCP client)"]
         BridgeMode["MCP Bridge\n(Forwards every tool call over HTTP REST to port 3030)"]
@@ -53,7 +53,7 @@ flowchart TB
     end
 
     subgraph StorageLayer["5. Persistent State (SQLite)"]
-        DBCampaigns[("archive.db\n(Campaigns, Runs, Logs, Recipient Queues)")]
+        DBCampaigns[("archive.db\n(Campaigns, Runs, Logs, Recipient Queues,\nContacts, Chats & Messages)")]
         DBSessions[("data/accounts/<id>/session.db\n(Isolated Signal/Noise E2EE keys)")]
     end
 
@@ -596,12 +596,57 @@ Deleting a group removes only its memberships. Deleting a contact removes it fro
 
 - **Server (`src/import.rs`)**: `.csv` (comma, semicolon, or tab), `.xlsx`, `.xls`, and `.ods` via `csv` and `calamine`. Phone and name columns are auto-detected (`phone`, `mobile`, `whatsapp`, `msisdn`, … / `name`, `full_name`, `display_name`, …) or given explicitly. Excel numeric cells render as plain digits, never scientific notation.
 - **Dashboard**: SheetJS is lazy-loaded on first file open and parses the file in the browser. Rows are sent as JSON, and the server normalizes and validates every number.
-- **Header keys**: trimmed, lowercased, and every run of characters outside `[a-z0-9]` collapsed to `_` (`Invoice No` → `invoice_no`). Every non-phone, non-name column is stored in `custom_fields_json` and resolved by `interpolate_template` as `{invoice_no}` or `{invoice_no}`.
+- **Header keys**: trimmed, lowercased, and every run of characters outside `[a-z0-9]` collapsed to `_` (`Invoice No` → `invoice_no`). Every non-phone, non-name column is stored in `custom_fields_json` and resolved by `interpolate_template` as `{invoice_no}` (or the older `{{invoice_no}}`).
+- **Built-in variables**: `{name}`, `{first_name}`, `{phone}` and `{jid}` come from the recipient; `{sender_name}` and `{sender_first_name}` from the WhatsApp profile name of the account sending that message, and `{device_name}` from that account's name in Wasche. A sender with no profile name leaves the profile-name variables empty. `GET /api/campaigns/:id/custom-fields` and `whatsapp_list_campaign_variables` list a campaign's imported keys.
 - **Auto-seeding**: Adding campaign recipients (manually, by group, or by import) upserts each valid number into `contacts` without overwriting an existing name, and links it in `account_contacts` to each managed sender account of the campaign.
 
 ---
 
-## 14. Cross-References
+## 14. WhatsApp Chats & History Sync
+
+The daemon stores the group chats and personal 1:1 chats of every linked number in `archive.db`, from live traffic and from WhatsApp history sync, so the dashboard's **Chats** page and the chat MCP tools read them without asking the phone. Status updates, broadcast lists and channels are not stored. The dashboard listens on `127.0.0.1` only.
+
+### 14.1 Storage
+
+| Table | Holds |
+| :--- | :--- |
+| `wa_group_chats`, `wa_group_participants` | Group metadata (subject, description, settings, parent community), members with admin roles, the read point (`read_upto_ms`, `marked_unread`) and the last per-chat history request. |
+| `wa_personal_chats` | Personal chats, one per person, with the same read point and history request fields; `lid_pn_mapping` joins a hidden ID (`…@lid`) to its phone number so both land in one chat. |
+| `chat_messages`, `chat_message_raw` | Messages of both kinds with sender, kind, text or caption, thumbnail, quote, the status of your own messages and the `deleted` / `edited_ms` state; the stored protobuf (link previews, media keys) is kept apart so page scans do not read it. |
+| `chat_message_receipts` | Delivered / read / played times per member for your own messages (group **Message info**), kept even when a receipt arrives before its message. |
+| `chat_message_children` and its pending / scan tables | The second message WhatsApp sends for an HD, original-quality or motion photo or video, merged into its first one so each shows once. |
+| `chat_message_pending_changes`, `chat_message_removals`, `chat_media_purges` | Revokes, edits and deletions that arrive before their message; rows deleted for this number, so `changed_since` polls drop them; cached files of erased or removed messages, deleted by the account's engine. |
+| `wa_history_sync_runs` | Progress of the history a phone sends in parts; a run with no new part for 3 minutes has stopped. |
+| `wa_full_history_syncs` | Full history sync requests, the phone's answer, and the messages stored within 24 hours after a request. A request waits up to 2 minutes for an answer, and blocks another one meanwhile. |
+
+### 14.2 History Sources
+
+- **At linking**: a newly linked number asks the phone for `link_history_days` of history (365 by default, up to 3650), as WhatsApp's Windows app does. The phone decides what it sends.
+- **Per chat**: `POST /api/chats/:account/:jid/history/sync` (`whatsapp_sync_chat_history`) asks for up to 200 messages older than the oldest stored one.
+- **Full history sync**: `POST /api/accounts/:id/history/full-sync` (`whatsapp_request_full_history_sync`) asks for every chat since a date. Only the WhatsApp Business app shares history this way; a regular phone answers that it does not.
+
+### 14.3 REST API
+
+| Method | Path | Purpose |
+| :--- | :--- | :--- |
+| `GET` | `/api/chats` | List chats, filtered by `account_id`, `kind` (`group` / `personal`) and `query`; `refresh=1` lists the groups from WhatsApp first. |
+| `GET` | `/api/chats/search` | Search stored message text with `q`, `account_id`, `kind`, `jid`, `sort=relevance\|recent`, `limit`, `offset`. |
+| `GET` | `/api/chats/:account/:jid` | Chat detail: group metadata and members, or the person's contact groups. |
+| `GET` | `/api/chats/:account/:jid/messages` | A page of history: `before`, `after`, `around` (message id), `around_ms`, `limit` (1–200); `changed_since` returns new ticks, deletions, edits and `removed` row ids. |
+| `GET` | `/api/chats/:account/:jid/messages/:id/media` / `…/preview` | The message's file or preview; `quality=sd` for the standard copy of an HD photo or video. |
+| `GET` | `/api/chats/:account/:jid/messages/:id/receipts` | Who received and read one of your messages. |
+| `POST` | `/api/chats/:account/:jid/messages/:id/delete` | Delete with `scope` `everyone` (your messages up to 2 days and 12 hours old, or anyone's as group admin) or `me`. |
+| `POST` | `/api/chats/:account/:jid/messages/:id/edit` | Replace the text or caption of your message, up to 15 minutes after sending. |
+| `POST` | `/api/chats/:account/:jid/read` / `…/unread` | Mark read (sends read receipts) or flag unread on every device of the account. |
+| `POST` | `/api/chats/:account/:jid/history/sync` | Ask the phone for older messages of this chat. |
+| `GET` | `/api/chats/:account/:jid/avatar` / `…/avatar-image` | The chat's picture URL / the picture itself. |
+| `POST` / `GET` | `/api/accounts/:id/history/full-sync` | Request a full history sync (`from` unix seconds or `days`) / read the latest request. |
+| `GET` | `/api/accounts/:id/history/progress` | The current history sync run: percent, messages stored, last part time. |
+| `PUT` | `/api/accounts/:id/link-history` | Set `days` of history asked for at the next link. |
+
+---
+
+## 15. Cross-References
 - [[Safe WhatsApp Broadcast]] — Upstream keystroke simulation and human-pacing heuristics.
 - [[Peer Data Synchronization]] — CriticalUnblockLow contact synchronization patterns.
 - [[Broadcast Durability & WhatsApp Anti-Abuse Realities]] — In-flight lease recovery, SQLite WAL, and circuit breaker mechanics.
