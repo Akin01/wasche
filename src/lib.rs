@@ -20,3 +20,25 @@ pub use pacing::{
 pub use sidecar::{SidecarHandle, SidecarWorker};
 pub use web::WebDashboard;
 pub use whatsapp::{ConnectionStatus, WhatsAppEngine};
+
+/// Opens a URL in the user's default browser without blocking the caller.
+pub fn open_url(url: &str) -> bool {
+    #[cfg(target_os = "windows")]
+    {
+        std::process::Command::new("cmd")
+            .args(["/C", "start", "", url])
+            .spawn()
+            .is_ok()
+    }
+    #[cfg(target_os = "macos")]
+    {
+        std::process::Command::new("open").arg(url).spawn().is_ok()
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        std::process::Command::new("xdg-open")
+            .arg(url)
+            .spawn()
+            .is_ok()
+    }
+}
