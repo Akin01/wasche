@@ -1,6 +1,6 @@
 //! Execution logic for `search_message` (direct and bridge modes).
 
-use crate::archive::{ChatKind, MessageSearchSort, SNIPPET_MATCH_END, SNIPPET_MATCH_START};
+use crate::archive::{ChatKind, MessageSearchSort};
 use crate::tools::{ToolContext, ToolOutput};
 
 use super::{args::SearchMessageArgs, error, output};
@@ -72,12 +72,7 @@ pub async fn execute(ctx: &ToolContext, args: SearchMessageArgs) -> ToolOutput {
                 let hits: Vec<serde_json::Value> = p
                     .hits
                     .into_iter()
-                    .map(|mut h| {
-                        h.snippet = h
-                            .snippet
-                            .replace([SNIPPET_MATCH_START, SNIPPET_MATCH_END], "**");
-                        serde_json::to_value(h).unwrap_or_default()
-                    })
+                    .map(|h| serde_json::to_value(h).unwrap_or_default())
                     .collect();
                 serde_json::json!({ "hits": hits, "has_more": p.has_more })
             }

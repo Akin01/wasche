@@ -2,6 +2,7 @@
 
 use serde_json::Value;
 
+use crate::archive::{SNIPPET_MATCH_END, SNIPPET_MATCH_START};
 use crate::tools::shared::{banner, format_timestamp_ms, quote_body};
 
 pub fn format_hits(query: &str, sort: &str, scope: &str, value: &Value, offset: usize) -> String {
@@ -48,7 +49,8 @@ pub fn format_hits(query: &str, sort: &str, scope: &str, value: &Value, offset: 
             format_timestamp_ms(ts)
         ));
         if let Some(snippet) = hit.get("snippet").and_then(Value::as_str) {
-            lines.push(quote_body(snippet));
+            let formatted = snippet.replace([SNIPPET_MATCH_START, SNIPPET_MATCH_END], "**");
+            lines.push(quote_body(&formatted));
         }
     }
 

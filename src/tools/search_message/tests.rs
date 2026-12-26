@@ -43,7 +43,7 @@ fn formats_empty_and_paginated_hits() {
                 "from_me": false,
                 "sender_name": "Maya",
                 "timestamp_ms": 1_766_484_000_000_i64,
-                "snippet": "The **venue** opens at six."
+                "snippet": "The \u{2}venue\u{3} opens at six."
             }
         ],
         "has_more": true
@@ -51,5 +51,7 @@ fn formats_empty_and_paginated_hits() {
     let out = format_hits("venue", "relevance", "Account main", &hits, 0);
     assert!(out.contains("Chat ID: 120363@g.us (Weekend Plans) | Message ID: M9 | Maya"));
     assert!(out.contains("> The **venue** opens at six."));
+    assert!(!out.contains('\u{2}'));
+    assert!(!out.contains('\u{3}'));
     assert!(out.contains("Next offset: 1"));
 }

@@ -8,6 +8,25 @@ use crate::tools::{ToolContext, ToolOutput};
 use super::args::ManageCampaignAudienceArgs;
 use super::{error, output};
 
+/// Converts plain phone/JID strings into the object shape expected by `add_campaign_recipients_api`
+/// and `prepare_recipient`, leaving existing object entries untouched.
+pub(crate) fn normalize_recipient_items(items: &[serde_json::Value]) -> Vec<serde_json::Value> {
+    items
+        .iter()
+        .map(|item| match item.as_str() {
+            Some(raw) => {
+                let trimmed = raw.trim();
+                if trimmed.contains('@') {
+                    serde_json::json!({ "jid": trimmed })
+                } else {
+                    serde_json::json!({ "phone_number": trimmed })
+                }
+            }
+            None => item.clone(),
+        })
+        .collect()
+}
+
 pub async fn execute(ctx: &ToolContext, args: ManageCampaignAudienceArgs) -> ToolOutput {
     let (action, campaign_id) = match args.validate() {
         Ok(v) => v,
@@ -24,9 +43,11 @@ pub async fn execute(ctx: &ToolContext, args: ManageCampaignAudienceArgs) -> Too
             } else {
                 None
             };
+            let normalized_recipients =
+                normalize_recipient_items(args.recipients.as_deref().unwrap_or(&[]));
             if ctx.is_bridge() {
                 let body = serde_json::json!({
-                    "recipients": args.recipients.as_deref().unwrap_or(&[]),
+                    "recipients": normalized_recipients,
                     "group_id": group_id,
                     "default_country_code": args.default_country_code,
                 });
@@ -42,7 +63,7 @@ pub async fn execute(ctx: &ToolContext, args: ManageCampaignAudienceArgs) -> Too
             let archive = ctx.sidecar().archive();
             let mut prepared = Vec::new();
             let mut skipped = 0usize;
-            for item in args.recipients.as_deref().unwrap_or(&[]) {
+            for item in &normalized_recipients {
                 let phone = item.get("phone").or_else(|| item.get("phone_number")).and_then(serde_json::Value::as_str).unwrap_or("");
                 let jid = item.get("jid").and_then(serde_json::Value::as_str).unwrap_or("");
                 let name = item.get("name").and_then(serde_json::Value::as_str).map(ToString::to_string);

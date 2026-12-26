@@ -14,7 +14,7 @@ pub struct ManageCampaignAudienceArgs {
     pub action: String,
     /// Target campaign ID (numeric string).
     pub campaign_id: String,
-    /// Recipient objects to add (add_recipients only).
+    /// Recipients to add: objects ({phone_number/jid, name, custom_fields}) or plain phone/JID strings (add_recipients only).
     pub recipients: Option<Vec<serde_json::Value>>,
     /// Recipient IDs (numeric strings) to delete (remove_recipients only).
     pub recipient_ids: Option<Vec<String>>,

@@ -206,7 +206,7 @@ pub async fn execute(ctx: &ToolContext, args: ManageCampaignArgs) -> ToolOutput 
             let max_d = args.max_delay_secs.unwrap();
             if ctx.is_bridge() {
                 if let Err(e) = ctx.bridge_post_json(
-                    &format!("/api/campaigns/{campaign_id}/delay"),
+                    &format!("/api/campaigns/{campaign_id}/delay-range"),
                     &serde_json::json!({ "min_delay_secs": min_d, "max_delay_secs": max_d }),
                 ) {
                     return ToolOutput::err(error::from_raw(Some(&format!("Campaign {campaign_id}")), &e));

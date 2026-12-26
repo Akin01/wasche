@@ -1293,6 +1293,42 @@ impl WebDashboard {
                     br#"{"error":"Invalid ID"}"#.to_vec(),
                 )
             }
+        } else if method == "GET"
+            && path.starts_with("/api/campaigns/")
+            && path.ends_with("/logs")
+        {
+            let id_str = path
+                .trim_start_matches("/api/campaigns/")
+                .trim_end_matches("/logs");
+            if let Ok(campaign_id) = id_str.parse::<i64>() {
+                let query = query_param(uri, &["query", "q"]);
+                let status = query_param(uri, &["status"]);
+                let limit = query_param(uri, &["limit"])
+                    .and_then(|p| p.parse::<usize>().ok())
+                    .unwrap_or(200);
+                match self.sidecar.archive().list_logs_for_campaign(
+                    campaign_id,
+                    query.as_deref(),
+                    status.as_deref(),
+                    limit,
+                ) {
+                    Ok(logs) => {
+                        let json = serde_json::to_vec(&logs).unwrap_or_else(|_| b"[]".to_vec());
+                        ("200 OK", "application/json", json)
+                    }
+                    Err(e) => (
+                        "500 Internal Error",
+                        "application/json",
+                        format!(r#"{{"error":"{}"}}"#, e).into_bytes(),
+                    ),
+                }
+            } else {
+                (
+                    "400 Bad Request",
+                    "application/json",
+                    br#"{"error":"Invalid ID"}"#.to_vec(),
+                )
+            }
         } else if method == "GET" && path.starts_with("/api/runs/") && path.ends_with("/logs") {
             let id_str = path
                 .trim_start_matches("/api/runs/")
@@ -1368,7 +1404,7 @@ impl WebDashboard {
             }
         } else if method == "GET"
             && path.starts_with("/api/campaigns/")
-            && !path.contains("/attachment")
+            && !path.trim_start_matches("/api/campaigns/").contains('/')
         {
             let id_str = path.trim_start_matches("/api/campaigns/");
             if let Ok(id) = id_str.parse::<i64>() {
@@ -5334,5 +5370,31 @@ mod tests {
         assert_eq!(status, "404 Not Found");
         let (status, _) = call(&web, "POST", uri, None).await;
         assert_eq!(status, "405 Method Not Allowed");
+    }
+
+    #[tokio::test]
+    async fn test_campaign_recipients_and_logs_routes_not_shadowed() {
+        let (web, archive, _dir) = dashboard().await;
+        let id = archive
+            .create_campaign("default", "Test", "Hi", None, 10, 20, None, 1)
+            .unwrap();
+
+        // Ensure nested GET /api/campaigns/:id/* routes are not shadowed by GET /api/campaigns/:id.
+        let (status, res) = call(&web, "GET", &format!("/api/campaigns/{id}/recipients?limit=5&offset=0"), None).await;
+        assert_eq!(status, "200 OK", "{res}");
+        assert!(res.is_array(), "{res}");
+
+        let (status, res) = call(&web, "GET", &format!("/api/campaigns/{id}/logs?limit=5"), None).await;
+        assert_eq!(status, "200 OK", "{res}");
+        assert!(res.is_array(), "{res}");
+
+        let (status, res) = call(
+            &web,
+            "POST",
+            &format!("/api/campaigns/{id}/delay-range"),
+            Some(json!({ "min_delay_secs": 5, "max_delay_secs": 15 })),
+        )
+        .await;
+        assert_eq!(status, "200 OK", "{res}");
     }
 }
