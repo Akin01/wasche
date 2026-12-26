@@ -4,6 +4,7 @@ pub mod import;
 pub mod mcp;
 pub mod pacing;
 pub mod sidecar;
+pub mod tools;
 pub mod web;
 pub mod whatsapp;
 

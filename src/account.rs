@@ -889,6 +889,142 @@ impl AccountManager {
             .await
     }
 
+    /// Applies a chat setting change (`archive`, `unarchive`, `pin`, `unpin`, `mute`, `unmute`,
+    /// or `set_disappearing`) through the account's connected engine.
+    pub async fn apply_chat_setting(
+        &self,
+        account_id: &str,
+        jid: &str,
+        action: crate::whatsapp::ChatSettingAction,
+        duration_seconds: Option<u64>,
+    ) -> Result<()> {
+        self.chat_engine(account_id)
+            .await?
+            .apply_chat_setting(jid, action, duration_seconds)
+            .await
+    }
+
+    /// Adds, replaces, or removes (`emoji == ""`) this account's reaction on a stored message.
+    pub async fn react_chat_message(
+        &self,
+        account_id: &str,
+        jid: &str,
+        message_id: &str,
+        emoji: &str,
+    ) -> Result<()> {
+        let target = self.message_target(account_id, jid, message_id)?;
+        self.chat_engine(account_id)
+            .await?
+            .react_message(&target, emoji)
+            .await
+    }
+
+    /// Stars or unstars a stored message across linked devices.
+    pub async fn star_chat_message(
+        &self,
+        account_id: &str,
+        jid: &str,
+        message_id: &str,
+        starred: bool,
+    ) -> Result<()> {
+        let target = self.message_target(account_id, jid, message_id)?;
+        self.chat_engine(account_id)
+            .await?
+            .star_message(&target, starred)
+            .await
+    }
+
+    /// Pins a stored message in its chat for a supported WhatsApp duration.
+    pub async fn pin_chat_message(
+        &self,
+        account_id: &str,
+        jid: &str,
+        message_id: &str,
+        duration_seconds: Option<u64>,
+    ) -> Result<u64> {
+        let target = self.message_target(account_id, jid, message_id)?;
+        self.chat_engine(account_id)
+            .await?
+            .pin_message(&target, duration_seconds)
+            .await
+    }
+
+    /// Unpins a stored message in its chat.
+    pub async fn unpin_chat_message(
+        &self,
+        account_id: &str,
+        jid: &str,
+        message_id: &str,
+    ) -> Result<()> {
+        let target = self.message_target(account_id, jid, message_id)?;
+        self.chat_engine(account_id)
+            .await?
+            .unpin_message(&target)
+            .await
+    }
+
+    /// Applies one membership change on a real WhatsApp `@g.us` group chat.
+    pub async fn manage_group_members(
+        &self,
+        account_id: &str,
+        group_jid: &str,
+        action: crate::whatsapp::GroupMemberAction,
+        member_ids: &[String],
+    ) -> Result<Vec<crate::whatsapp::GroupMemberOutcome>> {
+        self.chat_engine(account_id)
+            .await?
+            .manage_group_members(group_jid, action, member_ids)
+            .await
+    }
+
+    /// Reads the own-account profile summary (name, About if known, photo status).
+    pub async fn get_profile(
+        &self,
+        account_id: Option<&str>,
+    ) -> Result<crate::whatsapp::ProfileSummary> {
+        let engine = self.get_account(account_id).await?;
+        engine.get_profile().await
+    }
+
+    /// Updates the linked account's display name.
+    pub async fn set_profile_name(
+        &self,
+        account_id: Option<&str>,
+        name: &str,
+    ) -> Result<crate::whatsapp::ProfileSummary> {
+        let engine = self.get_account(account_id).await?;
+        engine.set_profile_name(name).await
+    }
+
+    /// Updates the linked account's About/status text.
+    pub async fn set_profile_about(
+        &self,
+        account_id: Option<&str>,
+        text: &str,
+    ) -> Result<crate::whatsapp::ProfileSummary> {
+        let engine = self.get_account(account_id).await?;
+        engine.set_profile_about(text).await
+    }
+
+    /// Uploads a new profile photo (JPEG bytes) for the linked account.
+    pub async fn set_profile_photo(
+        &self,
+        account_id: Option<&str>,
+        bytes: Vec<u8>,
+    ) -> Result<crate::whatsapp::ProfileSummary> {
+        let engine = self.get_account(account_id).await?;
+        engine.set_profile_photo(bytes).await
+    }
+
+    /// Removes the linked account's profile photo.
+    pub async fn remove_profile_photo(
+        &self,
+        account_id: Option<&str>,
+    ) -> Result<crate::whatsapp::ProfileSummary> {
+        let engine = self.get_account(account_id).await?;
+        engine.remove_profile_photo().await
+    }
+
     /// Deletes a stored message for everyone or for this number (see
     /// [`WhatsAppEngine::delete_message_for_everyone`] and
     /// [`WhatsAppEngine::delete_message_for_me`]). WhatsApp's rules are checked first: an

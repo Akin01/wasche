@@ -620,6 +620,13 @@ impl WebDashboard {
             );
             self.full_history_sync_api(method, &acc_id, request_str)
                 .await
+        } else if path.starts_with("/api/accounts/") && path.ends_with("/profile") {
+            let acc_id = percent_decode_str(
+                path.trim_start_matches("/api/accounts/")
+                    .trim_end_matches("/profile")
+                    .trim_matches('/'),
+            );
+            self.profile_api(method, &acc_id, request_str).await
         } else if path == "/api/chats" || path.starts_with("/api/chats/") {
             self.route_chats(method, uri, path, request_str).await
         } else if path == "/api/contact-groups" || path.starts_with("/api/contact-groups/") {
@@ -844,48 +851,52 @@ impl WebDashboard {
                 ),
             }
         } else if method == "POST" && path == "/api/messages/send" {
-            let (recipient, message, account_id, attachments_list) = if let Some(body_start) =
-                request_str.split("\r\n\r\n").nth(1)
-            {
-                if let Ok(val) = serde_json::from_str::<serde_json::Value>(body_start) {
-                    let r = val
-                        .get("recipient")
-                        .or_else(|| val.get("jid"))
-                        .or_else(|| val.get("phone"))
-                        .or_else(|| val.get("to"))
-                        .and_then(|t| t.as_str())
-                        .map(ToString::to_string);
-                    let m = val
-                        .get("message")
-                        .or_else(|| val.get("text"))
-                        .and_then(|t| t.as_str())
-                        .map(ToString::to_string);
-                    let a = val
-                        .get("account_id")
-                        .or_else(|| val.get("account"))
-                        .and_then(|t| t.as_str())
-                        .map(ToString::to_string);
-                    let mut atts = Vec::new();
-                    if let Some(arr) = val
-                        .get("attachments")
-                        .or_else(|| val.get("files"))
-                        .and_then(|v| v.as_array())
-                    {
-                        for item in arr {
-                            atts.push(item.clone());
+            let (recipient, message, account_id, reply_to_message_id, attachments_list) =
+                if let Some(body_start) = request_str.split("\r\n\r\n").nth(1) {
+                    if let Ok(val) = serde_json::from_str::<serde_json::Value>(body_start) {
+                        let r = val
+                            .get("recipient")
+                            .or_else(|| val.get("jid"))
+                            .or_else(|| val.get("phone"))
+                            .or_else(|| val.get("to"))
+                            .and_then(|t| t.as_str())
+                            .map(ToString::to_string);
+                        let m = val
+                            .get("message")
+                            .or_else(|| val.get("text"))
+                            .and_then(|t| t.as_str())
+                            .map(ToString::to_string);
+                        let a = val
+                            .get("account_id")
+                            .or_else(|| val.get("account"))
+                            .and_then(|t| t.as_str())
+                            .map(ToString::to_string);
+                        let reply = val
+                            .get("reply_to_message_id")
+                            .and_then(|t| t.as_str())
+                            .map(ToString::to_string);
+                        let mut atts = Vec::new();
+                        if let Some(arr) = val
+                            .get("attachments")
+                            .or_else(|| val.get("files"))
+                            .and_then(|v| v.as_array())
+                        {
+                            for item in arr {
+                                atts.push(item.clone());
+                            }
+                        } else if let Some(att) = val.get("attachment").or_else(|| val.get("file"))
+                        {
+                            if !att.is_null() {
+                                atts.push(att.clone());
+                            }
                         }
-                    } else if let Some(att) = val.get("attachment").or_else(|| val.get("file")) {
-                        if !att.is_null() {
-                            atts.push(att.clone());
-                        }
+                        (r, m, a, reply, atts)
+                    } else {
+                        (None, None, None, None, Vec::new())
                     }
-                    (r, m, a, atts)
                 } else {
-                    (None, None, None, Vec::new())
-                }
-            } else {
-                (None, None, None, Vec::new())
-            };
+                    (None, None, None, None, Vec::new())
+                };
 
             let msg_text = message.as_deref().unwrap_or("");
             if let Some(rec) = recipient {
@@ -979,7 +990,7 @@ impl WebDashboard {
                                     };
 
                                     match engine
-                                        .send_media(
+                                        .send_media_with_reply(
                                             &target_jid,
                                             data,
                                             file_name,
@@ -987,6 +998,11 @@ impl WebDashboard {
                                             caption,
                                             thumbnail,
                                             as_document,
+                                            if idx == 0 {
+                                                reply_to_message_id.as_deref()
+                                            } else {
+                                                None
+                                            },
                                         )
                                         .await
                                     {
@@ -1026,7 +1042,14 @@ impl WebDashboard {
                                     );
                                 }
                             }
-                            match engine.send_text(&target_jid, msg_text).await {
+                            match engine
+                                .send_text_with_reply(
+                                    &target_jid,
+                                    msg_text,
+                                    reply_to_message_id.as_deref(),
+                                )
+                                .await
+                            {
                                 Ok(msg_id) => {
                                     let res = serde_json::json!({ "success": true, "message_id": msg_id });
                                     (
@@ -3046,6 +3069,123 @@ impl WebDashboard {
                 Err(e) => chat_error_response(&e)
                     .unwrap_or_else(|| error_response("500 Internal Server Error", &e.to_string())),
             },
+            ("POST", ["setting"]) => {
+                let body = request_json(request_str).unwrap_or_default();
+                let Some(action) = body
+                    .get("action")
+                    .and_then(|v| v.as_str())
+                    .and_then(crate::whatsapp::ChatSettingAction::parse)
+                else {
+                    return error_response(
+                        "400 Bad Request",
+                        "Invalid chat setting action",
+                    );
+                };
+                let duration_seconds = body
+                    .get("duration_seconds")
+                    .and_then(json_i64)
+                    .and_then(|n| u64::try_from(n).ok());
+                match self
+                    .account_manager
+                    .apply_chat_setting(account_id, jid, action, duration_seconds)
+                    .await
+                {
+                    Ok(()) => json_response("200 OK", &serde_json::json!({ "success": true })),
+                    Err(e) => chat_error_response(&e).unwrap_or_else(|| {
+                        error_response("500 Internal Server Error", &e.to_string())
+                    }),
+                }
+            }
+            ("POST", ["messages", message_id, "action"]) => {
+                let body = request_json(request_str).unwrap_or_default();
+                let action = body
+                    .get("action")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or_default()
+                    .trim();
+                let res: Result<serde_json::Value> = match action {
+                    "react" => {
+                        let emoji = body.get("emoji").and_then(|v| v.as_str()).unwrap_or("");
+                        if emoji.trim().is_empty() {
+                            return error_response("400 Bad Request", "emoji is required for react");
+                        }
+                        self.account_manager
+                            .react_chat_message(account_id, jid, message_id, emoji.trim())
+                            .await
+                            .map(|()| serde_json::json!({ "success": true, "emoji": emoji.trim() }))
+                    }
+                    "unreact" => self
+                        .account_manager
+                        .react_chat_message(account_id, jid, message_id, "")
+                        .await
+                        .map(|()| serde_json::json!({ "success": true })),
+                    "star" => self
+                        .account_manager
+                        .star_chat_message(account_id, jid, message_id, true)
+                        .await
+                        .map(|()| serde_json::json!({ "success": true })),
+                    "unstar" => self
+                        .account_manager
+                        .star_chat_message(account_id, jid, message_id, false)
+                        .await
+                        .map(|()| serde_json::json!({ "success": true })),
+                    "pin" => {
+                        let duration_seconds = body
+                            .get("duration_seconds")
+                            .and_then(json_i64)
+                            .and_then(|n| u64::try_from(n).ok());
+                        self.account_manager
+                            .pin_chat_message(account_id, jid, message_id, duration_seconds)
+                            .await
+                            .map(|secs| {
+                                serde_json::json!({ "success": true, "duration_seconds": secs })
+                            })
+                    }
+                    "unpin" => self
+                        .account_manager
+                        .unpin_chat_message(account_id, jid, message_id)
+                        .await
+                        .map(|()| serde_json::json!({ "success": true })),
+                    _ => return error_response("400 Bad Request", "Invalid message action"),
+                };
+                match res {
+                    Ok(val) => json_response("200 OK", &val),
+                    Err(e) => chat_error_response(&e).unwrap_or_else(|| {
+                        error_response("500 Internal Server Error", &e.to_string())
+                    }),
+                }
+            }
+            ("POST", ["members"]) => {
+                let body = request_json(request_str).unwrap_or_default();
+                let Some(action) = body
+                    .get("action")
+                    .and_then(|v| v.as_str())
+                    .and_then(crate::whatsapp::GroupMemberAction::parse)
+                else {
+                    return error_response(
+                        "400 Bad Request",
+                        "action must be add, remove, promote, demote, or leave",
+                    );
+                };
+                let member_ids: Vec<String> = body
+                    .get("member_ids")
+                    .and_then(|v| v.as_array())
+                    .map(|items| items.iter().filter_map(json_string).collect())
+                    .unwrap_or_default();
+                match self
+                    .account_manager
+                    .manage_group_members(account_id, jid, action, &member_ids)
+                    .await
+                {
+                    Ok(outcomes) => json_response(
+                        "200 OK",
+                        &serde_json::json!({ "outcomes": outcomes }),
+                    ),
+                    Err(e) => chat_error_response(&e).unwrap_or_else(|| {
+                        error_response("500 Internal Server Error", &e.to_string())
+                    }),
+                }
+            }
             ("GET", ["messages"]) => {
                 let bound = |name: &str| match query_param(uri, &[name]) {
                     Some(raw) if !raw.trim().is_empty() => raw.trim().parse::<i64>().map(Some),
@@ -3457,6 +3597,67 @@ impl WebDashboard {
         }
     }
 
+    /// `GET|POST /api/accounts/:id/profile`: read or update the account's own WhatsApp profile.
+    async fn profile_api(
+        &self,
+        method: &str,
+        account_id: &str,
+        request_str: &str,
+    ) -> ApiResponse {
+        let res = match method {
+            "GET" => self.account_manager.get_profile(Some(account_id)).await,
+            "POST" => {
+                let body = request_json(request_str).unwrap_or_default();
+                let action = body
+                    .get("action")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or_default()
+                    .trim();
+                match action {
+                    "set_name" => {
+                        let text = body.get("text").and_then(|v| v.as_str()).unwrap_or("");
+                        self.account_manager
+                            .set_profile_name(Some(account_id), text)
+                            .await
+                    }
+                    "set_about" => {
+                        let text = body.get("text").and_then(|v| v.as_str()).unwrap_or("");
+                        self.account_manager
+                            .set_profile_about(Some(account_id), text)
+                            .await
+                    }
+                    "set_photo" => {
+                        use base64::Engine as _;
+                        let Some(b64) = body.get("photo_b64").and_then(|v| v.as_str()) else {
+                            return error_response(
+                                "400 Bad Request",
+                                "photo_b64 is required for set_photo",
+                            );
+                        };
+                        let Ok(bytes) = base64::prelude::BASE64_STANDARD.decode(b64) else {
+                            return error_response("400 Bad Request", "Invalid photo_b64 payload");
+                        };
+                        self.account_manager
+                            .set_profile_photo(Some(account_id), bytes)
+                            .await
+                    }
+                    "remove_photo" => {
+                        self.account_manager
+                            .remove_profile_photo(Some(account_id))
+                            .await
+                    }
+                    _ => return error_response("400 Bad Request", "Invalid profile action"),
+                }
+            }
+            _ => return error_response("405 Method Not Allowed", "Method not allowed"),
+        };
+        match res {
+            Ok(summary) => json_response("200 OK", &serde_json::json!(summary)),
+            Err(e) => chat_error_response(&e)
+                .unwrap_or_else(|| error_response("500 Internal Server Error", &e.to_string())),
+        }
+    }
+
     /// `PUT /api/accounts/:id/link-history` with `{ "days": n }` sets the history the phone is
     /// asked for when the number is linked: `{ "days", "linked" }`, where `linked` means it
     /// applies at the next link after a pairing reset.
@@ -3690,6 +3891,7 @@ fn chat_error_response(err: &anyhow::Error) -> Option<ApiResponse> {
         ),
         ChatError::NotFound(_) => error_response("404 Not Found", &error),
         ChatError::FetchFailed(_) => error_response("502 Bad Gateway", &error),
+        ChatError::NotSupported(_) => coded("501 Not Implemented"),
     })
 }
 

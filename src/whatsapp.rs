@@ -27,8 +27,9 @@ use whatsapp_rust::wacore_binary::JidExt;
 use whatsapp_rust::waproto::codec;
 use whatsapp_rust::{
     AppStateResyncMode, EditRequest, GroupHierarchy, GroupMetadata, GroupOverview, MessageId,
-    MessageRef, ParticipantType, ProfilePictureRequest, ProfilePictureTarget, ProfilePictureType,
-    RevokeType, Server, SubgroupKind, SyncActionMessageRange, WAPatchName, message_range,
+    MessageRef, ParticipantType, PinDuration, ProfilePictureRequest, ProfilePictureTarget,
+    ProfilePictureType, RevokeType, Server, SubgroupKind, SyncActionMessageRange, WAPatchName,
+    message_range,
 };
 
 use crate::archive::{
@@ -58,6 +59,8 @@ pub enum ChatError {
     TooOld(String),
     /// The request itself is invalid, such as an empty edit (400).
     Invalid(String),
+    /// The operation is not supported by the current WhatsApp engine (501 / 400).
+    NotSupported(String),
 }
 
 impl ChatError {
@@ -72,6 +75,7 @@ impl ChatError {
             Self::NotAllowed(_) => "not_allowed",
             Self::TooOld(_) => "too_old",
             Self::Invalid(_) => "invalid",
+            Self::NotSupported(_) => "not_supported",
         }
     }
 }
@@ -96,8 +100,106 @@ impl std::fmt::Display for ChatError {
             | Self::FetchFailed(msg)
             | Self::NotAllowed(msg)
             | Self::TooOld(msg)
-            | Self::Invalid(msg) => f.write_str(msg),
+            | Self::Invalid(msg)
+            | Self::NotSupported(msg) => f.write_str(msg),
         }
+    }
+}
+
+/// Supported finite pin durations (24h, 7d default, 30d) matching WhatsApp Web.
+pub const SUPPORTED_PIN_DURATIONS_SECS: &[u64] = &[86_400, 604_800, 2_592_000];
+pub const DEFAULT_PIN_DURATION_SECS: u64 = 604_800;
+
+/// Supported disappearing-message durations in seconds for group chats (`0` disables).
+pub const SUPPORTED_DISAPPEARING_SECS: &[u32] = &[0, 86_400, 604_800, 7_776_000];
+
+/// Own-account profile summary returned by `manage_profile` (`get`).
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ProfileSummary {
+    pub account_id: String,
+    pub display_name: Option<String>,
+    pub about: Option<String>,
+    /// One of `"set"`, `"not_set"`, or `"unknown"`.
+    pub photo_status: String,
+}
+
+/// Single chat-level setting change for `update_chat_setting`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ChatSettingAction {
+    Archive,
+    Unarchive,
+    Pin,
+    Unpin,
+    Mute,
+    Unmute,
+    SetDisappearing,
+}
+
+impl ChatSettingAction {
+    pub fn parse(raw: &str) -> Option<Self> {
+        match raw.trim() {
+            "archive" => Some(Self::Archive),
+            "unarchive" => Some(Self::Unarchive),
+            "pin" => Some(Self::Pin),
+            "unpin" => Some(Self::Unpin),
+            "mute" => Some(Self::Mute),
+            "unmute" => Some(Self::Unmute),
+            "set_disappearing" => Some(Self::SetDisappearing),
+            _ => None,
+        }
+    }
+}
+
+/// Single membership operation on a real WhatsApp `@g.us` group chat.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GroupMemberAction {
+    Add,
+    Remove,
+    Promote,
+    Demote,
+    Leave,
+}
+
+impl GroupMemberAction {
+    pub fn parse(raw: &str) -> Option<Self> {
+        match raw.trim() {
+            "add" => Some(Self::Add),
+            "remove" => Some(Self::Remove),
+            "promote" => Some(Self::Promote),
+            "demote" => Some(Self::Demote),
+            "leave" => Some(Self::Leave),
+            _ => None,
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Add => "add",
+            Self::Remove => "remove",
+            Self::Promote => "promote",
+            Self::Demote => "demote",
+            Self::Leave => "leave",
+        }
+    }
+}
+
+/// Per-member outcome returned by `manage_group_member` so partial failures stay explicit.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub struct GroupMemberOutcome {
+    pub member_id: String,
+    pub ok: bool,
+    pub status: String,
+}
+
+/// Maps a finite pin duration in seconds to `whatsapp-rust`'s `PinDuration`.
+pub fn parse_pin_duration(duration_secs: Option<u64>) -> Result<PinDuration, ChatError> {
+    match duration_secs.unwrap_or(DEFAULT_PIN_DURATION_SECS) {
+        86_400 => Ok(PinDuration::Hours24),
+        604_800 => Ok(PinDuration::Days7),
+        2_592_000 => Ok(PinDuration::Days30),
+        other => Err(ChatError::Invalid(format!(
+            "Unsupported pin duration {other} seconds (use 86400, 604800, or 2592000)"
+        ))),
     }
 }
 
@@ -2102,6 +2204,514 @@ impl WhatsAppEngine {
             marked_unread: false,
             receipts_sent: Some(receipts_sent),
         })
+    }
+
+    /// Builds a `ContextInfo` quoting a stored message inside the same chat.
+    ///
+    /// We verify that the quoted message belongs to `target_chat_jid` so a model can never
+    /// accidentally forge a cross-chat quote.
+    fn build_quote_context(
+        &self,
+        target_chat_jid: &str,
+        reply_to_message_id: &str,
+    ) -> Result<wa::ContextInfo> {
+        let account_id = self.account_id();
+        let target = self
+            .archive
+            .message_target(&account_id, target_chat_jid, reply_to_message_id)?
+            .ok_or_else(|| {
+                ChatError::NotFound(format!(
+                    "Quoted message '{reply_to_message_id}' was not found in chat {target_chat_jid}"
+                ))
+            })?;
+        let mut ctx = wa::ContextInfo::default();
+        ctx.stanza_id = Some(target.message_id);
+        // WhatsApp requires `participant` on quotes when replying in a group or to someone else.
+        ctx.participant = target.sender_jid.or_else(|| {
+            (!target.from_me).then(|| target.chat_jid.clone())
+        });
+        Ok(ctx)
+    }
+
+    /// Sends plain text, optionally quoting `reply_to_message_id` inside the same chat.
+    pub async fn send_text_with_reply(
+        &self,
+        target_jid_str: &str,
+        text: &str,
+        reply_to_message_id: Option<&str>,
+    ) -> Result<String> {
+        let Some(reply_id) = reply_to_message_id.map(str::trim).filter(|s| !s.is_empty()) else {
+            return self.send_text(target_jid_str, text).await;
+        };
+        let client = self.get_client().await?;
+        let jid = resolve_target_jid(target_jid_str)?;
+        self.ensure_group_send_allowed(&jid).await?;
+        let ctx = self.build_quote_context(&jid.to_string(), reply_id)?;
+
+        let mut ext = wa::message::ExtendedTextMessage::default();
+        ext.text = Some(text.to_string());
+        ext.context_info = Some(ctx).into();
+        let mut message = wa::Message::default();
+        message.extended_text_message = Some(ext).into();
+
+        let message_id = client.generate_message_id();
+        let options = SendOptions::default().with_message_id(message_id.clone());
+        let sent_row = self.sent_chat_row(&client, &jid, &message, message_id.as_str());
+        let stored = self.store_outgoing_row(sent_row.as_ref());
+        let req = whatsapp_rust::SendRequest::new(&jid, message).with_options(options);
+        if let Err(e) = client.send(req).await {
+            self.drop_outgoing_row(sent_row.as_ref(), stored);
+            return Err(anyhow!("Send failed: {e}"));
+        }
+        Ok(message_id.into_string())
+    }
+
+    /// Sends media or a raw document, optionally quoting `reply_to_message_id` in the same chat.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn send_media_with_reply(
+        &self,
+        target_jid_str: &str,
+        data: Vec<u8>,
+        file_name: &str,
+        mime_type: &str,
+        caption: Option<&str>,
+        thumbnail: Option<Vec<u8>>,
+        as_document: bool,
+        reply_to_message_id: Option<&str>,
+    ) -> Result<String> {
+        let Some(reply_id) = reply_to_message_id.map(str::trim).filter(|s| !s.is_empty()) else {
+            return self
+                .send_media(
+                    target_jid_str,
+                    data,
+                    file_name,
+                    mime_type,
+                    caption,
+                    thumbnail,
+                    as_document,
+                )
+                .await;
+        };
+        use whatsapp_rust::download::MediaType;
+        use whatsapp_rust::media::{
+            DocumentOptions, ImageOptions, VideoOptions, document_message, image_message,
+            video_message,
+        };
+
+        let client = self.get_client().await?;
+        let jid = resolve_target_jid(target_jid_str)?;
+        self.ensure_group_send_allowed(&jid).await?;
+        let ctx = self.build_quote_context(&jid.to_string(), reply_id)?;
+
+        let is_image = !as_document && mime_type.starts_with("image/");
+        let is_video = !as_document && mime_type.starts_with("video/");
+        let media_type = if is_image {
+            MediaType::Image
+        } else if is_video {
+            MediaType::Video
+        } else {
+            MediaType::Document
+        };
+        let upload = client
+            .upload(
+                data,
+                media_type,
+                whatsapp_rust::upload::UploadOptions::default(),
+            )
+            .await
+            .map_err(|e| anyhow!("Media upload failed: {e}"))?;
+
+        let mut message = if is_image {
+            let mut opts = ImageOptions::default();
+            opts.caption = caption.map(ToString::to_string);
+            opts.mimetype = Some(mime_type.to_string());
+            opts.jpeg_thumbnail = thumbnail;
+            image_message(upload, opts)
+        } else if is_video {
+            let mut opts = VideoOptions::default();
+            opts.caption = caption.map(ToString::to_string);
+            opts.mimetype = Some(mime_type.to_string());
+            opts.jpeg_thumbnail = thumbnail;
+            video_message(upload, opts)
+        } else {
+            let mut opts = DocumentOptions::default();
+            opts.caption = caption.map(ToString::to_string);
+            opts.file_name = Some(file_name.to_string());
+            opts.mimetype = Some(mime_type.to_string());
+            opts.jpeg_thumbnail = thumbnail;
+            document_message(upload, opts)
+        };
+        if let Some(img) = message.image_message.as_option_mut() {
+            img.context_info = Some(ctx).into();
+        } else if let Some(vid) = message.video_message.as_option_mut() {
+            vid.context_info = Some(ctx).into();
+        } else if let Some(doc) = message.document_message.as_option_mut() {
+            doc.context_info = Some(ctx).into();
+        }
+
+        let message_id = client.generate_message_id();
+        let options = SendOptions::default().with_message_id(message_id.clone());
+        let sent_row = self.sent_chat_row(&client, &jid, &message, message_id.as_str());
+        let stored = self.store_outgoing_row(sent_row.as_ref());
+        let req = whatsapp_rust::SendRequest::new(&jid, message).with_options(options);
+        if let Err(e) = client.send(req).await {
+            self.drop_outgoing_row(sent_row.as_ref(), stored);
+            return Err(anyhow!("Send media failed: {e}"));
+        }
+        Ok(message_id.into_string())
+    }
+
+    /// Applies one non-read-state chat setting (`archive`, `pin`, `mute`, or `set_disappearing`).
+    pub async fn apply_chat_setting(
+        &self,
+        chat_jid: &str,
+        action: ChatSettingAction,
+        duration_seconds: Option<u64>,
+    ) -> Result<()> {
+        let client = self.connected_client().await?;
+        let jid = parse_chat_jid(chat_jid)?;
+        let actions = client.chat_actions();
+        match action {
+            ChatSettingAction::Archive => actions
+                .archive_chat(&jid, None)
+                .await
+                .map_err(|e| ChatError::FetchFailed(format!("Archive failed: {e}")))?,
+            ChatSettingAction::Unarchive => actions
+                .unarchive_chat(&jid, None)
+                .await
+                .map_err(|e| ChatError::FetchFailed(format!("Unarchive failed: {e}")))?,
+            ChatSettingAction::Pin => actions
+                .pin_chat(&jid)
+                .await
+                .map_err(|e| ChatError::FetchFailed(format!("Pin chat failed: {e}")))?,
+            ChatSettingAction::Unpin => actions
+                .unpin_chat(&jid)
+                .await
+                .map_err(|e| ChatError::FetchFailed(format!("Unpin chat failed: {e}")))?,
+            ChatSettingAction::Mute => {
+                match duration_seconds {
+                    Some(secs) if secs > 0 => {
+                        let now_millis = std::time::SystemTime::now()
+                            .duration_since(std::time::UNIX_EPOCH)
+                            .unwrap_or_default()
+                            .as_millis() as i64;
+                        let until_ms = now_millis.saturating_add((secs as i64).saturating_mul(1000));
+                        actions.mute_chat_until(&jid, until_ms).await
+                    }
+                    Some(_) => {
+                        return Err(ChatError::Invalid(
+                            "Mute duration_seconds must be positive, or omit for indefinite mute"
+                                .into(),
+                        )
+                        .into());
+                    }
+                    None => actions.mute_chat(&jid).await,
+                }
+                .map_err(|e| ChatError::FetchFailed(format!("Mute chat failed: {e}")))?;
+            }
+            ChatSettingAction::Unmute => actions
+                .unmute_chat(&jid)
+                .await
+                .map_err(|e| ChatError::FetchFailed(format!("Unmute chat failed: {e}")))?,
+            ChatSettingAction::SetDisappearing => {
+                let secs = duration_seconds.ok_or_else(|| {
+                    ChatError::Invalid("set_disappearing requires duration_seconds (0 to disable)".into())
+                })?;
+                let secs_u32 = u32::try_from(secs).map_err(|_| {
+                    ChatError::Invalid("duration_seconds is out of range".into())
+                })?;
+                if !SUPPORTED_DISAPPEARING_SECS.contains(&secs_u32) {
+                    return Err(ChatError::Invalid(
+                        "Unsupported disappearing duration (use 0, 86400, 604800, or 7776000)"
+                            .into(),
+                    )
+                    .into());
+                }
+                if !jid.is_group() {
+                    return Err(ChatError::NotSupported(
+                        "Disappearing-message updates are currently supported for group chats (@g.us) only"
+                            .into(),
+                    )
+                    .into());
+                }
+                client
+                    .groups()
+                    .set_ephemeral(&jid, secs_u32)
+                    .await
+                    .map_err(|e| ChatError::FetchFailed(format!("Disappearing update failed: {e}")))?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Resolves a stored message target into the wire `MessageRef` namespace expected by WhatsApp.
+    async fn message_ref_for_target(
+        &self,
+        client: &Client,
+        target: &MessageTarget,
+    ) -> Result<(Jid, Option<Jid>, MessageId)> {
+        let chat = parse_chat_jid(&target.chat_jid)?;
+        let (wire_chat, sender) = if chat.is_group() {
+            let sender = match target.sender_jid.as_deref().filter(|_| !target.from_me) {
+                Some(sender) => {
+                    let lid = group_uses_lid(client, &chat).await;
+                    wire_member(client, sender, lid).await
+                }
+                None => None,
+            };
+            (chat, sender)
+        } else {
+            let lid = client.is_lid_migrated().await;
+            (wire_jid(client, &chat, lid).await, None)
+        };
+        let id = MessageId::new(target.message_id.as_str()).map_err(|e| anyhow!("{e}"))?;
+        Ok((wire_chat, sender, id))
+    }
+
+    /// Adds, replaces, or removes (empty `emoji`) this account's reaction on a stored message.
+    pub async fn react_message(&self, target: &MessageTarget, emoji: &str) -> Result<()> {
+        let client = self.connected_client().await?;
+        let (wire_chat, sender, id) = self.message_ref_for_target(&client, target).await?;
+        let reference = MessageRef::new(&wire_chat, id, sender.as_ref(), target.from_me)
+            .map_err(|e| anyhow!("{e}"))?;
+        client
+            .send_reaction(&reference, emoji)
+            .await
+            .map_err(|e| ChatError::FetchFailed(format!("Reaction failed: {e}")))?;
+        Ok(())
+    }
+
+    /// Stars or unstars a stored message across all linked devices.
+    pub async fn star_message(&self, target: &MessageTarget, starred: bool) -> Result<()> {
+        let client = self.connected_client().await?;
+        let (wire_chat, sender, id) = self.message_ref_for_target(&client, target).await?;
+        let reference = MessageRef::new(&wire_chat, id, sender.as_ref(), target.from_me)
+            .map_err(|e| anyhow!("{e}"))?;
+        let actions = client.chat_actions();
+        let res = if starred {
+            actions.star_message(&reference).await
+        } else {
+            actions.unstar_message(&reference).await
+        };
+        res.map_err(|e| ChatError::FetchFailed(format!("Star update failed: {e}")))?;
+        Ok(())
+    }
+
+    /// Pins a stored message in its chat for a supported WhatsApp duration (default 7 days).
+    pub async fn pin_message(
+        &self,
+        target: &MessageTarget,
+        duration_seconds: Option<u64>,
+    ) -> Result<u64> {
+        let duration = parse_pin_duration(duration_seconds)?;
+        let effective_secs = duration_seconds.unwrap_or(DEFAULT_PIN_DURATION_SECS);
+        let client = self.connected_client().await?;
+        let (wire_chat, sender, id) = self.message_ref_for_target(&client, target).await?;
+        let reference = MessageRef::new(&wire_chat, id, sender.as_ref(), target.from_me)
+            .map_err(|e| anyhow!("{e}"))?;
+        client
+            .pin_message(&reference, duration)
+            .await
+            .map_err(|e| ChatError::FetchFailed(format!("Pin message failed: {e}")))?;
+        Ok(effective_secs)
+    }
+
+    /// Unpins a previously pinned stored message.
+    pub async fn unpin_message(&self, target: &MessageTarget) -> Result<()> {
+        let client = self.connected_client().await?;
+        let (wire_chat, sender, id) = self.message_ref_for_target(&client, target).await?;
+        let reference = MessageRef::new(&wire_chat, id, sender.as_ref(), target.from_me)
+            .map_err(|e| anyhow!("{e}"))?;
+        client
+            .unpin_message(&reference)
+            .await
+            .map_err(|e| ChatError::FetchFailed(format!("Unpin message failed: {e}")))?;
+        Ok(())
+    }
+
+    /// Executes one membership action on a real WhatsApp `@g.us` group chat.
+    pub async fn manage_group_members(
+        &self,
+        group_jid: &str,
+        action: GroupMemberAction,
+        member_ids: &[String],
+    ) -> Result<Vec<GroupMemberOutcome>> {
+        let client = self.connected_client().await?;
+        let jid = parse_chat_jid(group_jid)?;
+        if !jid.is_group() {
+            return Err(ChatError::Invalid(
+                "manage_group_member only works on WhatsApp group chats ending in @g.us".into(),
+            )
+            .into());
+        }
+        if action == GroupMemberAction::Leave {
+            client
+                .groups()
+                .leave(&jid)
+                .await
+                .map_err(|e| ChatError::FetchFailed(format!("Leaving group failed: {e}")))?;
+            return Ok(Vec::new());
+        }
+        let participants: Vec<Jid> = member_ids
+            .iter()
+            .map(|raw| resolve_target_jid(raw))
+            .collect::<Result<Vec<_>>>()?;
+        let responses = match action {
+            GroupMemberAction::Add => client.groups().add_participants(&jid, &participants).await,
+            GroupMemberAction::Remove => {
+                client
+                    .groups()
+                    .remove_participants(&jid, &participants)
+                    .await
+            }
+            GroupMemberAction::Promote => {
+                client
+                    .groups()
+                    .promote_participants(&jid, &participants)
+                    .await
+            }
+            GroupMemberAction::Demote => {
+                client
+                    .groups()
+                    .demote_participants(&jid, &participants)
+                    .await
+            }
+            GroupMemberAction::Leave => unreachable!(),
+        }
+        .map_err(|e| ChatError::FetchFailed(format!("Group membership change failed: {e}")))?;
+
+        Ok(responses
+            .into_iter()
+            .map(|resp| {
+                let ok = resp.is_ok();
+                let member_id = resp.jid.to_string();
+                let status = if ok {
+                    match action {
+                        GroupMemberAction::Add => "Added".to_string(),
+                        GroupMemberAction::Remove => "Removed".to_string(),
+                        GroupMemberAction::Promote => "Promoted".to_string(),
+                        GroupMemberAction::Demote => "Demoted".to_string(),
+                        GroupMemberAction::Leave => "Left".to_string(),
+                    }
+                } else if resp.add_request.is_some() || resp.status.as_deref() == Some("403") {
+                    "Invite required".to_string()
+                } else {
+                    resp.error
+                        .or(resp.status)
+                        .unwrap_or_else(|| "Failed".to_string())
+                };
+                GroupMemberOutcome {
+                    member_id,
+                    ok,
+                    status,
+                }
+            })
+            .collect())
+    }
+
+    /// Reads the linked account's own profile summary.
+    ///
+    /// `whatsapp-rust` does not currently cache own About text locally, so `about` reports `None`
+    /// (displayed as `unknown` by the MCP formatter).
+    pub async fn get_profile(&self) -> Result<ProfileSummary> {
+        let account_id = self.account_id();
+        let display_name = match self.get_status().await {
+            ConnectionStatus::Connected { push_name, .. } => push_name,
+            _ => None,
+        };
+        let photo_status = match self.client.read().await.as_ref() {
+            Some(client) if self.is_connected().await => {
+                if let Some(pn) = client.pn() {
+                    let target = ProfilePictureTarget::Contact(&pn);
+                    let req = ProfilePictureRequest::new(target, ProfilePictureType::Preview);
+                    match client.pictures().lookup(req).await {
+                        Ok(lookup) => {
+                            if lookup.into_found().is_some() {
+                                "set"
+                            } else {
+                                "not_set"
+                            }
+                        }
+                        Err(_) => "unknown",
+                    }
+                } else {
+                    "unknown"
+                }
+            }
+            _ => "unknown",
+        };
+        Ok(ProfileSummary {
+            account_id,
+            display_name,
+            about: None,
+            photo_status: photo_status.to_string(),
+        })
+    }
+
+    /// Updates the linked account's display (push) name.
+    pub async fn set_profile_name(&self, name: &str) -> Result<ProfileSummary> {
+        let name = name.trim();
+        if name.is_empty() {
+            return Err(ChatError::Invalid("Profile name cannot be empty".into()).into());
+        }
+        let client = self.connected_client().await?;
+        let outcome = client
+            .profile()
+            .set_push_name(name)
+            .await
+            .map_err(|e| ChatError::FetchFailed(format!("Updating profile name failed: {e}")))?;
+        if let whatsapp_rust::features::PushNameOutcome::SyncPending { source } = outcome {
+            warn!("Push name sent but app-state sync is pending: {source}");
+        }
+        let mut summary = self.get_profile().await?;
+        summary.display_name = Some(name.to_string());
+        Ok(summary)
+    }
+
+    /// Updates the linked account's About/status text.
+    pub async fn set_profile_about(&self, text: &str) -> Result<ProfileSummary> {
+        let text = text.trim();
+        if text.is_empty() {
+            return Err(ChatError::Invalid("About text cannot be empty".into()).into());
+        }
+        let client = self.connected_client().await?;
+        client
+            .profile()
+            .set_status_text(text)
+            .await
+            .map_err(|e| ChatError::FetchFailed(format!("Updating About text failed: {e}")))?;
+        let mut summary = self.get_profile().await?;
+        summary.about = Some(text.to_string());
+        Ok(summary)
+    }
+
+    /// Uploads a new profile photo (JPEG bytes) for the linked account.
+    pub async fn set_profile_photo(&self, image_bytes: Vec<u8>) -> Result<ProfileSummary> {
+        if image_bytes.is_empty() {
+            return Err(ChatError::Invalid("Profile photo file cannot be empty".into()).into());
+        }
+        let client = self.connected_client().await?;
+        client
+            .profile()
+            .set_profile_picture(image_bytes)
+            .await
+            .map_err(|e| ChatError::FetchFailed(format!("Updating profile photo failed: {e}")))?;
+        let mut summary = self.get_profile().await?;
+        summary.photo_status = "set".to_string();
+        Ok(summary)
+    }
+
+    /// Removes the linked account's current profile photo.
+    pub async fn remove_profile_photo(&self) -> Result<ProfileSummary> {
+        let client = self.connected_client().await?;
+        client
+            .profile()
+            .remove_profile_picture()
+            .await
+            .map_err(|e| ChatError::FetchFailed(format!("Removing profile photo failed: {e}")))?;
+        let mut summary = self.get_profile().await?;
+        summary.photo_status = "not_set".to_string();
+        Ok(summary)
     }
 
     /// Stores the group and personal conversations of a history sync (initial or on-demand),
