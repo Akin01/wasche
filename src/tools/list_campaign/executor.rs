@@ -56,8 +56,10 @@ pub async fn execute(ctx: &ToolContext, args: ListCampaignArgs) -> ToolOutput {
         }
         "recipients" => {
             let campaign_id = cid.unwrap();
-            let (items, total): (serde_json::Value, usize) = if ctx.is_bridge() {
-                let mut qs = vec![format!("limit={limit}"), format!("offset={offset}")];
+            // Request one extra row to detect whether another page exists without guessing totals.
+            let probe_limit = limit.saturating_add(1);
+            let (items, total, has_more): (serde_json::Value, Option<usize>, bool) = if ctx.is_bridge() {
+                let mut qs = vec![format!("limit={probe_limit}"), format!("offset={offset}")];
                 if let Some(q) = args.query.as_deref().filter(|s| !s.trim().is_empty()) {
                     qs.push(format!("q={}", crate::web::percent_encode_str(q.trim())));
                 }
@@ -69,27 +71,37 @@ pub async fn execute(ctx: &ToolContext, args: ListCampaignArgs) -> ToolOutput {
                     Err(e) => return ToolOutput::err(error::from_raw(Some(&format!("Campaign {campaign_id}")), &e)),
                 };
                 let val: serde_json::Value = serde_json::from_str(&raw).unwrap_or_default();
-                let list = val.get("recipients").cloned().unwrap_or_else(|| val.clone());
-                let total = val.get("total").and_then(serde_json::Value::as_u64).unwrap_or_else(|| {
-                    list.as_array().map(Vec::len).unwrap_or(0) as u64
-                }) as usize;
-                (list, total)
+                let mut rows = val
+                    .get("recipients")
+                    .or_else(|| val.is_array().then_some(&val))
+                    .and_then(serde_json::Value::as_array)
+                    .cloned()
+                    .unwrap_or_default();
+                let total = val
+                    .get("total")
+                    .and_then(serde_json::Value::as_u64)
+                    .map(|n| n as usize);
+                let has_more = rows.len() > limit
+                    || total.is_some_and(|t| offset + rows.len().min(limit) < t);
+                rows.truncate(limit);
+                (serde_json::Value::Array(rows), total, has_more)
             } else {
                 match ctx.sidecar().archive().list_recipients_for_campaign(
                     campaign_id,
                     args.query.as_deref().filter(|s| !s.trim().is_empty()),
                     args.status.as_deref().filter(|s| !s.trim().is_empty()),
-                    limit,
+                    probe_limit,
                     offset,
                 ) {
-                    Ok(rows) => {
-                        let total = rows.len() + offset;
-                        (serde_json::to_value(rows).unwrap_or_default(), total)
+                    Ok(mut rows) => {
+                        let has_more = rows.len() > limit;
+                        rows.truncate(limit);
+                        (serde_json::to_value(rows).unwrap_or_default(), None, has_more)
                     }
                     Err(e) => return ToolOutput::err(error::from_anyhow(Some(&format!("Campaign {campaign_id}")), &e)),
                 }
             };
-            ToolOutput::ok(output::format_recipients(campaign_id, &items, total, offset))
+            ToolOutput::ok(output::format_recipients(campaign_id, &items, total, offset, has_more))
         }
         "variables" => {
             let campaign_id = cid.unwrap();

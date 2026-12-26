@@ -7,6 +7,19 @@ use crate::whatsapp::QrInfo;
 use super::args::{ManageAccountArgs, ValidatedAccountRequest};
 use super::{error, output};
 
+/// Daemon REST path for phone pairing-code requests.
+pub(crate) fn pair_phone_path(account_id: &str) -> String {
+    format!(
+        "/api/accounts/{}/pair-phone",
+        crate::web::percent_encode_str(account_id)
+    )
+}
+
+/// JSON payload expected by `POST /api/accounts/:id/rename` in `src/web.rs`.
+pub(crate) fn rename_account_body(new_id: &str) -> serde_json::Value {
+    serde_json::json!({ "new_id": new_id })
+}
+
 pub async fn execute(ctx: &ToolContext, args: ManageAccountArgs) -> ToolOutput {
     let req = match args.validate() {
         Ok(r) => r,
@@ -63,10 +76,7 @@ pub async fn execute(ctx: &ToolContext, args: ManageAccountArgs) -> ToolOutput {
         } => {
             if ctx.is_bridge() {
                 let path = format!("/api/accounts/{}/rename", crate::web::percent_encode_str(account_id));
-                if let Err(e) = ctx.bridge_post_json(
-                    &path,
-                    &serde_json::json!({ "new_account_id": new_account_id }),
-                ) {
+                if let Err(e) = ctx.bridge_post_json(&path, &rename_account_body(new_account_id)) {
                     return ToolOutput::err(error::from_raw(Some(account_id), &e));
                 }
             } else if let Err(e) = ctx
@@ -132,10 +142,7 @@ pub async fn execute(ctx: &ToolContext, args: ManageAccountArgs) -> ToolOutput {
                 Err(e) => return ToolOutput::err(error::from_raw(None, &e)),
             };
             let code = if ctx.is_bridge() {
-                let path = format!(
-                    "/api/accounts/{}/pair-code",
-                    crate::web::percent_encode_str(&resolved)
-                );
+                let path = pair_phone_path(&resolved);
                 let raw = match ctx.bridge_post_json(&path, &serde_json::json!({ "phone": normalized })) {
                     Ok(r) => r,
                     Err(e) => return ToolOutput::err(error::from_raw(Some(&resolved), &e)),

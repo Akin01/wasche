@@ -36,11 +36,11 @@ pub async fn execute(ctx: &ToolContext, args: SyncHistoryArgs) -> ToolOutput {
             ToolOutput::ok(output::format_chat_sync(&account_id, &chat_jid, count))
         }
         ValidatedSyncHistory::Full { days, from_timestamp } => {
-            let value: serde_json::Value = if ctx.is_bridge() {
-                let path = format!(
-                    "/api/accounts/{}/history/full-sync",
-                    crate::web::percent_encode_str(&account_id)
-                );
+            let path = format!(
+                "/api/accounts/{}/history/full-sync",
+                crate::web::percent_encode_str(&account_id)
+            );
+            let mut request: serde_json::Value = if ctx.is_bridge() {
                 let raw = match ctx.bridge_post_json(
                     &path,
                     &serde_json::json!({ "days": days, "from": from_timestamp }),
@@ -62,7 +62,32 @@ pub async fn execute(ctx: &ToolContext, args: SyncHistoryArgs) -> ToolOutput {
                     Err(e) => return ToolOutput::err(error::from_anyhow(&account_id, &e)),
                 }
             };
-            ToolOutput::ok(output::format_full_sync(&account_id, &value))
+            // Phones usually reply within ~1 second; wait up to 15s so callers see the answer
+            // (e.g. `not_business` or `declined`) instead of a stale `pending` snapshot.
+            for _ in 0..30 {
+                if request.get("state").and_then(serde_json::Value::as_str) != Some("pending") {
+                    break;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+                let latest = if ctx.is_bridge() {
+                    match ctx.bridge_get(&path) {
+                        Ok(raw) => serde_json::from_str::<serde_json::Value>(&raw)
+                            .ok()
+                            .and_then(|v| v.get("request").cloned())
+                            .unwrap_or_default(),
+                        Err(_) => break,
+                    }
+                } else {
+                    match ctx.account_manager().latest_full_history_sync(&account_id) {
+                        Ok(res) => serde_json::to_value(res).unwrap_or_default(),
+                        Err(_) => break,
+                    }
+                };
+                if latest.get("request_id") == request.get("request_id") {
+                    request = latest;
+                }
+            }
+            ToolOutput::ok(output::format_full_sync(&account_id, &request))
         }
     }
 }

@@ -193,6 +193,41 @@ async fn test_mcp_broadcast_lifecycle_and_audience() {
     assert!(text_of(&recs).contains("Budi"));
     assert!(!text_of(&recs).contains("Charlie"));
 
+    // Verify `limit + 1` pagination emits `Next offset: 1` when 2 recipients exist.
+    let page1 = server
+        .list_campaign(Parameters(ListCampaignArgs {
+            view: "recipients".into(),
+            campaign_id: Some("1".into()),
+            limit: Some(1),
+            ..Default::default()
+        }))
+        .await;
+    assert_eq!(page1.is_error, Some(false));
+    let page1_txt = text_of(&page1);
+    assert!(page1_txt.contains("=== Campaign Recipients (1) ==="));
+    assert!(page1_txt.contains("Next offset: 1"));
+
+    // Verify direct-mode duplicate copies attachments via SidecarHandle.
+    let dup = server
+        .manage_campaign(Parameters(ManageCampaignArgs {
+            action: "duplicate".into(),
+            campaign_id: Some("1".into()),
+            name: Some("Promo Copy".into()),
+            include_recipients: Some(false),
+            ..Default::default()
+        }))
+        .await;
+    assert_eq!(dup.is_error, Some(false), "{}", text_of(&dup));
+    assert!(text_of(&dup).contains("Campaign ID: 2"));
+    let dup_del = server
+        .manage_campaign(Parameters(ManageCampaignArgs {
+            action: "delete".into(),
+            campaign_id: Some("2".into()),
+            ..Default::default()
+        }))
+        .await;
+    assert_eq!(dup_del.is_error, Some(false));
+
     let paused = server
         .manage_campaign(Parameters(ManageCampaignArgs {
             action: "pause".into(),
@@ -564,4 +599,61 @@ async fn test_account_typing_mutual_exclusion() {
         .update_recipient_status(r1.id, "sent", None, Some(1010))
         .unwrap();
     assert!(archive.claim_next_recipient(campaign_id, "Grlossy", 1011).unwrap().is_some());
+}
+
+#[tokio::test]
+async fn test_direct_duplicate_campaign_copies_attachments() {
+    let dir = tempdir().unwrap();
+    let archive = Archive::open(dir.path().join("archive.db")).unwrap();
+    let manager = AccountManager::init(dir.path().to_path_buf(), archive.clone())
+        .await
+        .unwrap();
+    let _ = manager.add_account("default", None).await;
+    let (sidecar, _worker) = SidecarHandle::new(archive.clone(), manager.clone());
+    let server = WascheMcpServer::new(manager, Arc::new(sidecar));
+
+    let created = server
+        .manage_campaign(Parameters(ManageCampaignArgs {
+            action: "create".into(),
+            name: Some("With File".into()),
+            template: Some("Hi".into()),
+            ..Default::default()
+        }))
+        .await;
+    assert_eq!(created.is_error, Some(false), "{}", text_of(&created));
+
+    let src_file = dir.path().join("flyer.txt");
+    std::fs::write(&src_file, "flyer payload").unwrap();
+    let attached = server
+        .manage_campaign_audience(Parameters(ManageCampaignAudienceArgs {
+            action: "attach_media".into(),
+            campaign_id: "1".into(),
+            file_path: Some(src_file.to_string_lossy().into_owned()),
+            send_as: Some("document".into()),
+            ..Default::default()
+        }))
+        .await;
+    assert_eq!(attached.is_error, Some(false), "{}", text_of(&attached));
+
+    let dup = server
+        .manage_campaign(Parameters(ManageCampaignArgs {
+            action: "duplicate".into(),
+            campaign_id: Some("1".into()),
+            name: Some("With File Copy".into()),
+            include_recipients: Some(false),
+            ..Default::default()
+        }))
+        .await;
+    assert_eq!(dup.is_error, Some(false), "{}", text_of(&dup));
+
+    let copy = archive.get_campaign(2).unwrap().unwrap();
+    let attachments = wasche::archive::parse_campaign_attachments(copy.attachment_path.as_deref());
+    assert_eq!(attachments.len(), 1, "expected copied attachment on duplicate campaign");
+    let copied_path = std::path::PathBuf::from(&attachments[0].file_path);
+    assert!(
+        copied_path.exists(),
+        "copied attachment file should exist at {:?}",
+        copied_path
+    );
+    assert_eq!(std::fs::read_to_string(&copied_path).unwrap(), "flyer payload");
 }

@@ -53,11 +53,34 @@ fn formats_campaign_views_cleanly() {
     let recs = format_recipients(
         1,
         &json!([{ "id": 10, "display_name": "Maya", "phone_number": "+6281", "status": "queued", "is_new": true }]),
-        5,
+        Some(5),
         0,
+        true,
     );
+    assert!(recs.contains("=== Campaign Recipients (1 of 5) ==="));
     assert!(recs.contains("New: Yes"));
     assert!(recs.contains("Next offset: 1"));
+
+    // When backend returns a bare page without a total, probe result drives `Next offset`.
+    let paged = format_recipients(
+        1,
+        &json!([{ "id": 11, "display_name": "Alex", "phone_number": "+6282", "status": "queued" }]),
+        None,
+        50,
+        true,
+    );
+    assert!(paged.contains("=== Campaign Recipients (1) ==="));
+    assert!(!paged.contains("1 of 1"));
+    assert!(paged.contains("Next offset: 51"));
+
+    let last = format_recipients(
+        1,
+        &json!([{ "id": 12, "display_name": "Sam", "phone_number": "+6283", "status": "queued" }]),
+        None,
+        50,
+        false,
+    );
+    assert!(!last.contains("Next offset:"));
 
     let vars = format_variables(1, &["invoice_no".into()]);
     assert!(vars.contains("{invoice_no}"));

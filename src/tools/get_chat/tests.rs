@@ -56,4 +56,26 @@ fn formats_group_with_members_and_direct_chat() {
     assert!(d_out.contains("=== Direct Chat ==="));
     assert!(d_out.contains("Name: Maya"));
     assert!(d_out.contains("Unread: 2 | Stored messages: 84"));
+
+    // Derive sendability from `connected` and `send_block_reason` (real GroupChatDetail payload).
+    let offline_group = json!({
+        "kind": "group",
+        "subject": "Team",
+        "self_role": "member",
+        "connected": false,
+        "send_block_reason": "offline"
+    });
+    let off_out = format_chat_detail("main", "120363@g.us", &offline_group, false);
+    assert!(off_out.contains("Can send: No (offline)"));
+
+    let announce_group = json!({
+        "kind": "group",
+        "subject": "News",
+        "self_role": "member",
+        "connected": true,
+        "is_announcement": true,
+        "send_block_reason": "announcement_only"
+    });
+    let ann_out = format_chat_detail("main", "120363@g.us", &announce_group, false);
+    assert!(ann_out.contains("Can send: No (announcement_only)"));
 }

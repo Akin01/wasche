@@ -108,3 +108,15 @@ fn formats_account_outputs_cleanly() {
     let removed = format_simple("remove", "work", "Removed.");
     assert!(removed.contains("Action: remove"));
 }
+
+#[test]
+fn bridge_requests_match_daemon_routes_and_payloads() {
+    assert_eq!(
+        super::executor::pair_phone_path("sales team"),
+        "/api/accounts/sales%20team/pair-phone"
+    );
+    assert_eq!(
+        super::executor::rename_account_body("support"),
+        serde_json::json!({ "new_id": "support" })
+    );
+}

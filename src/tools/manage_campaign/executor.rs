@@ -169,14 +169,23 @@ pub async fn execute(ctx: &ToolContext, args: ManageCampaignArgs) -> ToolOutput 
                     Err(e) => return ToolOutput::err(error::from_raw(Some(&format!("Campaign {campaign_id}")), &e)),
                 }
             } else {
-                match ctx.sidecar().archive().duplicate_campaign(
-                    campaign_id,
-                    args.name.as_deref().map(str::trim).filter(|s| !s.is_empty()),
-                    include_recipients,
-                    ToolContext::now_secs(),
-                ) {
-                    Ok(new_id) => new_id,
-                    Err(e) => return ToolOutput::err(error::from_anyhow(Some(&format!("Campaign {campaign_id}")), &e)),
+                // Delegate to SidecarHandle so attachment files are copied to the duplicate campaign.
+                match ctx
+                    .sidecar()
+                    .duplicate_campaign(
+                        campaign_id,
+                        args.name.as_deref().map(str::trim).filter(|s| !s.is_empty()),
+                        include_recipients,
+                    )
+                    .await
+                {
+                    Ok(campaign) => campaign.id,
+                    Err(e) => {
+                        return ToolOutput::err(error::from_anyhow(
+                            Some(&format!("Campaign {campaign_id}")),
+                            &e,
+                        ));
+                    }
                 }
             };
             ToolOutput::ok(output::format_simple(

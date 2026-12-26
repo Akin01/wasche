@@ -56,7 +56,27 @@ pub fn format_chat_detail(
         lines.push(format!("Creator: {creator}"));
     }
     let role = value.get("self_role").and_then(Value::as_str).unwrap_or("unknown");
-    let can_send = value.get("can_send").and_then(Value::as_bool).unwrap_or(true);
+    let connected = value
+        .get("connected")
+        .and_then(Value::as_bool)
+        .unwrap_or(true);
+    let block_reason = value
+        .get("send_block_reason")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty());
+    let can_send = value
+        .get("can_send")
+        .and_then(Value::as_bool)
+        .unwrap_or(connected && block_reason.is_none());
+    let can_send_label = if can_send {
+        "Yes".to_string()
+    } else if let Some(reason) = block_reason {
+        format!("No ({reason})")
+    } else if !connected {
+        "No (offline)".to_string()
+    } else {
+        "No".to_string()
+    };
     let announce = value.get("is_announcement").and_then(Value::as_bool).unwrap_or(false);
     let locked = value.get("is_locked").and_then(Value::as_bool).unwrap_or(false);
     let ephem = value
@@ -66,8 +86,7 @@ pub fn format_chat_detail(
         .map(|s| format!("{s}s"))
         .unwrap_or_else(|| "Off".to_string());
     lines.push(format!(
-        "Your role: {role} | Can send: {} | Announcement only: {} | Locked: {} | Disappearing: {ephem}",
-        if can_send { "Yes" } else { "No" },
+        "Your role: {role} | Can send: {can_send_label} | Announcement only: {} | Locked: {} | Disappearing: {ephem}",
         if announce { "Yes" } else { "No" },
         if locked { "Yes" } else { "No" }
     ));

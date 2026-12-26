@@ -44,8 +44,14 @@ pub fn format_hits(query: &str, sort: &str, scope: &str, value: &Value, offset: 
                 .unwrap_or("Unknown")
         };
         let ts = hit.get("timestamp_ms").and_then(Value::as_i64).unwrap_or(0);
+        let account = hit
+            .get("account_id")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+            .map(|a| format!("Account: {a} | "))
+            .unwrap_or_default();
         lines.push(format!(
-            "Chat ID: {jid}{title} | Message ID: {msg_id} | {sender} | {}",
+            "{account}Chat ID: {jid}{title} | Message ID: {msg_id} | {sender} | {}",
             format_timestamp_ms(ts)
         ));
         if let Some(snippet) = hit.get("snippet").and_then(Value::as_str) {

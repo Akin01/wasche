@@ -50,22 +50,32 @@ pub fn format_status(value: &Value) -> String {
     .join("\n")
 }
 
-pub fn format_recipients(campaign_id: i64, value: &Value, total: usize, offset: usize) -> String {
+pub fn format_recipients(
+    campaign_id: i64,
+    value: &Value,
+    total: Option<usize>,
+    offset: usize,
+    has_more: bool,
+) -> String {
     let list = value
         .as_array()
         .or_else(|| value.get("recipients").and_then(Value::as_array))
         .map(Vec::as_slice)
         .unwrap_or(&[]);
+    let header_count = match total {
+        Some(t) => format!("{} of {t}", list.len()),
+        None => list.len().to_string(),
+    };
     if list.is_empty() {
         return [
-            format!("=== Campaign Recipients (0 of {total}) ==="),
+            format!("=== Campaign Recipients ({header_count}) ==="),
             format!("Campaign ID: {campaign_id}"),
             "No recipients matched.".to_string(),
         ]
         .join("\n");
     }
     let mut lines = vec![
-        format!("=== Campaign Recipients ({} of {total}) ===", list.len()),
+        format!("=== Campaign Recipients ({header_count}) ==="),
         format!("Campaign ID: {campaign_id}"),
     ];
     for r in list {
@@ -81,7 +91,7 @@ pub fn format_recipients(campaign_id: i64, value: &Value, total: usize, offset: 
         lines.push(line);
     }
     let next = offset + list.len();
-    if next < total {
+    if has_more || total.is_some_and(|t| next < t) {
         lines.push(format!("Next offset: {next}"));
     }
     lines.join("\n")

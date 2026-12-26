@@ -37,6 +37,7 @@ fn formats_empty_and_paginated_hits() {
     let hits = json!({
         "hits": [
             {
+                "account_id": "work",
                 "chat_jid": "120363@g.us",
                 "chat_title": "Weekend Plans",
                 "message_id": "M9",
@@ -48,8 +49,8 @@ fn formats_empty_and_paginated_hits() {
         ],
         "has_more": true
     });
-    let out = format_hits("venue", "relevance", "Account main", &hits, 0);
-    assert!(out.contains("Chat ID: 120363@g.us (Weekend Plans) | Message ID: M9 | Maya"));
+    let out = format_hits("venue", "relevance", "All accounts", &hits, 0);
+    assert!(out.contains("Account: work | Chat ID: 120363@g.us (Weekend Plans) | Message ID: M9 | Maya"));
     assert!(out.contains("> The **venue** opens at six."));
     assert!(!out.contains('\u{2}'));
     assert!(!out.contains('\u{3}'));
