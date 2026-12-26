@@ -113,7 +113,9 @@ fn map_personal_chat(row: &rusqlite::Row) -> rusqlite::Result<PersonalChat> {
 
 impl Archive {
     /// Personal chats of one account (or all), newest message first. `query` matches the
-    /// shown name, the JID or the phone number.
+    /// shown name, the JID or the phone number. Chats that only hold `system` notices
+    /// (such as WhatsApp's `e2e encrypted` or business privacy stubs) are excluded so
+    /// history sync does not fill the list with empty ghost chats.
     pub fn personal_chats(
         &self,
         account_id: Option<&str>,
@@ -131,6 +133,12 @@ impl Archive {
                     FROM wa_personal_chats p
                     LEFT JOIN contacts c ON c.id = p.jid
                     WHERE (?1 IS NULL OR p.account_id = ?1)
+                      AND EXISTS (
+                          SELECT 1 FROM chat_messages m
+                          WHERE m.account_id = p.account_id
+                            AND m.chat_jid = p.jid
+                            AND m.kind <> 'system'
+                      )
                  )
                  WHERE (?2 IS NULL OR name LIKE ?2 OR jid LIKE ?2 OR phone_number LIKE ?2)
                  ORDER BY last_message_ms IS NULL, last_message_ms DESC, jid",
@@ -609,5 +617,38 @@ mod tests {
             .ingest_personal_chat_history("work", SITI, Some("Siti"), &[], None)
             .unwrap();
         assert_eq!(archive.personal_chats(None, None).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn test_personal_chats_hides_system_only_stub_chats() {
+        let archive = Archive::in_memory().unwrap();
+        let mut stub_only = message("217965966442743@lid", "SYS1", 5_000, true, None);
+        stub_only.kind = "system";
+        stub_only.body = Some("e2e encrypted".to_string());
+
+        let mut real_chat_sys = message(BUDI, "SYS2", 2_000, true, None);
+        real_chat_sys.kind = "system";
+        real_chat_sys.body = Some("e2e encrypted".to_string());
+
+        let mut biz_stub = message("30185046978786@lid", "SYS3", 4_000, true, None);
+        biz_stub.kind = "system";
+        biz_stub.body = Some("biz privacy mode to fb: ChatGPT".to_string());
+
+        archive
+            .insert_chat_messages(
+                "work",
+                &[
+                    stub_only,
+                    biz_stub,
+                    real_chat_sys,
+                    message(BUDI, "M1", 1_000, false, Some("Budi")),
+                ],
+            )
+            .unwrap();
+
+        let chats = archive.personal_chats(Some("work"), None).unwrap();
+        assert_eq!(chats.len(), 1);
+        assert_eq!(chats[0].jid, BUDI);
+        assert_eq!(chats[0].message_count, 2);
     }
 }

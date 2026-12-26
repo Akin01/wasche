@@ -582,6 +582,17 @@ pub struct Archive {
     conn: Arc<Mutex<Connection>>,
 }
 
+/// Opens a SQLite database read-only **without** `immutable=1`, so uncheckpointed rows in its
+/// `-wal` file remain visible (with a short busy timeout while the writer commits).
+pub(crate) fn open_readonly_db(path: &Path) -> rusqlite::Result<Connection> {
+    let conn = Connection::open_with_flags(
+        path,
+        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
+    )?;
+    conn.busy_timeout(std::time::Duration::from_millis(500))?;
+    Ok(conn)
+}
+
 impl Archive {
     pub fn open<P: AsRef<Path>>(path: P) -> Result<Self> {
         let path_ref = path.as_ref();
@@ -2504,14 +2515,7 @@ impl Archive {
         if !session_db_path.exists() {
             return Ok(0);
         }
-        let uri = format!(
-            "file:{}?mode=ro&immutable=1",
-            session_db_path.to_string_lossy().replace('\\', "/")
-        );
-        let src_conn = match rusqlite::Connection::open_with_flags(
-            &uri,
-            rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_URI,
-        ) {
+        let src_conn = match open_readonly_db(session_db_path) {
             Ok(c) => c,
             Err(e) => {
                 warn!("Could not open session db at {:?}: {}", session_db_path, e);
@@ -4356,5 +4360,37 @@ mod tests {
             ),
             ArchiveError::NotFound(_)
         ));
+    }
+
+    #[test]
+    fn test_sync_account_contacts_reads_uncheckpointed_wal_rows() {
+        let dir = tempfile::tempdir().unwrap();
+        let session_path = dir.path().join("session.db");
+        let writer = Connection::open(&session_path).unwrap();
+        writer
+            .pragma_update(None, "journal_mode", "WAL")
+            .unwrap();
+        writer
+            .pragma_update(None, "wal_autocheckpoint", 0_i64)
+            .unwrap();
+        writer
+            .execute_batch(
+                "CREATE TABLE lid_pn_mapping (lid TEXT PRIMARY KEY, phone_number TEXT);
+                 INSERT INTO lid_pn_mapping (lid, phone_number) VALUES ('280766843981960', '917575833775');",
+            )
+            .unwrap();
+        // Keep `writer` open so the row stays exclusively in session.db-wal.
+        let archive = Archive::in_memory().unwrap();
+        let inserted = archive
+            .sync_account_contacts("Personal", &session_path)
+            .unwrap();
+        assert_eq!(inserted, 1);
+        assert_eq!(
+            archive
+                .get_contacts_count(Some("Personal"), None, None)
+                .unwrap(),
+            1
+        );
+        drop(writer);
     }
 }

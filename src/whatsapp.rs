@@ -787,15 +787,7 @@ impl WhatsAppEngine {
     }
 
     pub fn resolve_lid_to_phone(&self, lid_user: &str) -> Option<String> {
-        let uri = format!(
-            "file:{}?mode=ro&immutable=1",
-            self.session_db_path.to_string_lossy().replace('\\', "/")
-        );
-        let conn = rusqlite::Connection::open_with_flags(
-            &uri,
-            rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_URI,
-        )
-        .ok()?;
+        let conn = crate::archive::open_readonly_db(&self.session_db_path).ok()?;
         conn.query_row(
             "SELECT phone_number FROM lid_pn_mapping WHERE lid = ?1 AND phone_number != '' LIMIT 1",
             rusqlite::params![lid_user],
@@ -4213,6 +4205,62 @@ mod tests {
                 .sum::<i64>(),
             3
         );
+    }
+
+    #[test]
+    fn test_resolve_lid_reads_uncheckpointed_wal_rows_and_merges() {
+        let dir = tempfile::tempdir().unwrap();
+        let (engine, archive) = engine(dir.path());
+        let self_jids = self_jids();
+        let mut resolver = JidResolver::new(&engine);
+        engine
+            .ingest_history_conversation(
+                "work",
+                &conversation("280766843981960@lid", &[("L1", false)]),
+                0,
+                &self_jids,
+                &mut resolver,
+            )
+            .unwrap();
+        engine
+            .ingest_history_conversation(
+                "work",
+                &conversation("917575833775@s.whatsapp.net", &[("P1", false)]),
+                0,
+                &self_jids,
+                &mut resolver,
+            )
+            .unwrap();
+        assert_eq!(personal_jids(&archive).len(), 2);
+
+        let session_path = dir.path().join("session.db");
+        let writer = rusqlite::Connection::open(&session_path).unwrap();
+        writer
+            .pragma_update(None, "journal_mode", "WAL")
+            .unwrap();
+        writer
+            .pragma_update(None, "wal_autocheckpoint", 0_i64)
+            .unwrap();
+        writer
+            .execute_batch(
+                "CREATE TABLE lid_pn_mapping (lid TEXT PRIMARY KEY, phone_number TEXT);
+                 INSERT INTO lid_pn_mapping (lid, phone_number) VALUES ('280766843981960', '917575833775');",
+            )
+            .unwrap();
+        // Keep `writer` open so the mapping stays exclusively inside session.db-wal.
+        assert_eq!(
+            engine.resolve_lid_to_phone("280766843981960").as_deref(),
+            Some("917575833775")
+        );
+
+        engine.merge_resolved_lid_chats();
+
+        assert_eq!(personal_jids(&archive), ["917575833775@s.whatsapp.net"]);
+        assert_eq!(
+            archive.personal_chats(Some("work"), None).unwrap()[0].message_count,
+            2
+        );
+        drop(writer);
     }
 
     #[test]
