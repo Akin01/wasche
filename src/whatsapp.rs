@@ -4531,4 +4531,34 @@ mod tests {
                 .is_none()
         );
     }
+
+    /// The WhatsApp library builds without a TLS provider, and then no account can connect.
+    #[tokio::test]
+    async fn test_whatsapp_clients_start_tls_handshakes() {
+        use tokio::io::AsyncReadExt;
+        use tokio::time::{Duration, timeout};
+        use whatsapp_rust::http::UreqHttpClient;
+        use whatsapp_rust::transport::{TokioWebSocketTransportFactory, TransportFactory};
+        use whatsapp_rust::wacore::net::{HttpClient, HttpRequest};
+        /// Record type of a TLS ClientHello.
+        const TLS_HANDSHAKE: u8 = 0x16;
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        // Reads the first byte a client sends, then hangs up.
+        let first_byte = || {
+            timeout(Duration::from_secs(5), async {
+                listener.accept().await.unwrap().0.read_u8().await.unwrap()
+            })
+        };
+
+        let socket = TokioWebSocketTransportFactory::new().with_url(format!("wss://{address}/"));
+        let (sent, _) = tokio::join!(first_byte(), socket.create_transport());
+        assert_eq!(sent, Ok(TLS_HANDSHAKE), "WebSocket");
+
+        let http = UreqHttpClient::new();
+        let request = HttpRequest::get(format!("https://{address}/"));
+        let (sent, _) = tokio::join!(first_byte(), http.execute(request));
+        assert_eq!(sent, Ok(TLS_HANDSHAKE), "HTTP");
+    }
 }

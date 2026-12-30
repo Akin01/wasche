@@ -8,6 +8,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ---
 ## [Unreleased]
 
+### Fixed
+- **Group sends** ([#28](https://github.com/Akin01/wasche/issues/28)): sending to a group with other members no longer fails with `400 bad-request`, a refusal WhatsApp's servers began in December. A send still fails, with `required sender-key distribution failed`, when WhatsApp refuses every request for the encryption keys of a member's phone. The WhatsApp engine is now the whatsapp-rust 0.9 release instead of a pinned commit.
+
 ## [0.5.0] - 2026-12-06
 
 ### Summary
