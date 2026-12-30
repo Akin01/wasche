@@ -1274,6 +1274,12 @@ const TRANSIENT_SEND_ERRORS: [&str; 15] = [
 
 /// Whether sending again later can succeed. `error` is the full text, causes included.
 fn is_transient_send_error(error: &str) -> bool {
+    // The message itself could not be written, so it may already have gone out. Decided before
+    // the list, because the cause can be the system's "Connection timed out".
+    if let Some((_, cause)) = error.split_once("encrypt/send error: ") {
+        // The exception: an earlier write had failed, and this message was refused unencrypted.
+        return cause.starts_with("sender poisoned by an earlier transport failure");
+    }
     TRANSIENT_SEND_ERRORS
         .iter()
         .any(|part| error.contains(part))
@@ -1307,9 +1313,14 @@ mod tests {
         })
     }
 
+    /// A socket write that the system gave up on, worded as on Linux or macOS.
+    fn write_timed_out(wording: &'static str) -> EncryptSendError {
+        EncryptSendError::transport(std::io::Error::new(std::io::ErrorKind::TimedOut, wording))
+    }
+
     #[test]
     fn a_dropped_connection_or_timeout_is_retried() {
-        let errors: [SendError; 7] = [
+        let errors: [SendError; 9] = [
             ClientError::StaleConnectionGeneration.into(),
             ClientError::NotConnected.into(),
             IqError::Timeout.into(),
@@ -1319,6 +1330,11 @@ mod tests {
             key_request_failed(SendContextError::host(IqError::EncryptSend(
                 EncryptSendError::channel_closed(),
             ))),
+            key_request_failed(SendContextError::host(IqError::EncryptSend(
+                write_timed_out("Connection timed out (os error 110)"),
+            ))),
+            // Refused before encryption, because an earlier write had failed.
+            EncryptSendError::poisoned().into(),
         ];
         for error in errors {
             let text = format!("Send failed: {}", error_with_causes(&error));
@@ -1335,6 +1351,20 @@ mod tests {
             "Send failed: connection closed during ADV bootstrap",
         ] {
             assert!(is_transient_send_error(text), "{text}");
+        }
+    }
+
+    /// The message may have arrived, and a repeated attachment gets a new message ID.
+    #[test]
+    fn a_failed_write_of_the_message_is_permanent() {
+        let errors: [SendError; 3] = [
+            write_timed_out("Connection timed out (os error 110)").into(),
+            write_timed_out("Operation timed out (os error 60)").into(),
+            EncryptSendError::channel_closed().into(),
+        ];
+        for error in errors {
+            let text = format!("Send media failed: {}", error_with_causes(&error));
+            assert!(!is_transient_send_error(&text), "{text}");
         }
     }
 

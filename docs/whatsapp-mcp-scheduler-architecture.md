@@ -211,8 +211,8 @@ Wasche implements a dual-tier failure mitigation strategy protecting anti-ban he
 | Error Classification | Error Examples | Handling Strategy |
 | :--- | :--- | :--- |
 | **Transport / Socket** | `client is not connected`, `NotConnected`, TLS reset | Postponed in `queued` status; engine triggers `reconnect_immediately()`; 0 retries consumed. |
-| **Transient Protocol** | `timeout`, `IQ timeout`, `rate limit`, `server overload`, connection lost before the message was sent (`the connection bound to this operation has retired`) | **Automated Backoff Retry**: Rescheduled with progressive delay; increments `retry_count`. |
-| **Permanent Protocol** | Invalid JID format, phone not on WhatsApp, recipient blocked | **Permanent Failure**: Immediately marked `failed`, logged with exact reason; skips retries. |
+| **Transient Protocol** | `timeout`, `IQ timeout`, `server overload`, a rate limit (429) reported as `IQ request failed` (group details, device lists, key requests for a direct message), connection lost before the message was sent (`the connection bound to this operation has retired`, `encrypt/send error: sender poisoned by an earlier transport failure`) | **Automated Backoff Retry**: Rescheduled with progressive delay; increments `retry_count`. |
+| **Permanent Protocol** | Invalid JID format, phone not on WhatsApp, recipient blocked, a rate limit (429) on a group member's key request (`server error: code=429`) or on a media upload (unless the server's answer says `rate limit` or `overload`), any other `encrypt/send error` (the message may already have gone out) | **Permanent Failure**: Immediately marked `failed`, logged with exact reason; skips retries. |
 
 ### 7.2 Automated Per-Recipient Exponential Backoff
 For transient protocol errors, each recipient in `broadcast_recipients` tracks its own retry lifecycle (`retry_count` vs. `max_retries`, default: 2):
