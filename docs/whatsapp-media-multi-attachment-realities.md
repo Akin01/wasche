@@ -118,13 +118,13 @@ flowchart TD
         
         TypeSim --> Att0["3. Dispatch Attachment #0 (e.g., Video)\n• Carries personalized template caption\n• Pre-persisted Stanza ID (Crash-proof idempotency)"]
         
-        Att0 --> HumanPause1["Sub-Second Human Pacing\n(tokio::time::sleep 600ms)"]
+        Att0 --> HumanPause1["Human Pacing\n(tokio::time::sleep 1.5s)"]
         
-        HumanPause1 --> Att1["4. Dispatch Attachment #1 (e.g., Photo)\n• Fresh unique Message ID (client.generate_message_id)\n• Uncaptioned (Clean album grouping)"]
+        HumanPause1 --> Att1["4. Dispatch Attachment #1 (e.g., Photo)\n• Own pre-persisted Message ID\n• Uncaptioned (Clean album grouping)"]
         
-        Att1 --> HumanPause2["Sub-Second Human Pacing\n(tokio::time::sleep 600ms)"]
+        Att1 --> HumanPause2["Human Pacing\n(tokio::time::sleep 1.5s)"]
         
-        HumanPause2 --> Att2["5. Dispatch Attachment #2 (e.g., PDF Doc)\n• Fresh unique Message ID\n• Uncompressed Document Channel (100MB max)"]
+        HumanPause2 --> Att2["5. Dispatch Attachment #2 (e.g., PDF Doc)\n• Own pre-persisted Message ID\n• Uncompressed Document Channel (100MB max)"]
         
         Att2 --> CommitSent["6. Clear Typing Presence & Commit Status = 'sent'"]
         CommitSent --> Cooldown["7. Randomized Anti-Ban Cooldown\n(25s - 90s sleep per account worker)"]
@@ -133,16 +133,15 @@ flowchart TD
 
 ### Safety Rules Enforced:
 1. **Cryptographic Stanza ID Decoupling**:
-   - Attachment #0 uses `recipient.outbound_stanza_id` for network fault recovery.
-   - Attachments #1..N each generate a fresh `3EB0...` ID via `client.generate_message_id()`.
+   - Each attachment gets its own `3EB0...` ID, stored before it is sent. A later attempt sends the attachment with the same ID, or skips it when it was sent.
    - *Failure to do this causes WhatsApp servers to drop attachments #1..N as duplicate retransmissions.*
-2. **Inter-Packet Pacing ($600\text{ ms}$)**:
-   - A `600ms` asynchronous sleep is inserted between consecutive attachments to prevent TCP bursting on the WebSocket connection.
-3. **Fail-Fast Transactional Rollback**:
-   - If an attachment fails mid-batch, the loop breaks (`send_err = Some(e); break;`).
-   - The recipient is **not** committed as `'sent'`, but incremented for exponential backoff retry.
+2. **Inter-Packet Pacing ($1.5\text{ s}$)**:
+   - A `1.5s` asynchronous sleep is inserted between consecutive attachments to prevent TCP bursting on the WebSocket connection.
+3. **Stop and Resume**:
+   - If an attachment fails mid-batch, the attempt ends there.
+   - The recipient is **not** committed as `'sent'`; the next attempt continues with the attachments not sent yet.
 4. **Caption Clutter Prevention**:
-   - Only Attachment #0 receives the template text. Secondary media are sent clean, allowing client-side album bundling.
+   - Only the first attachment sent receives the template text. Secondary media are sent clean, allowing client-side album bundling.
 
 ---
 
@@ -269,7 +268,7 @@ flowchart TD
     end
 
     subgraph PreDispatch["2. Pre-Dispatch Stanza ID Allocation"]
-        StanzaGen["Generate & Commit outbound_stanza_id (3EB0...)\nto SQLite BEFORE socket transmission"]
+        StanzaGen["Generate & Commit each part's message ID (3EB0...)\nto SQLite BEFORE socket transmission"]
     end
 
     subgraph CDNUps["3. End-to-End Cryptographic CDN Pipeline"]
@@ -279,10 +278,10 @@ flowchart TD
     end
 
     subgraph DispatchLoop["4. Multi-Attachment Delivery & Failure Atomicity"]
-        Att0["Send Attachment #0 (Reuses Stanza ID + Caption)"] --> Pause["600ms Inter-Packet Human Pacing"]
-        Pause --> Att1["Send Attachment #1 (Fresh Message ID)"]
+        Att0["Send Attachment #0 (Own Message ID + Caption)"] --> Pause["1.5s Inter-Packet Human Pacing"]
+        Pause --> Att1["Send Attachment #1 (Own Message ID)"]
         
-        Att1 -->|Socket Disconnect / Error| FailFast["Fail-Fast Rollback:\n• Break loop immediately\n• Do NOT commit 'sent'\n• Requeue recipient for Exponential Retry Backoff"]
+        Att1 -->|Socket Disconnect / Error| FailFast["Stop and Resume:\n• End the attempt\n• Do NOT commit 'sent'\n• Requeue the recipient; the retry skips Attachment #0"]
         Att1 -->|Success| Commit["Commit 'sent' + Record in Delivery Log"]
     end
 
@@ -294,13 +293,13 @@ flowchart TD
 - **Power-Loss Tolerance**: Even under kernel panics or power outages, SQLite recovers via its Write-Ahead Log (`-wal`), while attachments on disk remain intact and are re-indexed upon daemon restart.
 
 ### 2. Network Idempotency & Duplicate Shield
-- **Pre-Generated Stanza ID**: Before any encrypted media stanza is dispatched over WebSockets, Wasche commits an `outbound_stanza_id` (`3EB0...`) to the database.
+- **Pre-Generated Stanza ID**: Before any encrypted media stanza is dispatched over WebSockets, Wasche commits its message ID (`3EB0...`) to the database.
 - **Socket Drop Replay Safety**: If a connection drops after a media payload reaches WhatsApp servers but before local receipt of the TCP ACK, Wasche’s lease recovery retries with the **exact same stanza ID**. WhatsApp servers inspect the ID, acknowledge the packet, and drop the duplicate, ensuring recipients never receive double media.
-- **Multi-Attachment ID Isolation**: In multi-attachment campaigns, Attachment #0 uses the pre-persisted idempotency key, while Attachments #1..N receive freshly generated unique message IDs (`client.generate_message_id()`), preventing server-side deduplication drops.
+- **Multi-Attachment ID Isolation**: Each attachment has its own pre-persisted message ID (`broadcast_message_parts`), so WhatsApp never takes one attachment for a repeat of another.
 
 ### 3. Mid-Batch Failure Atomicity (No Ghost Deliveries)
-- If Attachment #1 transmits successfully but the network fails while uploading Attachment #2, the loop breaks immediately (`send_err = Some(e); break;`).
-- The recipient is **not** committed as `'sent'`, preventing campaigns from falsely reporting complete delivery when payloads were partially transmitted. The recipient is scheduled for exponential backoff retry.
+- If Attachment #1 transmits successfully but the network fails while uploading Attachment #2, the attempt ends there.
+- The recipient is **not** committed as `'sent'`, preventing campaigns from falsely reporting complete delivery when payloads were partially transmitted. The recipient is scheduled for exponential backoff retry, which continues with Attachment #2. See [Partly Sent Messages](broadcast-durability-and-anti-abuse.md#34-partly-sent-messages).
 
 ### 4. End-to-End Cryptographic CDN Durability
 - **AES-256-CBC Media Keys**: Uploads to WhatsApp CDN (`mms.whatsapp.net`) use ephemeral, cryptographically secure 32-byte media keys with HMAC-SHA256 validation.

@@ -8,6 +8,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ---
 ## [Unreleased]
 
+### Fixed
+- **Campaigns with several attachments** ([#30](https://github.com/Akin01/wasche/issues/30)): when sending stops partway, the next attempt sends only the files the recipient does not have yet, and the text only if it has not gone out. This applies to automatic retries, a daemon restart, **Retry failed**, **Resend aborted**, **Send to new** and resending one recipient; **Re-run all** and resending a message that was sent still send everything. A file or text that may have arrived is sent again with the same message ID, so WhatsApp can drop the repeat. Large files that take over 2 minutes no longer put the recipient back in the queue, and aborting a campaign stops the files not sent yet. With several senders, only the account that started a message finishes it: if it left the campaign, or stays unavailable for 10 minutes while another sender is connected, the recipient fails with a reason that says what to do.
+
 ## [0.5.0] - 2026-12-06
 
 ### Summary

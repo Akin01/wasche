@@ -26,6 +26,7 @@ mod group_chats;
 mod history_sync_progress;
 mod media_children;
 mod message_changes;
+mod message_parts;
 mod message_search;
 mod personal_chats;
 mod read_state;
@@ -45,6 +46,7 @@ pub use history_sync_progress::{HistorySyncRun, HistorySyncRunState};
 pub(crate) use media_children::fixtures as media_fixtures;
 pub use media_children::{ChildOf, MediaAssociation, media_child_of};
 pub use message_changes::{ChangeAuthor, ChangeKind, Deletion, MessageChange, MessageTarget};
+pub use message_parts::{DeliveryLease, MessagePart};
 pub use message_search::{
     MessageSearchHit, MessageSearchPage, MessageSearchSort, SNIPPET_MATCH_END, SNIPPET_MATCH_START,
 };
@@ -610,6 +612,7 @@ impl Archive {
         message_changes::prune(&connection)?;
         full_history_sync::migrate(&connection)?;
         history_sync_progress::migrate(&connection)?;
+        message_parts::migrate(&connection)?;
 
         let _ = connection.execute(
             "ALTER TABLE managed_accounts ADD COLUMN link_history_days INTEGER",
@@ -730,6 +733,7 @@ impl Archive {
         message_changes::migrate_history_stubs(&connection)?;
         full_history_sync::migrate(&connection)?;
         history_sync_progress::migrate(&connection)?;
+        message_parts::migrate(&connection)?;
         Ok(Self {
             conn: Arc::new(Mutex::new(connection)),
         })
@@ -1669,6 +1673,9 @@ impl Archive {
             .map_err(Into::into)
     }
 
+    /// Claims the next due recipient for `account_id`. A message another sender started is left
+    /// to that sender: from this account the recipient would get it from two numbers, and
+    /// WhatsApp could not drop a repeated part.
     pub fn claim_next_recipient(
         &self,
         campaign_id: i64,
@@ -1697,18 +1704,34 @@ impl Archive {
             let mut stmt = tx.prepare(&format!(
                 "SELECT {RECIPIENT_COLUMNS} FROM broadcast_recipients
                  WHERE campaign_id = ?1 AND status = 'queued' AND (scheduled_at IS NULL OR scheduled_at <= ?2)
+                   AND NOT EXISTS (
+                     SELECT 1 FROM broadcast_message_parts p
+                     WHERE p.recipient_id = broadcast_recipients.id
+                       AND p.delivery_id = broadcast_recipients.outbound_stanza_id
+                       AND p.account_id <> ?3 COLLATE NOCASE
+                   )
                  ORDER BY id ASC LIMIT 1"
             ))?;
 
-            stmt.query_row(params![campaign_id, now], Self::map_recipient_row)
-                .optional()?
+            stmt.query_row(
+                params![campaign_id, now, account_id],
+                Self::map_recipient_row,
+            )
+            .optional()?
         };
 
         if let Some(ref mut r) = recipient_opt {
-            let stanza_id = r.outbound_stanza_id.clone().unwrap_or_else(|| {
-                let rnd: u64 = rand::random();
-                format!("3EB0{:018X}", rnd)
-            });
+            let stanza_id = match r.outbound_stanza_id.take() {
+                Some(id) => id,
+                None => {
+                    // The message starts over: what an earlier delivery sent no longer counts.
+                    tx.execute(
+                        "DELETE FROM broadcast_message_parts WHERE recipient_id = ?1",
+                        params![r.id],
+                    )?;
+                    new_message_id()
+                }
+            };
 
             tx.execute(
                 "UPDATE broadcast_recipients 
@@ -1819,6 +1842,8 @@ impl Archive {
         Ok(())
     }
 
+    /// Starts a run for the failed recipients. Their `outbound_stanza_id` stays, so a partly
+    /// sent message continues where it stopped.
     pub fn retry_failed_recipients(&self, campaign_id: i64, now: i64) -> Result<i64> {
         let mut conn = self.conn.lock().unwrap();
         let tx = conn.transaction()?;
@@ -1864,7 +1889,7 @@ impl Archive {
 
         tx.execute(
             "UPDATE broadcast_recipients 
-             SET status = 'queued', error_reason = NULL, retry_count = 0, scheduled_at = NULL, sent_at = NULL, outbound_stanza_id = NULL 
+             SET status = 'queued', error_reason = NULL, retry_count = 0, scheduled_at = NULL, sent_at = NULL 
              WHERE campaign_id = ?1 AND status = 'failed'",
             params![campaign_id],
         )?;
@@ -1873,6 +1898,8 @@ impl Archive {
         Ok(run_id)
     }
 
+    /// Starts a run for the recipients an abort cancelled, continuing partly sent messages like
+    /// [`Self::retry_failed_recipients`].
     pub fn retry_aborted_recipients(&self, campaign_id: i64, now: i64) -> Result<i64> {
         let mut conn = self.conn.lock().unwrap();
         let tx = conn.transaction()?;
@@ -1918,7 +1945,7 @@ impl Archive {
 
         tx.execute(
             "UPDATE broadcast_recipients 
-             SET status = 'queued', error_reason = NULL, retry_count = 0, scheduled_at = NULL, sent_at = NULL, outbound_stanza_id = NULL 
+             SET status = 'queued', error_reason = NULL, retry_count = 0, scheduled_at = NULL, sent_at = NULL 
              WHERE campaign_id = ?1 AND status IN ('cancelled', 'aborted')",
             params![campaign_id],
         )?;
@@ -1984,7 +2011,7 @@ impl Archive {
         tx.execute(
             "UPDATE broadcast_recipients
              SET status = 'queued', error_reason = NULL, retry_count = 0, scheduled_at = NULL,
-                 sent_at = NULL, outbound_stanza_id = NULL, claimed_at = NULL, claimed_by = NULL
+                 sent_at = NULL, claimed_at = NULL, claimed_by = NULL
              WHERE campaign_id = ?1 AND is_new = 1",
             params![campaign_id],
         )?;
@@ -1993,13 +2020,16 @@ impl Archive {
         Ok(run_id)
     }
 
+    /// Queues one recipient again: a message already sent goes out again in full, a partly sent
+    /// one continues where it stopped.
     pub fn requeue_recipient(&self, campaign_id: i64, recipient_id: i64, now: i64) -> Result<()> {
         let mut conn = self.conn.lock().unwrap();
         let tx = conn.transaction()?;
 
         tx.execute(
             "UPDATE broadcast_recipients 
-             SET status = 'queued', error_reason = NULL, retry_count = 0, scheduled_at = NULL, sent_at = NULL, outbound_stanza_id = NULL 
+             SET outbound_stanza_id = CASE WHEN status = 'sent' THEN NULL ELSE outbound_stanza_id END,
+                 status = 'queued', error_reason = NULL, retry_count = 0, scheduled_at = NULL, sent_at = NULL 
              WHERE id = ?1 AND campaign_id = ?2",
             params![recipient_id, campaign_id],
         )?;
@@ -2489,6 +2519,7 @@ impl Archive {
             "chat_media_purges",
             "wa_full_history_syncs",
             "wa_history_sync_runs",
+            "broadcast_message_parts",
         ] {
             tx.execute(
                 &format!("UPDATE {table} SET account_id = ?1 WHERE account_id = ?2"),
@@ -3096,7 +3127,12 @@ impl Archive {
     }
 }
 
-fn unix_now() -> i64 {
+/// A new outgoing message ID.
+fn new_message_id() -> String {
+    format!("3EB0{:018X}", rand::random::<u64>())
+}
+
+pub(crate) fn unix_now() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap_or_default()

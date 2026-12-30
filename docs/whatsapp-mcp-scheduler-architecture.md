@@ -228,7 +228,7 @@ $$t_{\text{backoff}} = 15\text{ s} \times 2^{\text{retry\_count}}$$
 ### 7.3 "Retry Failed Only" Action (`retry_failed`)
 Alongside standard full re-runs (`Re-run All`), Wasche provides targeted failure recovery via `POST /api/control/{id}/retry_failed` and MCP `whatsapp_control_broadcast`:
 1. **Surgical Queue Filter**: Identifies strictly the contacts marked `status = 'failed'` for the campaign.
-2. **Selective Queue Reset**: Atomically resets only those failed recipients back to `queued` with `retry_count = 0` and `error_reason = NULL`. Already `sent` contacts are left untouched.
+2. **Selective Queue Reset**: Atomically resets only those failed recipients back to `queued` with `retry_count = 0` and `error_reason = NULL`. Already `sent` contacts are left untouched, and a partly sent message continues with the files not sent yet.
 3. **Dedicated Run Audit**: Spawns an execution run (`Run #N+1`) tracking only the re-attempted recipients.
 4. **Instant Worker Wake**: Dispatches `notify_wake` to immediately start processing without scheduler lag.
 
@@ -272,6 +272,7 @@ During sidecar dispatch in `src/sidecar.rs`:
 1. The background worker iterates over `parse_campaign_attachments()`.
 2. **First Media Item**: Dispatched with the personalized text caption (with token interpolation `{name}`, `{phone}`).
 3. **Subsequent Media Items**: Dispatched sequentially as follow-up media bubbles.
+4. **After an interruption**: The next attempt sends only the items not sent yet (see [Partly Sent Messages](broadcast-durability-and-anti-abuse.md#34-partly-sent-messages)).
 
 ---
 
@@ -359,7 +360,9 @@ Earlier iterations retrieved logs globally via `campaign_id`, causing finished r
 - **Batch Action (`POST /api/control/{id}/resend_aborted`)**:
   Identifies recipients marked `status = 'canceled'` from an aborted run, resets only those recipients to `queued`, spawns a new execution run (`Run #N+1`), and triggers `notify_wake` to resume delivery seamlessly.
 - **Individual Row Resend (`POST /api/campaigns/{id}/recipients/{rid}/resend`)**:
-  Allows granular re-queuing of any single canceled, aborted, or failed recipient directly from the recipient table.
+   Allows granular re-queuing of any single canceled, aborted, or failed recipient directly from the recipient table.
+
+Both continue a partly sent message with the files not sent yet.
 
 ---
 

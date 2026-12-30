@@ -2,19 +2,26 @@
 
 use anyhow::{Context, Result, anyhow};
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tokio::sync::RwLock;
+use tokio::time::timeout;
 use tracing::{error, info, warn};
 
 use crate::account::AccountManager;
 use crate::archive::{
     Archive, ArchiveError, BroadcastCampaign, BroadcastRecipient, CampaignAttachment, NewRecipient,
 };
+use crate::delivery::{LEASE_TIMEOUT_SECS, PoolSender, deliver, fail_stranded};
 use crate::pacing::{
     TemplateSender, calculate_jitter_delay_secs, calculate_typing_duration_ms, interpolate_template,
 };
+
+/// Failed sends in a row after which an account stops sending for a while.
+const CIRCUIT_BREAKER_ERRORS: usize = 3;
+const PRESENCE_TIMEOUT: Duration = Duration::from_secs(10);
 
 #[derive(Clone)]
 pub struct SidecarHandle {
@@ -643,6 +650,8 @@ impl SidecarWorker {
             String,
         )>::new()));
         let mut checkpoint_counter: usize = 0;
+        // Since when recipients wait for the one sender that can finish their message.
+        let mut waiting: HashMap<i64, i64> = HashMap::new();
 
         loop {
             tokio::select! {
@@ -676,14 +685,17 @@ impl SidecarWorker {
                 _ => {}
             }
 
-            // 2. Recover stale in-flight leases (> 120s) across running campaigns
+            // 2. Recover stale in-flight leases across running campaigns
             let running_campaigns = self
                 .archive
                 .list_campaigns(None, Some("running"))
                 .unwrap_or_default();
 
             for campaign in &running_campaigns {
-                if let Ok(stale_count) = self.archive.recover_stale_leases(campaign.id, 120, now) {
+                if let Ok(stale_count) =
+                    self.archive
+                        .recover_stale_leases(campaign.id, LEASE_TIMEOUT_SECS, now)
+                {
                     if stale_count > 0 {
                         warn!(
                             "Recovered {} stale in-flight lease(s) for campaign #{}",
@@ -701,6 +713,7 @@ impl SidecarWorker {
                 let _ = self.archive.wal_checkpoint();
             }
 
+            let waited = std::mem::take(&mut waiting);
             if running_campaigns.is_empty() {
                 let mut active = self.active_campaign.write().await;
                 *active = None;
@@ -736,11 +749,21 @@ impl SidecarWorker {
                     pool_accounts.push("default".to_string());
                 }
 
+                if let Err(e) = self
+                    .check_started_recipients(&campaign, &pool_accounts, &waited, &mut waiting, now)
+                    .await
+                {
+                    error!(
+                        "Error checking partly sent recipients of campaign #{}: {}",
+                        campaign.id, e
+                    );
+                }
+
                 for acc in pool_accounts {
                     let mut workers = active_workers.lock().await;
                     let key = (campaign.id, acc.clone());
                     if !workers.contains(&key) {
-                        workers.insert(key);
+                        workers.insert(key.clone());
                         let archive_c = self.archive.clone();
                         let account_manager_c = Arc::clone(&self.account_manager);
                         let notify_wake_c = Arc::clone(&self.notify_wake);
@@ -750,18 +773,22 @@ impl SidecarWorker {
                         let cid = campaign.id;
                         let acc_id = acc.clone();
 
+                        let worker = tokio::spawn(Self::run_account_worker(
+                            archive_c,
+                            account_manager_c,
+                            notify_wake_c,
+                            active_campaign_c,
+                            cancel_token_c,
+                            cid,
+                            acc_id,
+                        ));
+                        // A worker that crashed is replaced too: only this account can finish
+                        // the messages it started.
                         tokio::spawn(async move {
-                            Self::run_account_worker(
-                                archive_c,
-                                account_manager_c,
-                                notify_wake_c,
-                                active_workers_c,
-                                active_campaign_c,
-                                cancel_token_c,
-                                cid,
-                                acc_id,
-                            )
-                            .await;
+                            if let Err(e) = worker.await {
+                                error!("Worker {key:?} crashed: {e}");
+                            }
+                            active_workers_c.lock().await.remove(&key);
                         });
                     }
                 }
@@ -769,11 +796,47 @@ impl SidecarWorker {
         }
     }
 
+    /// Fails the partly sent recipients that would wait for their sender forever.
+    async fn check_started_recipients(
+        &self,
+        campaign: &BroadcastCampaign,
+        pool_accounts: &[String],
+        waited: &HashMap<i64, i64>,
+        waiting: &mut HashMap<i64, i64>,
+        now: i64,
+    ) -> Result<()> {
+        let started = self.archive.started_recipients(campaign.id)?;
+        if started.is_empty() {
+            return Ok(());
+        }
+        let mut pool = Vec::with_capacity(pool_accounts.len());
+        for account_id in pool_accounts {
+            let connected = match self.account_manager.get_account(Some(account_id)).await {
+                Ok(engine) => engine.is_connected().await,
+                Err(_) => false,
+            };
+            pool.push(PoolSender {
+                account_id: account_id.clone(),
+                available: connected
+                    && self.archive.get_account_consecutive_errors(account_id)?
+                        < CIRCUIT_BREAKER_ERRORS,
+            });
+        }
+        fail_stranded(
+            &self.archive,
+            campaign,
+            started,
+            &pool,
+            waited,
+            waiting,
+            now,
+        )
+    }
+
     async fn run_account_worker(
         archive: Archive,
         account_manager: Arc<AccountManager>,
         notify_wake: Arc<tokio::sync::Notify>,
-        active_workers: Arc<tokio::sync::Mutex<std::collections::HashSet<(i64, String)>>>,
         active_campaign: Arc<RwLock<Option<i64>>>,
         cancel_token: tokio_util::sync::CancellationToken,
         campaign_id: i64,
@@ -876,7 +939,7 @@ impl SidecarWorker {
             let consecutive_errors = archive
                 .get_account_consecutive_errors(&account_id)
                 .unwrap_or(0);
-            if consecutive_errors >= 3 {
+            if consecutive_errors >= CIRCUIT_BREAKER_ERRORS {
                 warn!(
                     "Account '{}' tripped circuit breaker ({} consecutive errors); quarantining for 10 mins",
                     account_id, consecutive_errors
@@ -1016,109 +1079,28 @@ impl SidecarWorker {
                 typing_ms
             );
 
-            let _ = engine.send_composing(&target_jid).await;
+            // A stalled connection must not hold the worker past its lease.
+            let _ = timeout(PRESENCE_TIMEOUT, engine.send_composing(&target_jid)).await;
             tokio::time::sleep(Duration::from_millis(typing_ms)).await;
-            let _ = engine.send_paused(&target_jid).await;
-            // Dispatch message (media or text)
-            let send_now = now_secs();
-            let attachments =
-                crate::archive::parse_campaign_attachments(campaign.attachment_path.as_deref());
-            let send_result = if !attachments.is_empty() {
-                let mut last_msg_id = String::new();
-                let mut send_err = None;
-
-                for (idx, att) in attachments.iter().enumerate() {
-                    if idx > 0 {
-                        tokio::time::sleep(tokio::time::Duration::from_millis(1500)).await;
-                    }
-                    let path = Path::new(&att.file_path);
-                    if path.exists() {
-                        if let Ok(data) = std::fs::read(path) {
-                            let thumbnail = att
-                                .thumbnail_path
-                                .as_ref()
-                                .and_then(|tp| std::fs::read(tp).ok());
-                            let caption = if idx == 0 && !rendered_text.trim().is_empty() {
-                                Some(rendered_text.as_str())
-                            } else {
-                                None
-                            };
-
-                            let as_document = att.send_as.as_deref() == Some("document");
-                            info!(
-                                "Campaign #{}: [Account '{}'] Dispatching attachment #{}/{} ('{}', {} bytes, mime: '{}') to {}",
-                                campaign_id,
-                                account_id,
-                                idx + 1,
-                                attachments.len(),
-                                att.file_name,
-                                data.len(),
-                                att.mime_type,
-                                target_jid
-                            );
-                            match engine
-                                .send_media(
-                                    &target_jid,
-                                    data,
-                                    &att.file_name,
-                                    &att.mime_type,
-                                    caption,
-                                    thumbnail,
-                                    as_document,
-                                )
-                                .await
-                            {
-                                Ok(msg_id) => {
-                                    info!(
-                                        "Campaign #{}: Attachment #{}/{} sent successfully (msg_id: {})",
-                                        campaign_id,
-                                        idx + 1,
-                                        attachments.len(),
-                                        msg_id
-                                    );
-                                    last_msg_id = msg_id;
-                                }
-                                Err(e) => {
-                                    error!(
-                                        "Campaign #{}: Failed to send attachment #{}/{} ('{}'): {}",
-                                        campaign_id,
-                                        idx + 1,
-                                        attachments.len(),
-                                        att.file_name,
-                                        e
-                                    );
-                                    send_err = Some(e);
-                                    break;
-                                }
-                            }
-                        }
-                    } else {
-                        warn!("Attachment file does not exist on disk: {:?}", path);
-                    }
-                }
-
-                if let Some(err) = send_err {
-                    Err(err)
-                } else if !last_msg_id.is_empty() {
-                    Ok(last_msg_id)
-                } else {
-                    engine
-                        .send_text_with_id(
-                            &target_jid,
-                            &rendered_text,
-                            recipient.outbound_stanza_id.as_deref(),
-                        )
-                        .await
-                }
-            } else {
-                engine
-                    .send_text_with_id(
-                        &target_jid,
-                        &rendered_text,
-                        recipient.outbound_stanza_id.as_deref(),
-                    )
-                    .await
+            let _ = timeout(PRESENCE_TIMEOUT, engine.send_paused(&target_jid)).await;
+            let send_result = deliver(
+                &*engine,
+                &archive,
+                &account_id,
+                &recipient,
+                &target_jid,
+                &rendered_text,
+                campaign.attachment_path.as_deref(),
+            )
+            .await;
+            let Some(send_result) = send_result.transpose() else {
+                info!(
+                    "Campaign #{}: [Account '{}'] Stopped sending to recipient #{}: it was cancelled or queued again",
+                    campaign_id, account_id, recipient.id
+                );
+                continue;
             };
+            let send_now = now_secs();
 
             match send_result {
                 Ok(msg_id) => {
@@ -1247,8 +1229,6 @@ impl SidecarWorker {
             }
         }
 
-        let mut workers = active_workers.lock().await;
-        workers.remove(&(campaign_id, account_id.clone()));
         info!(
             "Parallel worker for account '{}' on campaign #{} finished",
             account_id, campaign_id

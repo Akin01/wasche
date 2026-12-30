@@ -21,13 +21,13 @@ This document establishes the **production durability engineering specifications
 
 | Failure Mode | Root Cause | System Impact | Technical Mitigation |
 | :--- | :--- | :--- | :--- |
-| **Zombie Task Deadlock** | Async task stall or panic while recipient is `'typing'` | Campaign hangs at 99% in `'running'` status forever | **In-Flight Lease Heartbeat Sweep** (Auto-requeue if elapsed $> 120\text{ s}$) |
+| **Zombie Task Deadlock** | Async task stall or panic while recipient is `'typing'` | Campaign hangs at 99% in `'running'` status forever | **In-Flight Lease Heartbeat Sweep** (the worker renews its lease while it sends; auto-requeue $120\text{ s}$ after the last renewal) |
 | **Network-Boundary Duplicate** | Socket drop after WhatsApp accept but before TCP ACK | Recipient receives duplicate message | **Pre-Persisted Stanza ID** (Reuse exact stanza ID on retry) |
 | **Account Burn / Flagging** | No macro 24h ceiling; micro-jitter only | Server-side ML ban (`403` / `E::LoggedOut`) | **Rolling 24h Quota & 3-Strike Error Circuit Breaker** |
 | **Storage Bloat / Degradation** | Unbounded `-wal` growth under continuous logging | Slow cold starts, high memory, corruption risk | **Periodic Passive WAL Checkpoint & Online VACUUM INTO Snapshots** |
 | **Abrupt Socket Teardown** | SIGINT/SIGTERM drops Tokio runtime immediately | In-flight typing left on; uncommitted SQLite pages | **Cooperative CancellationToken Shutdown Handshake** |
-| **Partial Multi-Attachment Failure** | Network drops on file #2 of a multi-media batch | Contact receives half-payload, reported falsely as sent | **Fail-Fast Batch Rollback** (Halts batch, aborts `'sent'`, triggers retry) |
-| **Attachment Stanza Deduplication** | Same stanza ID reused across files in a multi-send | WhatsApp drops files #1..N as network replays | **Isolated Message ID Allocation** (`outbound_stanza_id` for #0, unique IDs for #1..N) |
+| **Partial Multi-Attachment Failure** | Network drops on file #2 of a multi-media batch | Contact receives half-payload, reported falsely as sent | **Resume per Part** (halts the batch, and the next attempt sends only the files not sent yet; see 3.4) |
+| **Attachment Stanza Deduplication** | Same stanza ID reused across files in a multi-send | WhatsApp drops files #1..N as network replays | **Isolated Message ID Allocation** (each file has its own ID, stored before it is sent and reused when it is sent again; `outbound_stanza_id` is the ID of a text without files) |
 | **Transient Reconnect State Race** | Socket keepalive blip wipes in-memory status | UI falsely reports no devices connected (red dot); phone number drops | **Storage Identity Fallback & Dynamic Self-Healing** (Read `session.db` device identity; `client.pn()` sync) |
 | **Multi-Sender Parallel Typing Race** | Multiple workers concurrently claim queue items on same SIM | WhatsApp flags line for superhuman concurrent typing | **Account-Level Typing Mutual Exclusion** (`claimed_by` column; atomic lock per sending SIM) |
 | **Circuit Breaker Stall on Operator Action** | Account quarantined after 3 fails; operator fixes connection but worker sleeps | Campaign remains stuck in backoff delay | **Operator Action Auto-Reset & Wake Notification** (`notify_wake` wakes workers, resets breaker counters) |
@@ -41,11 +41,15 @@ Under the [[WhatsApp MCP Server & Scheduler Sidecar#13-parallel-multi-worker-pip
 - If an unhandled network stall or worker task drop occurs while the process remains running, the recipient remains in `'typing'` state indefinitely.
 - Because `has_pending_recipients()` evaluates `status IN ('queued', 'typing')`, the campaign assumes work is still in flight and never marks the execution run as completed.
 
+The worker renews `claimed_at` before each part of the message and every 30 s while a part is being sent, so a long upload keeps its recipient. A send that stalls is given up as `timed out` after 120 s plus the time its file takes at 16 KiB/s, and is retried like any other timeout. A worker that crashed is started again; its recipient returns to the queue when the lease expires.
+
+A worker that lost its recipient (campaign aborted or re-run, lease expired) sends no further part.
+
 ### 2.2 Lease Sweep Architecture
 
 ```mermaid
 flowchart TD
-    subgraph SchedulerLoop["Sidecar Ticker (Every 30s)"]
+    subgraph SchedulerLoop["Sidecar Ticker (Every 2s)"]
         Tick["Ticker Interval Tick"]
         QueryStale["Query Recipients:\nstatus = 'typing' AND (now - claimed_at) > 120s"]
         HasStale{"Stale Leases Found?"}
@@ -132,7 +136,27 @@ sequenceDiagram
    WHERE id = ?3;
    ```
 3. **Dispatch Handler**:
-   If `recipient.outbound_stanza_id` is populated, pass it directly to `SendOptions::with_message_id()` rather than generating a fresh ID.
+   A message without files is sent with `outbound_stanza_id` as its message ID. Files have their own IDs (3.4).
+
+### 3.4 Partly Sent Messages
+A message with several files is several WhatsApp messages. `broadcast_message_parts` (`src/archive/message_parts.rs`) records each one, so `src/delivery.rs` continues a partly sent message instead of starting over:
+
+- **Before a part is sent**, its message ID and the sending account are stored. **Once it is sent**, `sent_at` is set. "Sent" means handed to WhatsApp's servers, not delivered to the phone.
+- **The next attempt** skips the sent parts. A part without `sent_at` may have arrived, so it is sent again with the same ID. A part that certainly never left (failed upload, no connection) is forgotten.
+- **Files are named by their content** (SHA-256), so attachments can be renamed, reordered, added or removed between attempts. An edited file is a new file.
+- **The text** goes with the first file sent. If that file may have arrived, the text stays on it; if the file was removed from the campaign meanwhile, the text goes with the next file, or alone.
+- **Parts belong to a delivery**, named by `outbound_stanza_id`. Clearing that column starts the message over, also when an older version of Wasche clears it.
+
+| Action | Progress |
+| :--- | :--- |
+| Automatic retry, daemon start, expired lease | Kept |
+| Retry failed, Resend aborted, Send to new | Kept |
+| Resend one recipient | Kept if it failed or was aborted; cleared if the message was sent |
+| Re-run all | Cleared |
+| Duplicate campaign | Not copied |
+| Delete recipient or campaign | Deleted with it |
+
+**Several senders**: WhatsApp drops a repeated ID only from the same account, and a message from two numbers is confusing. So only the account that started a message continues it. The recipient fails, with the reason, when that account is no longer a sender of the campaign, or has been offline or stopped by the circuit breaker for 10 minutes while another sender was available. An account resting at its 24 h limit is waited for. Retry the recipient once the account is back, or remove it and add it again to send the whole message from another sender.
 
 ---
 
