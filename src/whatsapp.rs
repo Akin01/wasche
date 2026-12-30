@@ -832,7 +832,7 @@ impl WhatsAppEngine {
         let req = whatsapp_rust::SendRequest::new(&jid, message).with_options(options);
         if let Err(e) = client.send(req).await {
             self.drop_outgoing_row(sent_row.as_ref(), stored);
-            return Err(anyhow!("Send failed: {}", e));
+            return Err(anyhow!("Send failed: {}", error_with_causes(&e)));
         }
 
         Ok(message_id.into_string())
@@ -932,7 +932,7 @@ impl WhatsAppEngine {
         let req = whatsapp_rust::SendRequest::new(&jid, message).with_options(options);
         if let Err(e) = client.send(req).await {
             self.drop_outgoing_row(sent_row.as_ref(), stored);
-            return Err(anyhow!("Send media failed: {}", e));
+            return Err(anyhow!("Send media failed: {}", error_with_causes(&e)));
         }
 
         Ok(message_id.into_string())
@@ -3205,6 +3205,21 @@ fn parse_group_jid(raw: &str) -> Result<Jid> {
     Ok(jid)
 }
 
+/// `error` followed by the causes its own message leaves out. This is one text, not anyhow
+/// context, because campaigns decide on a retry from `to_string()`, which drops context.
+pub(crate) fn error_with_causes(error: &(dyn std::error::Error + 'static)) -> String {
+    let mut text = error.to_string();
+    for cause in std::iter::successors(error.source(), |cause| cause.source()) {
+        let cause = cause.to_string();
+        // Most library errors already print their cause.
+        if !text.contains(&cause) {
+            text.push_str(": ");
+            text.push_str(&cause);
+        }
+    }
+    text
+}
+
 /// A group or personal chat JID.
 fn parse_chat_jid(raw: &str) -> Result<Jid> {
     let raw = raw.trim();
@@ -3356,6 +3371,24 @@ mod tests {
 
     fn self_jids() -> Vec<String> {
         vec![SELF_PN.to_string(), SELF_LID.to_string()]
+    }
+
+    #[test]
+    fn send_errors_name_each_cause_once() {
+        use whatsapp_rust::wacore::store::error::StoreError;
+        use whatsapp_rust::{ClientError, IqError, SendError};
+
+        let hidden = SendError::from(StoreError::Database("disk is full".into()));
+        assert_eq!(
+            error_with_causes(&hidden),
+            "database operation error: disk is full"
+        );
+
+        let printed = SendError::from(ClientError::Iq(IqError::NotConnected));
+        assert_eq!(
+            error_with_causes(&printed),
+            "IQ request failed: client is not connected"
+        );
     }
 
     fn engine(dir: &Path) -> (Arc<WhatsAppEngine>, Archive) {

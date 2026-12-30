@@ -211,7 +211,7 @@ Wasche implements a dual-tier failure mitigation strategy protecting anti-ban he
 | Error Classification | Error Examples | Handling Strategy |
 | :--- | :--- | :--- |
 | **Transport / Socket** | `client is not connected`, `NotConnected`, TLS reset | Postponed in `queued` status; engine triggers `reconnect_immediately()`; 0 retries consumed. |
-| **Transient Protocol** | `timeout`, `IQ timeout`, `rate limit`, `server overload` | **Automated Backoff Retry**: Rescheduled with progressive delay; increments `retry_count`. |
+| **Transient Protocol** | `timeout`, `IQ timeout`, `rate limit`, `server overload`, connection lost before the message was sent (`the connection bound to this operation has retired`) | **Automated Backoff Retry**: Rescheduled with progressive delay; increments `retry_count`. |
 | **Permanent Protocol** | Invalid JID format, phone not on WhatsApp, recipient blocked | **Permanent Failure**: Immediately marked `failed`, logged with exact reason; skips retries. |
 
 ### 7.2 Automated Per-Recipient Exponential Backoff
