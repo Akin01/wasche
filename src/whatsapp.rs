@@ -308,6 +308,20 @@ impl WhatsAppEngine {
         *self.status.write().await = ConnectionStatus::Failed { error };
     }
 
+    /// Why the engine was not started; `None` for one that was.
+    pub async fn failure(&self) -> Option<String> {
+        match &*self.status.read().await {
+            ConnectionStatus::Failed { error } => Some(error.clone()),
+            _ => None,
+        }
+    }
+
+    /// Forgets the pairing QR code, in memory and in `qr.html`.
+    async fn clear_qr(&self) {
+        *self.qr_info.write().await = None;
+        let _ = std::fs::remove_file(self.session_db_path.with_file_name("qr.html"));
+    }
+
     pub async fn shutdown(&self) {
         self.stopped.cancel();
         let mut bot_handle = self.bot_handle.lock().await;
@@ -323,7 +337,7 @@ impl WhatsAppEngine {
 
         *self.client.write().await = None;
         *self.status.write().await = ConnectionStatus::Disconnected;
-        *self.qr_info.write().await = None;
+        self.clear_qr().await;
 
         if let Some(r) = release {
             let _ = tokio::time::timeout(tokio::time::Duration::from_millis(1500), r.wait()).await;
@@ -450,12 +464,12 @@ impl WhatsAppEngine {
                 info!("WhatsApp pairing QR code received (saved to qr.html)");
             }
             E::PairSuccess(pair) => {
-                *self.qr_info.write().await = None;
+                self.clear_qr().await;
                 *self.status.write().await = ConnectionStatus::Connecting;
                 info!("WhatsApp successfully paired with device id: {}", pair.id);
             }
             E::PairingQrCodesExhausted(exhausted) => {
-                *self.qr_info.write().await = None;
+                self.clear_qr().await;
                 warn!(
                     "WhatsApp pairing QR codes exhausted (disconnected: {})",
                     exhausted.disconnected
@@ -469,7 +483,7 @@ impl WhatsAppEngine {
                 }
             }
             E::Connected(_) => {
-                *self.qr_info.write().await = None;
+                self.clear_qr().await;
                 let client_guard = self.client.read().await;
                 let (phone, name) = if let Some(client) = client_guard.as_ref() {
                     let pn = client.pn().map(|jid| jid.user.to_string());
@@ -782,33 +796,9 @@ impl WhatsAppEngine {
         ))
     }
 
+    /// The QR code that can be scanned now.
     pub async fn get_qr_info(&self) -> Option<QrInfo> {
-        let in_memory = self.qr_info.read().await.clone();
-        if in_memory.is_some() {
-            return in_memory;
-        }
-
-        if let Some(parent) = self.session_db_path.parent() {
-            let html_path = parent.join("qr.html");
-            if html_path.exists() {
-                if let Ok(html) = std::fs::read_to_string(&html_path) {
-                    if let Some(start) = html.find("<svg") {
-                        if let Some(end) = html.find("</svg>") {
-                            let svg = html[start..=end + 5].to_string();
-                            let info = QrInfo {
-                                raw_code: String::new(),
-                                deep_link: String::new(),
-                                ascii_qr: String::new(),
-                                svg_qr: svg,
-                                html_path: Some(html_path.to_string_lossy().to_string()),
-                            };
-                            return Some(info);
-                        }
-                    }
-                }
-            }
-        }
-        None
+        self.qr_info.read().await.clone()
     }
 
     pub fn archive(&self) -> &Archive {
@@ -3312,9 +3302,21 @@ fn resolve_target_jid(target: &str) -> Result<Jid> {
     }
 }
 
-/// The phone number a session database is linked to: `None` when there is no database or it
-/// was never linked, an error when it can't be read.
+/// The phone number of a device JID (`<number>:<device>@s.whatsapp.net`).
+pub fn device_phone(device: &str) -> &str {
+    let end = device.find([':', '@']).unwrap_or(device.len());
+    &device[..end]
+}
+
+/// The phone number a session database is linked to, see [`linked_device`].
 pub fn linked_phone(session_db: &Path) -> rusqlite::Result<Option<String>> {
+    Ok(linked_device(session_db)?.map(|device| device_phone(&device).to_string()))
+}
+
+/// The JID of the linked device whose login a session database holds. It tells logins apart: a
+/// number that is linked twice has two, and a copied session has the same one. `None` when
+/// there is no database or it was never linked, an error when it can't be read.
+pub fn linked_device(session_db: &Path) -> rusqlite::Result<Option<String>> {
     if !session_db.exists() {
         return Ok(None);
     }
@@ -3331,17 +3333,12 @@ pub fn linked_phone(session_db: &Path) -> rusqlite::Result<Option<String>> {
     if !set_up {
         return Ok(None);
     }
-    let pn: Option<String> = conn
-        .query_row(
-            "SELECT pn FROM device WHERE trim(pn) != '' ORDER BY id ASC LIMIT 1",
-            [],
-            |row| row.get(0),
-        )
-        .optional()?;
-    Ok(pn.map(|pn| {
-        let end = pn.find([':', '@']).unwrap_or(pn.len());
-        pn[..end].to_string()
-    }))
+    conn.query_row(
+        "SELECT trim(pn) FROM device WHERE trim(pn) != '' ORDER BY id ASC LIMIT 1",
+        [],
+        |row| row.get(0),
+    )
+    .optional()
 }
 
 fn read_device_identity(path: &Path) -> (Option<String>, Option<String>) {
@@ -3451,6 +3448,41 @@ mod tests {
             error_with_causes(&printed),
             "IQ request failed: client is not connected"
         );
+    }
+
+    #[tokio::test]
+    async fn a_pairing_code_is_gone_once_the_number_is_linked() {
+        let dir = tempfile::tempdir().unwrap();
+        let (engine, _archive) = engine(dir.path());
+        let code = wa_events::PairingQrCode::builder()
+            .code("2@code".to_string())
+            .timeout(std::time::Duration::from_secs(20))
+            .build();
+        let event = wa_events::Event::PairingQrCode(code);
+        engine.handle_protocol_event(Arc::new(event)).await;
+        let shown = engine.get_qr_info().await.unwrap();
+        let html = PathBuf::from(shown.html_path.unwrap());
+        assert!(html.exists());
+
+        let paired = wa_events::PairSuccess::builder()
+            .id(Jid::from_str("12025550101:7@s.whatsapp.net").unwrap())
+            .lid(Jid::from_str("100000000000101:7@lid").unwrap())
+            .business_name(String::new())
+            .platform("android".to_string())
+            .build();
+        let event = wa_events::Event::PairSuccess(paired);
+        engine.handle_protocol_event(Arc::new(event)).await;
+        assert!(engine.get_qr_info().await.is_none());
+        assert!(!html.exists());
+    }
+
+    /// Older versions left the code of the last linking in the account's folder.
+    #[tokio::test]
+    async fn a_code_from_an_earlier_run_is_not_shown() {
+        let dir = tempfile::tempdir().unwrap();
+        let (engine, _archive) = engine(dir.path());
+        std::fs::write(dir.path().join("qr.html"), "<svg></svg>").unwrap();
+        assert!(engine.get_qr_info().await.is_none());
     }
 
     fn engine(dir: &Path) -> (Arc<WhatsAppEngine>, Archive) {

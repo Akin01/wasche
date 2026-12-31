@@ -92,7 +92,8 @@ Wasche supports running multiple WhatsApp phone numbers concurrently within a si
    - Each account maintains an isolated Signal/Noise session store:
      `data/accounts/<account_id>/session.db`
    - Preserves independent identity keys, prekeys, and multi-device pairings.
-   - The folder follows the account's ID. At startup, folders that belong to no account are deleted unless they hold a login: that one goes back to the account without a session it fits (see `settle_unmanaged_folders` in `src/account.rs`), or stays.
+   - The folder follows the account's ID. At startup, folders that belong to no account are deleted unless they hold a login: that one goes back to the account without a session it fits (see `login_of` in `src/account.rs`), or stays. Until an account has the login that may be its own back, it is `Failed` with the reason instead of starting on a new session; resetting its pairing links it anew and leaves the folder alone. A login that may be more than one account's stays where it is until its folder is renamed to `accounts/<account_id>`, stored messages tell whose it is, or it is added as an account of its own.
+   - One login runs once: a copy of a login that another account uses (the same linked device, not just the same number) is not started, and can't be added.
    - Account IDs that differ only in case are refused, because they are one folder on Windows and macOS.
 2. **Daemon and MCP Bridge Processes**:
    - **Daemon (`wasche daemon`)**: Binds TCP port `3030` before opening any session (the port is the single-instance lock; there is no fallback port, and a second daemon exits), then starts the HTTP REST API, runs the scheduler sidecar, and maintains persistent WebSocket connections. It runs until `wasche stop` (`POST /api/daemon/shutdown`) or Ctrl+C.

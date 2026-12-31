@@ -363,8 +363,10 @@ impl WebDashboard {
                     .await
                 {
                     Ok(engine) => {
+                        // A new account has no number yet: this one took up a kept login.
+                        let (kept_phone, _) = engine.read_stored_identity();
                         let mut pairing_code = None;
-                        if let Some(p) = phone {
+                        if let Some(p) = phone.filter(|_| kept_phone.is_none()) {
                             let digits: String = p.chars().filter(|c| c.is_ascii_digit()).collect();
                             if !digits.is_empty() {
                                 match engine.pair_with_phone(&digits).await {
@@ -384,7 +386,9 @@ impl WebDashboard {
                         let res_json = serde_json::json!({
                             "success": true,
                             "account_id": id,
-                            "pairing_code": pairing_code
+                            "pairing_code": pairing_code,
+                            "reused_login": kept_phone.is_some(),
+                            "phone_number": kept_phone
                         });
                         (
                             "200 OK",
@@ -540,6 +544,8 @@ impl WebDashboard {
                     };
                     let res = serde_json::json!({
                         "status": status_str,
+                        "phone_number": engine.read_stored_identity().0,
+                        "error": engine.failure().await,
                         "raw_code": qr_opt.as_ref().map(|q| &q.raw_code),
                         "deep_link": qr_opt.as_ref().map(|q| &q.deep_link),
                         "ascii_qr": qr_opt.as_ref().map(|q| &q.ascii_qr),
@@ -3848,6 +3854,34 @@ mod tests {
         let mut accounts = archive.get_managed_accounts().unwrap();
         accounts.sort();
         assert_eq!(accounts, ["office", "sales"]);
+    }
+
+    #[tokio::test]
+    async fn adding_an_account_tells_a_reused_login_from_a_new_one() {
+        let (web, _archive, dir) = dashboard().await;
+        let folder = dir.path().join("accounts/kept");
+        std::fs::create_dir_all(&folder).unwrap();
+        rusqlite::Connection::open(folder.join("session.db"))
+            .unwrap()
+            .execute_batch(
+                "CREATE TABLE device (id INTEGER PRIMARY KEY, pn TEXT, push_name TEXT);
+                 INSERT INTO device (pn) VALUES ('12025550101:7@s.whatsapp.net');",
+            )
+            .unwrap();
+
+        for (id, phone) in [("kept", json!("12025550101")), ("new", Value::Null)] {
+            let body = json!({ "account_id": id });
+            let (status, added) = call(&web, "POST", "/api/accounts/add", Some(body)).await;
+            assert_eq!(status, "200 OK");
+            assert_eq!(added["success"], true);
+            assert_eq!(added["account_id"], id);
+            assert_eq!(added["reused_login"], !phone.is_null());
+            assert_eq!(added["phone_number"], phone);
+            // The QR window shows no code while a number is linked.
+            let (_, qr) = call(&web, "GET", &format!("/api/accounts/{id}/qr"), None).await;
+            assert_eq!(qr["phone_number"], phone);
+            assert_eq!(qr["error"], Value::Null);
+        }
     }
 
     /// Routes a request in-process, exactly as the TCP loop does.

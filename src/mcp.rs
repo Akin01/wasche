@@ -990,6 +990,19 @@ pub struct EditMessageParams {
     pub text: String,
 }
 
+/// What `whatsapp_add_account` answers; `kept_phone` is the number of a login that was kept in
+/// the account's folder and is used again.
+fn account_added(account_id: &str, kept_phone: Option<&str>) -> String {
+    match kept_phone {
+        Some(phone) => format!(
+            "Account '{account_id}' registered successfully. It uses the login that was kept in the folder accounts/{account_id}, linked to +{phone}, and connects without a QR or pairing code. To link another number, call 'whatsapp_reset_account_pairing' first."
+        ),
+        None => format!(
+            "Account '{account_id}' registered successfully. You can now call 'whatsapp_get_qr_code' or 'whatsapp_pair_with_phone' for account '{account_id}'."
+        ),
+    }
+}
+
 #[tool_router(server_handler)]
 impl WascheMcpServer {
     #[tool(
@@ -1016,21 +1029,23 @@ impl WascheMcpServer {
                 "account_id": params.account_id,
                 "link_history_days": params.link_history_days,
             });
-            let _ = self.bridge_post_json("/api/accounts/add", &body)?;
-            return Ok(format!(
-                "Account '{}' registered successfully. You can now call 'whatsapp_get_qr_code' or 'whatsapp_pair_with_phone' for account '{}'.",
-                params.account_id, params.account_id
+            let answer = self.bridge_post_json("/api/accounts/add", &body)?;
+            let answer: serde_json::Value =
+                serde_json::from_str(&answer).map_err(|e| e.to_string())?;
+            return Ok(account_added(
+                &params.account_id,
+                answer["phone_number"].as_str(),
             ));
         }
         let account_manager = self.account_manager.as_ref().unwrap();
-        account_manager
+        let engine = account_manager
             .add_account(&params.account_id, params.link_history_days)
             .await
             .map_err(|e| e.to_string())?;
 
-        Ok(format!(
-            "Account '{}' registered successfully. You can now call 'whatsapp_get_qr_code' or 'whatsapp_pair_with_phone' for account '{}'.",
-            params.account_id, params.account_id
+        Ok(account_added(
+            &params.account_id,
+            engine.read_stored_identity().0.as_deref(),
         ))
     }
 
@@ -1179,6 +1194,12 @@ impl WascheMcpServer {
                 let status = engine.get_status().await;
                 if matches!(status, ConnectionStatus::Connected { .. }) {
                     Ok("WhatsApp is already connected and authenticated on this account. No QR code needed.".to_string())
+                } else if let Some(error) = engine.failure().await {
+                    Ok(format!("No QR code: the account is not started. {error}"))
+                } else if let (Some(phone), _) = engine.read_stored_identity() {
+                    Ok(format!(
+                        "No QR code: this account is linked to +{phone} but offline, and connects again by itself. If the number was unlinked on the phone, call 'whatsapp_reset_account_pairing' to link it again."
+                    ))
                 } else {
                     Ok(format!(
                         "No active QR code available yet. Current status: {:?}",
