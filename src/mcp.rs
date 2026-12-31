@@ -1252,21 +1252,14 @@ impl WascheMcpServer {
                 }
                 if let Some(ref path_str) = params.attachment_path {
                     let p = std::path::Path::new(path_str);
-                    if !p.exists() {
-                        return Err(format!("Attachment file not found at path: '{}'", path_str));
-                    }
-                    let data =
-                        std::fs::read(p).map_err(|e| format!("Failed to read file: {}", e))?;
+                    let data = read_source_file(p, "Attachment file")?;
                     let file_name = p.file_name().and_then(|n| n.to_str()).unwrap_or("file");
-                    let mime_type = detect_mime_type(p);
-                    use base64::Engine;
-                    let b64 = base64::engine::general_purpose::STANDARD.encode(&data);
-                    let att = serde_json::json!({
-                        "file_name": file_name,
-                        "mime_type": mime_type,
-                        "data": b64,
-                        "send_as": params.send_as.as_deref().unwrap_or("media")
-                    });
+                    let att = bridge_attachment(
+                        file_name,
+                        detect_mime_type(p),
+                        &data,
+                        params.send_as.as_deref().unwrap_or("media"),
+                    );
                     body_map.insert("attachment".to_string(), att);
                 }
                 return self
@@ -1291,10 +1284,7 @@ impl WascheMcpServer {
 
         if let Some(ref path_str) = params.attachment_path {
             let p = std::path::Path::new(path_str);
-            if !p.exists() {
-                return Err(format!("Attachment file not found at path: '{}'", path_str));
-            }
-            let data = std::fs::read(p).map_err(|e| format!("Failed to read file: {}", e))?;
+            let data = read_source_file(p, "Attachment file")?;
             let file_name = p.file_name().and_then(|n| n.to_str()).unwrap_or("file");
             let mime_type = detect_mime_type(p);
 
@@ -1352,17 +1342,8 @@ impl WascheMcpServer {
     ) -> Result<String, String> {
         if self.bridge_port.is_some() {
             let p = std::path::Path::new(&params.file_path);
-            if !p.exists() {
-                return Err(format!(
-                    "Media file not found at path: '{}'",
-                    params.file_path
-                ));
-            }
-            let data = std::fs::read(p).map_err(|e| format!("Failed to read file: {}", e))?;
+            let data = read_source_file(p, "Media file")?;
             let file_name = p.file_name().and_then(|n| n.to_str()).unwrap_or("media");
-            let mime_type = detect_mime_type(p);
-            use base64::Engine;
-            let b64 = base64::engine::general_purpose::STANDARD.encode(&data);
             let mut body_map = serde_json::Map::new();
             body_map.insert(
                 "recipient".to_string(),
@@ -1377,12 +1358,7 @@ impl WascheMcpServer {
                     serde_json::Value::String(a.clone()),
                 );
             }
-            let att = serde_json::json!({
-                "file_name": file_name,
-                "mime_type": mime_type,
-                "data": b64,
-                "send_as": "media"
-            });
+            let att = bridge_attachment(file_name, detect_mime_type(p), &data, "media");
             body_map.insert("attachment".to_string(), att);
             return self
                 .bridge_post_json("/api/messages/send", &serde_json::Value::Object(body_map));
@@ -1405,13 +1381,7 @@ impl WascheMcpServer {
         };
 
         let p = std::path::Path::new(&params.file_path);
-        if !p.exists() {
-            return Err(format!(
-                "Media file not found at path: '{}'",
-                params.file_path
-            ));
-        }
-        let data = std::fs::read(p).map_err(|e| format!("Failed to read file: {}", e))?;
+        let data = read_source_file(p, "Media file")?;
         let file_name = p.file_name().and_then(|n| n.to_str()).unwrap_or("media");
         let mime_type = detect_mime_type(p);
 
@@ -1443,18 +1413,9 @@ impl WascheMcpServer {
     ) -> Result<String, String> {
         if self.bridge_port.is_some() {
             let p = std::path::Path::new(&params.file_path);
-            if !p.exists() {
-                return Err(format!(
-                    "Document file not found at path: '{}'",
-                    params.file_path
-                ));
-            }
-            let data = std::fs::read(p).map_err(|e| format!("Failed to read file: {}", e))?;
+            let data = read_source_file(p, "Document file")?;
             let default_name = p.file_name().and_then(|n| n.to_str()).unwrap_or("document");
             let file_name = params.file_name.as_deref().unwrap_or(default_name);
-            let mime_type = detect_mime_type(p);
-            use base64::Engine;
-            let b64 = base64::engine::general_purpose::STANDARD.encode(&data);
             let mut body_map = serde_json::Map::new();
             body_map.insert(
                 "recipient".to_string(),
@@ -1469,12 +1430,7 @@ impl WascheMcpServer {
                     serde_json::Value::String(a.clone()),
                 );
             }
-            let att = serde_json::json!({
-                "file_name": file_name,
-                "mime_type": mime_type,
-                "data": b64,
-                "send_as": "document"
-            });
+            let att = bridge_attachment(file_name, detect_mime_type(p), &data, "document");
             body_map.insert("attachment".to_string(), att);
             return self
                 .bridge_post_json("/api/messages/send", &serde_json::Value::Object(body_map));
@@ -1497,13 +1453,7 @@ impl WascheMcpServer {
         };
 
         let p = std::path::Path::new(&params.file_path);
-        if !p.exists() {
-            return Err(format!(
-                "Document file not found at path: '{}'",
-                params.file_path
-            ));
-        }
-        let data = std::fs::read(p).map_err(|e| format!("Failed to read file: {}", e))?;
+        let data = read_source_file(p, "Document file")?;
         let default_name = p.file_name().and_then(|n| n.to_str()).unwrap_or("document");
         let file_name = params.file_name.as_deref().unwrap_or(default_name);
         let mime_type = detect_mime_type(p);
@@ -1710,6 +1660,9 @@ impl WascheMcpServer {
                     .unwrap_or("attachment")
                     .to_string();
                 let file_size = std::fs::metadata(p).map(|m| m.len()).unwrap_or(0);
+                if file_size == 0 {
+                    return Err(format!("Attachment file is empty: '{}'", path_str));
+                }
                 let mime_type = detect_mime_type(p).to_string();
                 let send_as = params.send_as.clone().or_else(|| {
                     if mime_type.starts_with("image/") || mime_type.starts_with("video/") {
@@ -2168,22 +2121,23 @@ impl WascheMcpServer {
         Parameters(params): Parameters<AttachCampaignMediaParams>,
     ) -> Result<String, String> {
         let p = std::path::Path::new(&params.file_path);
-        if !p.exists() {
-            return Err(format!("File not found at path: '{}'", params.file_path));
-        }
-        let data = std::fs::read(p).map_err(|e| format!("Failed to read file: {}", e))?;
+        let data = read_source_file(p, "File")?;
         let file_name = p.file_name().and_then(|n| n.to_str()).unwrap_or("file");
         let mime_type = detect_mime_type(p);
 
         if self.bridge_port.is_some() {
-            use base64::Engine;
-            let b64 = base64::engine::general_purpose::STANDARD.encode(&data);
-            let body = serde_json::json!({
-                "file_name": file_name,
-                "mime_type": mime_type,
-                "data": b64,
-                "send_as": params.send_as.as_deref().unwrap_or(if mime_type.starts_with("image/") || mime_type.starts_with("video/") { "media" } else { "document" })
-            });
+            let default_mode = if mime_type.starts_with("image/") || mime_type.starts_with("video/")
+            {
+                "media"
+            } else {
+                "document"
+            };
+            let body = bridge_attachment(
+                file_name,
+                mime_type,
+                &data,
+                params.send_as.as_deref().unwrap_or(default_mode),
+            );
             let _ = self.bridge_post_json(
                 &format!("/api/campaigns/{}/attachments", params.campaign_id),
                 &body,
@@ -3571,6 +3525,35 @@ fn custom_fields_to_json(value: serde_json::Value) -> String {
         serde_json::Value::String(s) => s,
         other => other.to_string(),
     }
+}
+
+/// Reads a file to send or attach. An empty file is an error: it would arrive as a 0 KB
+/// attachment. `label` starts the error message.
+fn read_source_file(path: &std::path::Path, label: &str) -> Result<Vec<u8>, String> {
+    if !path.exists() {
+        return Err(format!("{} not found at path: '{}'", label, path.display()));
+    }
+    let data = std::fs::read(path).map_err(|e| format!("Failed to read file: {}", e))?;
+    if data.is_empty() {
+        return Err(format!("{} is empty: '{}'", label, path.display()));
+    }
+    Ok(data)
+}
+
+/// A file in the shape the daemon's send and attachment routes read.
+fn bridge_attachment(
+    file_name: &str,
+    mime_type: &str,
+    data: &[u8],
+    send_as: &str,
+) -> serde_json::Value {
+    use base64::Engine;
+    serde_json::json!({
+        "file_name": file_name,
+        "mime_type": mime_type,
+        "file_data": base64::engine::general_purpose::STANDARD.encode(data),
+        "send_as": send_as,
+    })
 }
 
 fn detect_mime_type(path: &std::path::Path) -> &'static str {

@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Fixed
+- **Attachments sent by MCP tools** ([#25](https://github.com/Akin01/wasche/issues/25)): files sent with `whatsapp_send_direct`, `whatsapp_send_media` and `whatsapp_send_document`, or added to a campaign with `whatsapp_attach_campaign_media`, no longer arrive empty (0 KB) through the daemon. The daemon also reads the files that MCP servers up to 0.5.0 send, so updating the daemon is enough. A file that is missing its content, empty or not valid base64 is now refused with a `400` that names it, before anything is sent, saved or created, on direct sends, campaign attachments and new campaigns; the MCP tools refuse an empty source file. Campaign files attached through MCP before this fix are still empty: attach them again.
 - **Group sends** ([#28](https://github.com/Akin01/wasche/issues/28)): sending to a group with other members no longer fails with `400 bad-request`, a refusal WhatsApp's servers began in December. A send still fails, with `required sender-key distribution failed` and the reason, when a member's phone cannot be given the encryption key: WhatsApp refuses or limits the key requests, they time out, or the connection drops. Campaigns try a group again when the connection drops or a key request times out before the message is sent. The WhatsApp engine is now the whatsapp-rust 0.9 release instead of a pinned commit.
 
 ## [0.5.0] - 2026-12-06

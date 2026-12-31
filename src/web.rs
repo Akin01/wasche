@@ -844,48 +844,37 @@ impl WebDashboard {
                 ),
             }
         } else if method == "POST" && path == "/api/messages/send" {
-            let (recipient, message, account_id, attachments_list) = if let Some(body_start) =
-                request_str.split("\r\n\r\n").nth(1)
-            {
-                if let Ok(val) = serde_json::from_str::<serde_json::Value>(body_start) {
-                    let r = val
-                        .get("recipient")
-                        .or_else(|| val.get("jid"))
-                        .or_else(|| val.get("phone"))
-                        .or_else(|| val.get("to"))
-                        .and_then(|t| t.as_str())
-                        .map(ToString::to_string);
-                    let m = val
-                        .get("message")
-                        .or_else(|| val.get("text"))
-                        .and_then(|t| t.as_str())
-                        .map(ToString::to_string);
-                    let a = val
-                        .get("account_id")
-                        .or_else(|| val.get("account"))
-                        .and_then(|t| t.as_str())
-                        .map(ToString::to_string);
-                    let mut atts = Vec::new();
-                    if let Some(arr) = val
-                        .get("attachments")
-                        .or_else(|| val.get("files"))
-                        .and_then(|v| v.as_array())
-                    {
-                        for item in arr {
-                            atts.push(item.clone());
-                        }
-                    } else if let Some(att) = val.get("attachment").or_else(|| val.get("file")) {
-                        if !att.is_null() {
-                            atts.push(att.clone());
-                        }
+            let (recipient, message, account_id, attachments_list) =
+                if let Some(body_start) = request_str.split("\r\n\r\n").nth(1) {
+                    if let Ok(val) = serde_json::from_str::<serde_json::Value>(body_start) {
+                        let r = val
+                            .get("recipient")
+                            .or_else(|| val.get("jid"))
+                            .or_else(|| val.get("phone"))
+                            .or_else(|| val.get("to"))
+                            .and_then(|t| t.as_str())
+                            .map(ToString::to_string);
+                        let m = val
+                            .get("message")
+                            .or_else(|| val.get("text"))
+                            .and_then(|t| t.as_str())
+                            .map(ToString::to_string);
+                        let a = val
+                            .get("account_id")
+                            .or_else(|| val.get("account"))
+                            .and_then(|t| t.as_str())
+                            .map(ToString::to_string);
+                        let atts = match message_files(&val) {
+                            Ok(files) => files,
+                            Err(response) => return response,
+                        };
+                        (r, m, a, atts)
+                    } else {
+                        (None, None, None, Vec::new())
                     }
-                    (r, m, a, atts)
                 } else {
                     (None, None, None, Vec::new())
-                }
-            } else {
-                (None, None, None, Vec::new())
-            };
+                };
 
             let msg_text = message.as_deref().unwrap_or("");
             if let Some(rec) = recipient {
@@ -905,73 +894,16 @@ impl WebDashboard {
                     {
                         Ok(engine) => {
                             if !attachments_list.is_empty() {
-                                use base64::Engine;
+                                let total = attachments_list.len();
                                 let mut last_msg_id = String::new();
-                                for (idx, att_val) in attachments_list.iter().enumerate() {
+                                for (idx, file) in attachments_list.into_iter().enumerate() {
                                     if idx > 0 {
                                         tokio::time::sleep(std::time::Duration::from_millis(600))
                                             .await;
                                     }
-                                    let file_name = att_val
-                                        .get("file_name")
-                                        .or_else(|| att_val.get("fileName"))
-                                        .and_then(|v| v.as_str())
-                                        .unwrap_or("attachment");
-                                    let b64 = att_val
-                                        .get("file_data")
-                                        .or_else(|| att_val.get("fileDataB64"))
-                                        .and_then(|v| v.as_str())
-                                        .unwrap_or("");
-                                    let mime = att_val
-                                        .get("mime_type")
-                                        .or_else(|| att_val.get("mimeType"))
-                                        .and_then(|v| v.as_str())
-                                        .unwrap_or("application/octet-stream");
-                                    let send_as = att_val
-                                        .get("send_as")
-                                        .or_else(|| att_val.get("sendAs"))
-                                        .and_then(|v| v.as_str())
-                                        .unwrap_or("media");
-                                    let thumb_b64 = att_val
-                                        .get("thumbnail_data")
-                                        .or_else(|| att_val.get("thumbnailB64"))
-                                        .and_then(|v| v.as_str());
-
-                                    let clean_b64 = if let Some(pos) = b64.find(";base64,") {
-                                        &b64[pos + 8..]
-                                    } else {
-                                        b64
-                                    };
-
-                                    let data = match base64::prelude::BASE64_STANDARD
-                                        .decode(clean_b64)
-                                    {
-                                        Ok(d) => d,
-                                        Err(e) => {
-                                            return (
-                                                "400 Bad Request",
-                                                "application/json",
-                                                format!(
-                                                    r#"{{"error":"Failed to decode base64 for attachment #{}: {}"}}"#,
-                                                    idx + 1,
-                                                    e
-                                                )
-                                                .into_bytes(),
-                                            );
-                                        }
-                                    };
-
-                                    let thumbnail = thumb_b64.and_then(|tb| {
-                                        let clean_tb = if let Some(pos) = tb.find(";base64,") {
-                                            &tb[pos + 8..]
-                                        } else {
-                                            tb
-                                        };
-                                        base64::prelude::BASE64_STANDARD.decode(clean_tb).ok()
-                                    });
-                                    let as_document = send_as == "document"
-                                        || (!mime.starts_with("image/")
-                                            && !mime.starts_with("video/"));
+                                    let as_document = file.send_as.as_deref() == Some("document")
+                                        || (!file.mime_type.starts_with("image/")
+                                            && !file.mime_type.starts_with("video/"));
                                     let caption = if idx == 0 && !msg_text.trim().is_empty() {
                                         Some(msg_text)
                                     } else {
@@ -981,11 +913,11 @@ impl WebDashboard {
                                     match engine
                                         .send_media(
                                             &target_jid,
-                                            data,
-                                            file_name,
-                                            mime,
+                                            file.data,
+                                            &file.file_name,
+                                            &file.mime_type,
                                             caption,
-                                            thumbnail,
+                                            file.thumbnail,
                                             as_document,
                                         )
                                         .await
@@ -1017,7 +949,7 @@ impl WebDashboard {
                                     let res = serde_json::json!({
                                         "success": true,
                                         "message_id": last_msg_id,
-                                        "total_sent": attachments_list.len()
+                                        "total_sent": total
                                     });
                                     return (
                                         "200 OK",
@@ -1109,6 +1041,17 @@ impl WebDashboard {
                         .map(|n| n as u32)
                         .unwrap_or(45);
 
+                    let files = match val
+                        .get("files")
+                        .or_else(|| val.get("attachments"))
+                        .and_then(|v| v.as_array())
+                        .map(|arr| uploaded_files(arr, "attachment.bin"))
+                        .transpose()
+                    {
+                        Ok(files) => files,
+                        Err(response) => return response,
+                    };
+
                     let now = now_secs();
                     match self.sidecar.archive().create_campaign(
                         &account_id,
@@ -1123,12 +1066,7 @@ impl WebDashboard {
                         Ok(id) => {
                             // Process initial attachments if passed
                             let mut current_atts = Vec::new();
-                            if let Some(arr) = val
-                                .get("files")
-                                .or_else(|| val.get("attachments"))
-                                .and_then(|v| v.as_array())
-                            {
-                                use base64::Engine;
+                            if let Some(files) = files {
                                 let att_dir = self
                                     .account_manager
                                     .base_data_dir()
@@ -1136,63 +1074,9 @@ impl WebDashboard {
                                     .join(id.to_string());
                                 let _ = std::fs::create_dir_all(&att_dir);
 
-                                for file_obj in arr {
-                                    let file_name = file_obj
-                                        .get("file_name")
-                                        .or_else(|| file_obj.get("fileName"))
-                                        .and_then(|v| v.as_str())
-                                        .unwrap_or("attachment.bin");
-                                    let b64 = file_obj
-                                        .get("file_data")
-                                        .or_else(|| file_obj.get("fileDataB64"))
-                                        .and_then(|v| v.as_str())
-                                        .unwrap_or("");
-                                    let mime_type = file_obj
-                                        .get("mime_type")
-                                        .or_else(|| file_obj.get("mimeType"))
-                                        .and_then(|v| v.as_str())
-                                        .unwrap_or("application/octet-stream");
-                                    let send_as = file_obj
-                                        .get("send_as")
-                                        .or_else(|| file_obj.get("sendAs"))
-                                        .and_then(|v| v.as_str())
-                                        .map(ToString::to_string);
-                                    let thumb_b64 = file_obj
-                                        .get("thumbnail_data")
-                                        .or_else(|| file_obj.get("thumbnailB64"))
-                                        .and_then(|v| v.as_str());
-
-                                    if let Ok(bytes) = base64::prelude::BASE64_STANDARD.decode(b64)
-                                    {
-                                        let file_path = att_dir.join(file_name);
-                                        if std::fs::write(&file_path, &bytes).is_ok() {
-                                            let mut thumbnail_path = None;
-                                            if let Some(tb) = thumb_b64 {
-                                                if let Ok(tb_bytes) =
-                                                    base64::prelude::BASE64_STANDARD.decode(tb)
-                                                {
-                                                    let thumb_path =
-                                                        file_path.with_extension("thumb.jpg");
-                                                    if std::fs::write(&thumb_path, &tb_bytes)
-                                                        .is_ok()
-                                                    {
-                                                        thumbnail_path = Some(
-                                                            thumb_path
-                                                                .to_string_lossy()
-                                                                .to_string(),
-                                                        );
-                                                    }
-                                                }
-                                            }
-                                            current_atts.push(crate::archive::CampaignAttachment {
-                                                file_name: file_name.to_string(),
-                                                file_path: file_path.to_string_lossy().to_string(),
-                                                mime_type: mime_type.to_string(),
-                                                file_size: bytes.len() as u64,
-                                                thumbnail_path,
-                                                send_as,
-                                            });
-                                        }
+                                for file in files {
+                                    if let Some(att) = store_campaign_file(&att_dir, file) {
+                                        current_atts.push(att);
                                     }
                                 }
                             }
@@ -1776,6 +1660,15 @@ impl WebDashboard {
             if let Some(id) = id_opt {
                 if let Some(body_start) = request_str.split("\r\n\r\n").nth(1) {
                     if let Ok(val) = serde_json::from_str::<serde_json::Value>(body_start) {
+                        let items = match val.get("files").and_then(|v| v.as_array()) {
+                            Some(arr) => arr.as_slice(),
+                            None => std::slice::from_ref(&val),
+                        };
+                        let files = match uploaded_files(items, "attachment.bin") {
+                            Ok(files) => files,
+                            Err(response) => return response,
+                        };
+
                         let att_dir = self
                             .account_manager
                             .base_data_dir()
@@ -1790,65 +1683,10 @@ impl WebDashboard {
                                 .and_then(|c| c.attachment_path.as_deref()),
                         );
 
-                        let mut files_to_process = Vec::new();
-                        if let Some(arr) = val.get("files").and_then(|v| v.as_array()) {
-                            for item in arr {
-                                files_to_process.push(item);
-                            }
-                        } else {
-                            files_to_process.push(&val);
-                        }
-
-                        use base64::Engine;
-                        for file_obj in files_to_process {
-                            let file_name = file_obj
-                                .get("file_name")
-                                .and_then(|v| v.as_str())
-                                .unwrap_or("attachment.bin");
-                            let file_data_b64 = file_obj
-                                .get("file_data")
-                                .and_then(|v| v.as_str())
-                                .unwrap_or("");
-                            let mime_type = file_obj
-                                .get("mime_type")
-                                .and_then(|v| v.as_str())
-                                .unwrap_or("application/octet-stream");
-                            let thumb_b64 = file_obj.get("thumbnail_data").and_then(|v| v.as_str());
-
-                            if let Ok(bytes) =
-                                base64::prelude::BASE64_STANDARD.decode(file_data_b64)
-                            {
-                                let file_path = att_dir.join(file_name);
-                                if std::fs::write(&file_path, &bytes).is_ok() {
-                                    let mut thumbnail_path = None;
-                                    if let Some(tb) = thumb_b64 {
-                                        if let Ok(tb_bytes) =
-                                            base64::prelude::BASE64_STANDARD.decode(tb)
-                                        {
-                                            let thumb_path = file_path.with_extension("thumb.jpg");
-                                            if std::fs::write(&thumb_path, &tb_bytes).is_ok() {
-                                                thumbnail_path =
-                                                    Some(thumb_path.to_string_lossy().to_string());
-                                            }
-                                        }
-                                    }
-
-                                    current_atts.retain(|a| a.file_name != file_name);
-                                    let send_as = file_obj
-                                        .get("send_as")
-                                        .and_then(|v| v.as_str())
-                                        .map(ToString::to_string);
-
-                                    current_atts.retain(|a| a.file_name != file_name);
-                                    current_atts.push(crate::archive::CampaignAttachment {
-                                        file_name: file_name.to_string(),
-                                        file_path: file_path.to_string_lossy().to_string(),
-                                        mime_type: mime_type.to_string(),
-                                        file_size: bytes.len() as u64,
-                                        thumbnail_path,
-                                        send_as,
-                                    });
-                                }
+                        for file in files {
+                            if let Some(att) = store_campaign_file(&att_dir, file) {
+                                current_atts.retain(|a| a.file_name != att.file_name);
+                                current_atts.push(att);
                             }
                         }
 
@@ -3738,6 +3576,107 @@ fn request_json(request_str: &str) -> Option<serde_json::Value> {
     serde_json::from_str(body.trim_end_matches('\0')).ok()
 }
 
+/// A file from a request body, with its base64 decoded.
+struct UploadedFile {
+    file_name: String,
+    mime_type: String,
+    data: Vec<u8>,
+    thumbnail: Option<Vec<u8>>,
+    send_as: Option<String>,
+}
+
+/// Decodes every file of a request, or returns a 400 naming the first one without usable data,
+/// so callers act on all of them or none. MCP bridges up to 0.5.0 send the content as `data`.
+fn uploaded_files(
+    items: &[serde_json::Value],
+    default_name: &str,
+) -> Result<Vec<UploadedFile>, ApiResponse> {
+    fn text<'a>(item: &'a serde_json::Value, names: &[&str]) -> Option<&'a str> {
+        names
+            .iter()
+            .filter_map(|name| item.get(name))
+            .find(|value| !value.is_null())?
+            .as_str()
+    }
+    fn decode(b64: &str) -> Result<Vec<u8>, base64::DecodeError> {
+        use base64::Engine;
+        let b64 = b64.split_once(";base64,").map_or(b64, |(_, data)| data);
+        base64::prelude::BASE64_STANDARD.decode(b64)
+    }
+
+    items
+        .iter()
+        .enumerate()
+        .map(|(idx, item)| {
+            let file_name = text(item, &["file_name", "fileName"]).unwrap_or(default_name);
+            let reject = |reason: &str| {
+                error_response(
+                    "400 Bad Request",
+                    &format!("Attachment #{} '{}' {}", idx + 1, file_name, reason),
+                )
+            };
+            let b64 = text(item, &["file_data", "fileDataB64", "data"])
+                .ok_or_else(|| reject("has no file data (expected base64 in 'file_data')"))?;
+            let data =
+                decode(b64).map_err(|e| reject(&format!("could not be decoded as base64: {e}")))?;
+            if data.is_empty() {
+                return Err(reject("is empty"));
+            }
+            Ok(UploadedFile {
+                file_name: file_name.to_string(),
+                mime_type: text(item, &["mime_type", "mimeType"])
+                    .unwrap_or("application/octet-stream")
+                    .to_string(),
+                data,
+                thumbnail: text(item, &["thumbnail_data", "thumbnailB64"])
+                    .and_then(|b64| decode(b64).ok()),
+                send_as: text(item, &["send_as", "sendAs"]).map(ToString::to_string),
+            })
+        })
+        .collect()
+}
+
+/// The files of a `POST /api/messages/send` body: a list, or a single `attachment`.
+fn message_files(body: &serde_json::Value) -> Result<Vec<UploadedFile>, ApiResponse> {
+    let items = if let Some(list) = body
+        .get("attachments")
+        .or_else(|| body.get("files"))
+        .and_then(|v| v.as_array())
+    {
+        list.as_slice()
+    } else {
+        body.get("attachment")
+            .or_else(|| body.get("file"))
+            .filter(|v| !v.is_null())
+            .map(std::slice::from_ref)
+            .unwrap_or_default()
+    };
+    uploaded_files(items, "attachment")
+}
+
+/// Writes an uploaded file, and its thumbnail when it has one, to a campaign's attachment
+/// folder. `None` when the file cannot be written.
+fn store_campaign_file(
+    att_dir: &Path,
+    file: UploadedFile,
+) -> Option<crate::archive::CampaignAttachment> {
+    let file_path = att_dir.join(&file.file_name);
+    std::fs::write(&file_path, &file.data).ok()?;
+    let thumbnail_path = file.thumbnail.and_then(|thumbnail| {
+        let thumb_path = file_path.with_extension("thumb.jpg");
+        std::fs::write(&thumb_path, thumbnail).ok()?;
+        Some(thumb_path.to_string_lossy().to_string())
+    });
+    Some(crate::archive::CampaignAttachment {
+        file_name: file.file_name,
+        file_path: file_path.to_string_lossy().to_string(),
+        mime_type: file.mime_type,
+        file_size: file.data.len() as u64,
+        thumbnail_path,
+        send_as: file.send_as,
+    })
+}
+
 /// The optional `kind` query parameter (`group` or `personal`); a 400 response for others.
 fn chat_kind_param(uri: &str) -> Result<Option<ChatKind>, ApiResponse> {
     match query_param(uri, &["kind"]).filter(|k| !k.trim().is_empty()) {
@@ -4985,6 +4924,210 @@ mod tests {
         let (status, res) = call(&web, "POST", &format!("/api/control/{id}/send_new"), None).await;
         assert_eq!(status, "400 Bad Request");
         assert!(res["error"].as_str().unwrap().contains("draft"), "{res}");
+    }
+
+    /// Answers one request with `{}` and returns its JSON body.
+    async fn record_request(listener: TcpListener) -> Value {
+        let (mut stream, _) = listener.accept().await.unwrap();
+        let mut request = Vec::new();
+        let mut chunk = [0u8; 16384];
+        loop {
+            let n = stream.read(&mut chunk).await.unwrap();
+            assert!(n > 0, "the request ended early");
+            request.extend_from_slice(&chunk[..n]);
+            if let Some(body) = request_json(&String::from_utf8_lossy(&request)) {
+                stream
+                    .write_all(
+                        b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}",
+                    )
+                    .await
+                    .unwrap();
+                return body;
+            }
+        }
+    }
+
+    /// The real MCP tools against the real routes: a field renamed on one side fails here.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn test_mcp_bridge_files_reach_the_routes_intact() {
+        use crate::mcp::*;
+        use rmcp::handler::server::wrapper::Parameters;
+
+        let (web, archive, dir) = dashboard().await;
+        let web = Arc::new(web);
+        let content: Vec<u8> = (0..100_000u32).map(|i| (i * 7 % 251) as u8).collect();
+        let source = dir.path().join("price list é.pdf");
+        std::fs::write(&source, &content).unwrap();
+        let path = source.to_string_lossy().into_owned();
+        let recipient = "+12025550101".to_string();
+
+        let id = archive
+            .create_campaign("default", "Promo", "Hi {name}", None, 20, 45, None, 1000)
+            .unwrap();
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = Arc::clone(&web).serve(listener).unwrap();
+        WascheMcpServer::new_bridge(port)
+            .whatsapp_attach_campaign_media(Parameters(AttachCampaignMediaParams {
+                campaign_id: id,
+                file_path: path.clone(),
+                send_as: None,
+            }))
+            .await
+            .unwrap();
+        let campaign = archive.get_campaign(id).unwrap().unwrap();
+        let stored =
+            crate::archive::parse_campaign_attachments(campaign.attachment_path.as_deref());
+        assert_eq!(stored.len(), 1);
+        assert_eq!(stored[0].file_name, "price list é.pdf");
+        assert_eq!(stored[0].file_size, content.len() as u64);
+        assert_eq!(stored[0].send_as.as_deref(), Some("document"));
+        assert!(std::fs::read(&stored[0].file_path).unwrap() == content);
+
+        for tool in ["direct", "media", "document"] {
+            let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let bridge = WascheMcpServer::new_bridge(listener.local_addr().unwrap().port());
+            let recorded = tokio::spawn(record_request(listener));
+            let (recipient, path) = (recipient.clone(), path.clone());
+            match tool {
+                "direct" => {
+                    let params = SendDirectParams {
+                        recipient,
+                        message: None,
+                        attachment_path: Some(path),
+                        send_as: Some("document".into()),
+                        account_id: None,
+                    };
+                    bridge.whatsapp_send_direct(Parameters(params)).await
+                }
+                "media" => {
+                    let params = SendMediaParams {
+                        recipient,
+                        file_path: path,
+                        caption: None,
+                        account_id: None,
+                    };
+                    bridge.whatsapp_send_media(Parameters(params)).await
+                }
+                _ => {
+                    let params = SendDocumentParams {
+                        recipient,
+                        file_path: path,
+                        caption: None,
+                        file_name: None,
+                        account_id: None,
+                    };
+                    bridge.whatsapp_send_document(Parameters(params)).await
+                }
+            }
+            .unwrap();
+            let body = recorded.await.unwrap();
+
+            let files = message_files(&body).unwrap_or_else(|(_, _, error)| {
+                panic!("{tool}: {}", String::from_utf8_lossy(&error))
+            });
+            assert_eq!(files.len(), 1, "{tool}");
+            assert_eq!(files[0].file_name, "price list é.pdf", "{tool}");
+            assert_eq!(files[0].mime_type, "application/pdf", "{tool}");
+            let mode = if tool == "media" { "media" } else { "document" };
+            assert_eq!(files[0].send_as.as_deref(), Some(mode), "{tool}");
+            assert!(files[0].data == content, "{tool}");
+
+            // No account is linked here: getting as far as looking for one means the route
+            // accepted the recipient and the file.
+            let (status, res) = call(&web, "POST", "/api/messages/send", Some(body)).await;
+            assert_eq!(status, "404 Not Found", "{tool}: {res}");
+        }
+    }
+
+    #[tokio::test]
+    async fn test_files_without_data_are_rejected_before_anything_happens() {
+        let (web, archive, dir) = dashboard().await;
+        let id = archive
+            .create_campaign("default", "Promo", "Hi {name}", None, 20, 45, None, 1000)
+            .unwrap();
+        let attach = format!("/api/campaigns/{id}/attachments");
+        let att_dir = dir.path().join("attachments").join(id.to_string());
+        let good = |name: &str| json!({ "file_name": name, "file_data": "Z29vZA==" });
+
+        let (status, res) = call(&web, "POST", &attach, Some(good("doc.pdf"))).await;
+        assert_eq!(status, "200 OK", "{res}");
+        let before = archive.get_campaign(id).unwrap().unwrap().attachment_path;
+
+        for bad in [
+            json!({}),
+            json!({ "file_data": null }),
+            json!({ "file_data": "" }),
+            json!({ "file_data": 5 }),
+            json!({ "file_data": "data:application/pdf;base64," }),
+            json!({ "file_data": "not base64!" }),
+            json!({ "fileDataB64": "" }),
+            json!({ "data": "" }),
+        ] {
+            let mut file = bad.clone();
+            file["file_name"] = json!("doc.pdf");
+            let both = json!([good("first.pdf"), file]);
+            for (uri, body) in [
+                (
+                    "/api/messages/send",
+                    json!({ "recipient": "+12025550101", "message": "Hi", "attachments": both }),
+                ),
+                (
+                    "/api/messages/send",
+                    json!({ "recipient": "+12025550101", "message": "Hi", "attachment": file }),
+                ),
+                ("/api/campaigns", json!({ "name": "New", "files": both })),
+                (attach.as_str(), json!({ "files": both })),
+                (attach.as_str(), file.clone()),
+            ] {
+                let (status, res) = call(&web, "POST", uri, Some(body)).await;
+                assert_eq!(status, "400 Bad Request", "{uri} {bad}: {res}");
+                let error = res["error"].as_str().unwrap();
+                assert!(error.contains("'doc.pdf'"), "{uri} {bad}: {error}");
+            }
+        }
+
+        assert_eq!(archive.list_campaigns(None, None).unwrap().len(), 1);
+        let after = archive.get_campaign(id).unwrap().unwrap().attachment_path;
+        assert_eq!(after, before);
+        assert_eq!(std::fs::read(att_dir.join("doc.pdf")).unwrap(), b"good");
+        assert!(!att_dir.join("first.pdf").exists());
+    }
+
+    #[tokio::test]
+    async fn test_files_are_read_under_every_accepted_field() {
+        let (web, archive, _dir) = dashboard().await;
+        let files = json!([
+            { "file_name": "a.pdf", "file_data": "Z29vZA==" },
+            { "fileName": "b.pdf", "fileDataB64": "Z29vZA==" },
+            { "file_name": "c.pdf", "data": "Z29vZA==" },
+            { "file_name": "d.pdf", "file_data": "data:application/pdf;base64,Z29vZA==" },
+        ]);
+        let stored = |id: i64| {
+            let campaign = archive.get_campaign(id).unwrap().unwrap();
+            crate::archive::parse_campaign_attachments(campaign.attachment_path.as_deref())
+        };
+
+        let body = json!({ "name": "New", "files": files });
+        let (status, res) = call(&web, "POST", "/api/campaigns/create", Some(body)).await;
+        assert_eq!(status, "200 OK", "{res}");
+        let created = res["id"].as_i64().unwrap();
+
+        let (_, res) = call(&web, "POST", "/api/campaigns", Some(json!({ "name": "B" }))).await;
+        let attached = res["id"].as_i64().unwrap();
+        assert!(stored(attached).is_empty());
+        let uri = format!("/api/campaigns/{attached}/attachments");
+        let (status, res) = call(&web, "POST", &uri, Some(json!({ "files": files }))).await;
+        assert_eq!(status, "200 OK", "{res}");
+
+        for id in [created, attached] {
+            let atts = stored(id);
+            let names: Vec<_> = atts.iter().map(|a| a.file_name.as_str()).collect();
+            assert_eq!(names, ["a.pdf", "b.pdf", "c.pdf", "d.pdf"]);
+            for att in atts {
+                assert_eq!(att.file_size, 4, "{}", att.file_name);
+                assert_eq!(std::fs::read(&att.file_path).unwrap(), b"good");
+            }
+        }
     }
 
     #[tokio::test]
