@@ -4947,7 +4947,8 @@ mod tests {
         }
     }
 
-    /// The real MCP tools against the real routes: a field renamed on one side fails here.
+    /// The real MCP tools against the real routes: the file must come through intact, and as
+    /// `file_data`, the only name for the content that every route of a 0.5.0 daemon reads.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn test_mcp_bridge_files_reach_the_routes_intact() {
         use crate::mcp::*;
@@ -5021,6 +5022,7 @@ mod tests {
             }
             .unwrap();
             let body = recorded.await.unwrap();
+            assert!(body["attachment"]["file_data"].is_string(), "{tool}");
 
             let files = message_files(&body).unwrap_or_else(|(_, _, error)| {
                 panic!("{tool}: {}", String::from_utf8_lossy(&error))
