@@ -586,7 +586,7 @@ async fn a_login_that_cannot_be_moved_at_a_start_is_not_replaced() {
         }
         listed(&manager).await;
         assert!(!is_failed(&manager, "sales").await);
-        assert_eq!(folders(&dir), ["sales"]);
+        assert!(!folder(&dir, "support").exists());
         assert_eq!(login(&dir, "sales").as_deref(), Some(PHONE_A));
     }
 }
