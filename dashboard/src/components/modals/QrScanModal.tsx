@@ -33,8 +33,14 @@ export default function QrScanModal(props: {
     setIsQrRotating(true);
     setQrCountdown(QR_TIMEOUT_SECS);
     try {
-      await fetch(`/api/accounts/${encodeURIComponent(accId)}/reset-pairing`, { method: 'POST' });
-      if (manual) {
+      const reset = await fetch(`/api/accounts/${encodeURIComponent(accId)}/reset-pairing`, {
+        method: 'POST'
+      });
+      if (!reset.ok) {
+        stopQrTimers();
+        const { error } = await reset.json();
+        showToast(error || 'Could not reset the pairing', 'error');
+      } else if (manual) {
         showToast('Pairing session reset. Generating a new QR code…', 'info');
       }
       const res = await fetch(`/api/accounts/${encodeURIComponent(accId)}/qr`);
@@ -102,7 +108,10 @@ export default function QrScanModal(props: {
     qrCountdownTimer = window.setInterval(() => {
       setQrCountdown((prev) => {
         if (prev <= 1) {
-          triggerQrRotation(accId, false);
+          // A linked account that is offline shows no QR code; a reset would delete its login.
+          if (!accounts().find((a) => a.account_id === accId)?.phone_number) {
+            triggerQrRotation(accId, false);
+          }
           return QR_TIMEOUT_SECS;
         }
         return prev - 1;

@@ -1,6 +1,8 @@
 export interface AccountStatusDetails {
   phone_number?: string;
   push_name?: string;
+  /** Why the account is `Failed`. */
+  error?: string;
 }
 
 export interface AccountStatusObject {
@@ -21,6 +23,11 @@ export function getAccountStatusState(status: AccountStatus | undefined): string
     return status.state;
   }
   return 'Disconnected';
+}
+
+/** Why an account failed; '' when it did not. */
+export function getAccountStatusError(status: AccountStatus | undefined): string {
+  return typeof status === 'object' ? (status.details?.error ?? '') : '';
 }
 
 export interface Account {

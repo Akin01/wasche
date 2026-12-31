@@ -3,12 +3,14 @@
 use anyhow::{Context, Result, anyhow};
 use qrcode::QrCode;
 use qrcode::render::unicode;
+use rusqlite::OptionalExtension;
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
 use std::sync::Arc;
 use tokio::sync::{RwLock, mpsc};
+use tokio_util::sync::CancellationToken;
 use tracing::{debug, info, warn};
 
 use whatsapp_rust::features::message_edit;
@@ -242,7 +244,10 @@ pub struct WhatsAppEngine {
     client: Arc<RwLock<Option<Arc<Client>>>>,
     status: Arc<RwLock<ConnectionStatus>>,
     qr_info: Arc<RwLock<Option<QrInfo>>>,
+    /// Held while the engine starts, so a shutdown never misses a client that is being built.
     bot_handle: Arc<tokio::sync::Mutex<Option<BotHandle>>>,
+    /// Cancelled by [`Self::shutdown`]: an engine that is still starting gives up.
+    stopped: CancellationToken,
     event_tx: mpsc::UnboundedSender<Arc<wa_events::Event>>,
     /// Media cache files whose download failed this run (expired on the CDN): previews do not
     /// ask again until a restart, or until a full-size open re-uploads and caches them.
@@ -280,6 +285,7 @@ impl WhatsAppEngine {
             status: Arc::new(RwLock::new(ConnectionStatus::Disconnected)),
             qr_info: Arc::new(RwLock::new(None)),
             bot_handle: Arc::new(tokio::sync::Mutex::new(None)),
+            stopped: CancellationToken::new(),
             event_tx: tx,
             media_misses: std::sync::Mutex::new(HashSet::new()),
             media_downloads: tokio::sync::Semaphore::new(4),
@@ -297,14 +303,21 @@ impl WhatsAppEngine {
         *self.account_id.write().unwrap() = account_id.to_string();
     }
 
+    /// Shows an engine that is not going to be started as failed, with the reason.
+    pub async fn set_failed(&self, error: String) {
+        *self.status.write().await = ConnectionStatus::Failed { error };
+    }
+
     pub async fn shutdown(&self) {
+        self.stopped.cancel();
+        let mut bot_handle = self.bot_handle.lock().await;
         let release = if let Some(client) = self.client.read().await.as_ref() {
             Some(client.store_release())
         } else {
             None
         };
 
-        if let Some(handle) = self.bot_handle.lock().await.take() {
+        if let Some(handle) = bot_handle.take() {
             let _ = handle.shutdown().await;
         }
 
@@ -320,6 +333,36 @@ impl WhatsAppEngine {
         self: &Arc<Self>,
         mut event_rx: mpsc::UnboundedReceiver<Arc<wa_events::Event>>,
     ) -> Result<()> {
+        let mut bot_handle = self.bot_handle.lock().await;
+        let bot = tokio::select! {
+            biased;
+            _ = self.stopped.cancelled() => return Ok(()),
+            bot = self.build_bot() => bot?,
+        };
+
+        let handle = bot.spawn();
+        let client = handle.client();
+
+        *self.client.write().await = Some(client);
+        *bot_handle = Some(handle);
+        drop(bot_handle);
+        *self.status.write().await = ConnectionStatus::Connecting;
+        // Files of messages deleted while the daemon was stopping.
+        self.purge_media_cache();
+
+        // Process incoming events in a background loop
+        let this = Arc::clone(self);
+        tokio::spawn(async move {
+            while let Some(event) = event_rx.recv().await {
+                this.handle_protocol_event(event).await;
+            }
+        });
+
+        Ok(())
+    }
+
+    /// Opens the session store and builds its client, not connected yet.
+    async fn build_bot(&self) -> Result<Bot> {
         if let Some(parent) = self.session_db_path.parent() {
             std::fs::create_dir_all(parent)?;
         }
@@ -342,7 +385,7 @@ impl WhatsAppEngine {
             .ok()
             .flatten()
             .unwrap_or(DEFAULT_LINK_HISTORY_DAYS);
-        let bot = Bot::builder()
+        Bot::builder()
             .with_backend(store)
             // Links as WhatsApp's Windows app, which asks the phone for a full history backfill
             // (`link_history_days`, a year unless the account sets another) at pairing and
@@ -365,26 +408,7 @@ impl WhatsAppEngine {
             .with_event_handler(event_handler)
             .build()
             .await
-            .context("Failed to build WhatsApp Bot")?;
-
-        let handle = bot.spawn();
-        let client = handle.client();
-
-        *self.client.write().await = Some(client);
-        *self.bot_handle.lock().await = Some(handle);
-        *self.status.write().await = ConnectionStatus::Connecting;
-        // Files of messages deleted while the daemon was stopping.
-        self.purge_media_cache();
-
-        // Process incoming events in a background loop
-        let this = Arc::clone(self);
-        tokio::spawn(async move {
-            while let Some(event) = event_rx.recv().await {
-                this.handle_protocol_event(event).await;
-            }
-        });
-
-        Ok(())
+            .context("Failed to build WhatsApp Bot")
     }
 
     async fn handle_protocol_event(self: &Arc<Self>, event: Arc<wa_events::Event>) {
@@ -644,7 +668,10 @@ impl WhatsAppEngine {
                 } else {
                     *self.status.write().await = ConnectionStatus::Disconnected;
                 }
-                if let Some(client) = self.client.read().await.clone() {
+                // Weak: a client waiting out its backoff would keep the session file open after a
+                // shutdown, and Windows does not move or delete a folder with an open file.
+                let client = self.client.read().await.as_ref().map(Arc::downgrade);
+                if let Some(client) = client {
                     let status_ref = Arc::clone(&self.status);
                     tokio::spawn(async move {
                         let mut backoff_secs = 2u64;
@@ -662,6 +689,9 @@ impl WhatsAppEngine {
                                     break;
                                 }
                             }
+                            let Some(client) = client.upgrade() else {
+                                break;
+                            };
                             info!(
                                 "Attempting to reconnect WhatsApp client (backoff: {}s)...",
                                 backoff_secs
@@ -3280,6 +3310,38 @@ fn resolve_target_jid(target: &str) -> Result<Jid> {
             Err(anyhow!("Invalid target phone/JID: '{}'", target))
         }
     }
+}
+
+/// The phone number a session database is linked to: `None` when there is no database or it
+/// was never linked, an error when it can't be read.
+pub fn linked_phone(session_db: &Path) -> rusqlite::Result<Option<String>> {
+    if !session_db.exists() {
+        return Ok(None);
+    }
+    let conn = rusqlite::Connection::open_with_flags(
+        session_db,
+        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
+    )?;
+    // A store that was created but not set up yet has no tables.
+    let set_up: bool = conn.query_row(
+        "SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'device')",
+        [],
+        |row| row.get(0),
+    )?;
+    if !set_up {
+        return Ok(None);
+    }
+    let pn: Option<String> = conn
+        .query_row(
+            "SELECT pn FROM device WHERE trim(pn) != '' ORDER BY id ASC LIMIT 1",
+            [],
+            |row| row.get(0),
+        )
+        .optional()?;
+    Ok(pn.map(|pn| {
+        let end = pn.find([':', '@']).unwrap_or(pn.len());
+        pn[..end].to_string()
+    }))
 }
 
 fn read_device_identity(path: &Path) -> (Option<String>, Option<String>) {

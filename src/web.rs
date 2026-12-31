@@ -392,11 +392,7 @@ impl WebDashboard {
                             serde_json::to_vec(&res_json).unwrap(),
                         )
                     }
-                    Err(e) => (
-                        "400 Bad Request",
-                        "application/json",
-                        format!(r#"{{"error":"{}"}}"#, e).into_bytes(),
-                    ),
+                    Err(e) => error_response("400 Bad Request", &e.to_string()),
                 }
             } else {
                 (
@@ -454,9 +450,10 @@ impl WebDashboard {
             && path.starts_with("/api/accounts/")
             && path.ends_with("/rename")
         {
-            let old_id = path
-                .trim_start_matches("/api/accounts/")
-                .trim_end_matches("/rename");
+            let old_id = percent_decode_str(
+                path.trim_start_matches("/api/accounts/")
+                    .trim_end_matches("/rename"),
+            );
             let new_id = if let Some(query) = uri.split('?').nth(1) {
                 query
                     .split('&')
@@ -482,13 +479,9 @@ impl WebDashboard {
             });
 
             if let Some(nid) = new_id {
-                match self.account_manager.rename_account(old_id, &nid).await {
+                match self.account_manager.rename_account(&old_id, &nid).await {
                     Ok(_) => ("200 OK", "application/json", b"{\"success\":true}".to_vec()),
-                    Err(e) => (
-                        "400 Bad Request",
-                        "application/json",
-                        format!(r#"{{"error":"{}"}}"#, e).into_bytes(),
-                    ),
+                    Err(e) => error_response("400 Bad Request", &e.to_string()),
                 }
             } else {
                 (
@@ -507,34 +500,27 @@ impl WebDashboard {
             let acc_id = percent_decode_str(acc_id);
             match self.account_manager.remove_account(&acc_id).await {
                 Ok(_) => ("200 OK", "application/json", b"{\"success\":true}".to_vec()),
-                Err(e) => (
-                    "400 Bad Request",
-                    "application/json",
-                    format!(r#"{{"error":"{}"}}"#, e).into_bytes(),
-                ),
+                Err(e) => error_response("400 Bad Request", &e.to_string()),
             }
         } else if method == "POST"
             && path.starts_with("/api/accounts/")
             && path.ends_with("/reset-pairing")
         {
-            let acc_id = path
-                .trim_start_matches("/api/accounts/")
-                .trim_end_matches("/reset-pairing");
+            let acc_id = percent_decode_str(
+                path.trim_start_matches("/api/accounts/")
+                    .trim_end_matches("/reset-pairing"),
+            );
             let link_history_days = match link_history_days_param(request_str) {
                 Ok(days) => days,
                 Err(response) => return response,
             };
             match self
                 .account_manager
-                .reset_account_pairing(acc_id, link_history_days)
+                .reset_account_pairing(&acc_id, link_history_days)
                 .await
             {
                 Ok(_) => ("200 OK", "application/json", b"{\"success\":true}".to_vec()),
-                Err(e) => (
-                    "400 Bad Request",
-                    "application/json",
-                    format!(r#"{{"error":"{}"}}"#, e).into_bytes(),
-                ),
+                Err(e) => error_response("400 Bad Request", &e.to_string()),
             }
         } else if method == "GET" && path.starts_with("/api/accounts/") && path.ends_with("/qr") {
             let acc_id = path
@@ -3813,6 +3799,55 @@ mod tests {
             dir.path().to_path_buf(),
         );
         (web, archive, dir)
+    }
+
+    #[tokio::test]
+    async fn account_routes_decode_the_id_and_say_why_they_refuse() {
+        let (web, archive, _dir) = dashboard().await;
+        for id in ["büro", "sales"] {
+            let body = json!({ "account_id": id });
+            let (status, _) = call(&web, "POST", "/api/accounts/add", Some(body)).await;
+            assert_eq!(status, "200 OK");
+        }
+        // Its name, quotes included, is in the reason.
+        let campaign = archive
+            .create_campaign("büro", "The \"big\" one", "Hi", None, 25, 90, None, 1)
+            .unwrap();
+        let set_status = |status| archive.update_campaign_status(campaign, status, 1).unwrap();
+        set_status("running");
+
+        let rename = "/api/accounts/b%C3%BCro/rename";
+        for (uri, body, reason) in [
+            (
+                "/api/accounts/add",
+                json!({ "account_id": "SALES" }),
+                "'sales' already exists",
+            ),
+            (
+                rename,
+                json!({ "new_id": "Sales" }),
+                "'sales' already exists",
+            ),
+            (rename, json!({ "new_id": "office" }), "The \"big\" one"),
+            (
+                "/api/accounts/SALES/reset-pairing",
+                json!({}),
+                "'SALES' not found",
+            ),
+            ("/api/accounts/SALES/remove", json!({}), "'SALES' not found"),
+        ] {
+            let (status, body) = call(&web, "POST", uri, Some(body)).await;
+            assert_eq!(status, "400 Bad Request", "{uri}");
+            assert!(body["error"].as_str().unwrap().contains(reason), "{body}");
+        }
+
+        set_status("paused");
+        let body = json!({ "new_id": "office" });
+        let (status, _) = call(&web, "POST", rename, Some(body)).await;
+        assert_eq!(status, "200 OK");
+        let mut accounts = archive.get_managed_accounts().unwrap();
+        accounts.sort();
+        assert_eq!(accounts, ["office", "sales"]);
     }
 
     /// Routes a request in-process, exactly as the TCP loop does.

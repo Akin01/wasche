@@ -2442,6 +2442,37 @@ impl Archive {
         Ok(())
     }
 
+    /// The campaign, as `(id, name)`, that is sending from the account: a running one with the
+    /// account in its sender pool, or a paused one whose last message is still going out.
+    pub fn campaign_sending_from(&self, account_id: &str) -> Result<Option<(i64, String)>> {
+        // No campaign has id 0, so none is left out.
+        let running = self.get_conflicting_running_senders(0, &[account_id.to_string()])?;
+        if let Some((_, id, name)) = running.into_iter().next() {
+            return Ok(Some((id, name)));
+        }
+        let conn = self.conn.lock().unwrap();
+        Ok(conn
+            .query_row(
+                "SELECT c.id, c.name FROM broadcast_recipients r
+                 JOIN broadcast_campaigns c ON c.id = r.campaign_id
+                 WHERE r.status = 'typing' AND r.claimed_by = ?1 LIMIT 1",
+                params![account_id],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()?)
+    }
+
+    /// The phone numbers the account's own stored messages were sent from.
+    pub fn own_numbers(&self, account_id: &str) -> Result<Vec<String>> {
+        let conn = self.conn.lock().unwrap();
+        let mut stmt = conn.prepare(
+            "SELECT DISTINCT replace(sender_jid, '@s.whatsapp.net', '') FROM chat_messages
+             WHERE account_id = ?1 AND from_me = 1 AND sender_jid LIKE '%@s.whatsapp.net'",
+        )?;
+        let numbers = stmt.query_map(params![account_id], |row| row.get(0))?;
+        Ok(numbers.collect::<rusqlite::Result<_>>()?)
+    }
+
     pub fn rename_managed_account(&self, old_id: &str, new_id: &str) -> Result<()> {
         let mut conn = self.conn.lock().unwrap();
         let tx = conn.transaction()?;
@@ -2451,10 +2482,30 @@ impl Archive {
             params![new_id, old_id],
         )?;
 
-        tx.execute(
-            "UPDATE broadcast_campaigns SET account_id = ?1 WHERE account_id = ?2",
-            params![new_id, old_id],
-        )?;
+        // A campaign lists its sender accounts separated by commas.
+        let sender_lists = tx
+            .prepare(
+                "SELECT id, account_id FROM broadcast_campaigns WHERE instr(account_id, ?1) > 0",
+            )?
+            .query_map(params![old_id], |row| {
+                Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        for (campaign_id, senders) in sender_lists {
+            if senders.split(',').all(|sender| sender.trim() != old_id) {
+                continue;
+            }
+            let renamed = senders
+                .split(',')
+                .map(str::trim)
+                .map(|sender| if sender == old_id { new_id } else { sender })
+                .collect::<Vec<_>>()
+                .join(", ");
+            tx.execute(
+                "UPDATE broadcast_campaigns SET account_id = ?1 WHERE id = ?2",
+                params![renamed, campaign_id],
+            )?;
+        }
 
         tx.execute(
             "UPDATE account_contacts SET account_id = ?1 WHERE account_id = ?2",

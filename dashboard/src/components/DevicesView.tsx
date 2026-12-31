@@ -1,6 +1,6 @@
 import { For, Show } from 'solid-js';
-import { accounts, setActiveAccount, removeAccount, setActiveModal } from './store';
-import { getAccountStatusState } from './types';
+import { accounts, setActiveAccount, removeAccount, setActiveModal, showToast } from './store';
+import { getAccountStatusError, getAccountStatusState } from './types';
 import {
   Smartphone,
   QrCode,
@@ -110,6 +110,12 @@ export default function DevicesView() {
                   </span>
                 </div>
 
+                <Show when={getAccountStatusError(acc.status)}>
+                  <p class="text-xs text-text-muted mt-0 mb-4">
+                    {getAccountStatusError(acc.status)}
+                  </p>
+                </Show>
+
                 <FullHistorySyncPanel
                   accountId={acc.account_id}
                   connected={getAccountStatusState(acc.status) === 'Connected'}
@@ -190,8 +196,14 @@ export default function DevicesView() {
                         );
                         if (res.ok) {
                           setActiveModal({ type: 'qr', accountId: acc.account_id });
+                        } else {
+                          const data = await res.json();
+                          showToast(data.error || 'Could not reset the pairing', 'error');
                         }
-                      } catch {}
+                      } catch (e: unknown) {
+                        const msg = e instanceof Error ? e.message : String(e);
+                        showToast(`Could not reset the pairing: ${msg}`, 'error');
+                      }
                     }}
                   >
                     <RotateCcw size={13} />
