@@ -265,7 +265,7 @@ pub struct CampaignAttachment {
 - **Automated Thumbnail Extraction**: Images generate 120px thumbnails, while videos generate keyframe captures at offset 0.5s via canvas/ffmpeg.
 - **REST Endpoints**:
   - `GET /api/campaigns/:id/attachments`: Returns attachment metadata, URLs, and delivery mode.
-  - `POST /api/campaigns/:id/attachments`: Accepts multi-file JSON arrays with base64 data.
+  - `POST /api/campaigns/:id/attachments`: Accepts one file or a `files` array, each with `file_name`, `mime_type` and its content as base64 (or a base64 data URL) in `file_data`. A file with no content, or content that is not base64, gets a `400` naming it, and none of the request's files are stored. `POST /api/campaigns` (`files`) and `POST /api/messages/send` (`attachment` or `attachments`) read files the same way.
   - `DELETE /api/campaigns/:id/attachments?name={file_name}`: Granular removal of individual files or complete gallery clearing.
 ### 8.3 Multi-Media Dispatch Pipeline
 During sidecar dispatch in `src/sidecar.rs`:

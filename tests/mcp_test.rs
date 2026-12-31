@@ -853,6 +853,87 @@ async fn setup_server_with_archive() -> (WascheMcpServer, Archive, tempfile::Tem
     (server, archive, dir)
 }
 
+#[tokio::test]
+async fn test_mcp_tools_refuse_an_empty_source_file() {
+    let direct = setup_test_server().await;
+    let campaign_id = 1;
+    let dir = tempdir().unwrap();
+    let empty = dir.path().join("empty.pdf");
+    std::fs::write(&empty, b"").unwrap();
+    let path = empty.to_string_lossy().into_owned();
+    let recipient = "+12025550101".to_string();
+
+    // Nothing listens on port 1: the bridge has to refuse the file before it calls the daemon.
+    for (mode, server) in [
+        ("direct", direct.clone()),
+        ("bridge", WascheMcpServer::new_bridge(1)),
+    ] {
+        let results = [
+            server
+                .whatsapp_send_direct(Parameters(SendDirectParams {
+                    recipient: recipient.clone(),
+                    message: Some("Hi".to_string()),
+                    attachment_path: Some(path.clone()),
+                    send_as: None,
+                    account_id: None,
+                }))
+                .await,
+            server
+                .whatsapp_send_media(Parameters(SendMediaParams {
+                    recipient: recipient.clone(),
+                    file_path: path.clone(),
+                    caption: None,
+                    account_id: None,
+                }))
+                .await,
+            server
+                .whatsapp_send_document(Parameters(SendDocumentParams {
+                    recipient: recipient.clone(),
+                    file_path: path.clone(),
+                    caption: None,
+                    file_name: None,
+                    account_id: None,
+                }))
+                .await,
+            server
+                .whatsapp_attach_campaign_media(Parameters(AttachCampaignMediaParams {
+                    campaign_id,
+                    file_path: path.clone(),
+                    send_as: None,
+                }))
+                .await,
+        ];
+        for (tool, result) in results.into_iter().enumerate() {
+            let error = result.unwrap_err();
+            assert!(
+                error.contains("is empty") && error.contains("empty.pdf"),
+                "{mode} tool {tool}: {error}"
+            );
+        }
+    }
+
+    let error = direct
+        .whatsapp_schedule_broadcast(Parameters(ScheduleBroadcastParams {
+            name: "Promo".to_string(),
+            template: "Hi {name}".to_string(),
+            recipients: vec![RecipientInput {
+                phone: recipient,
+                name: None,
+                custom_fields: None,
+            }],
+            account_id: None,
+            account_ids: None,
+            attachment_path: Some(path),
+            send_as: None,
+            scheduled_at: None,
+            min_delay_secs: None,
+            max_delay_secs: None,
+        }))
+        .await
+        .unwrap_err();
+    assert!(error.contains("is empty"), "{error}");
+}
+
 fn group_ref(name: &str) -> ContactGroupRefParams {
     ContactGroupRefParams {
         group_id: None,
