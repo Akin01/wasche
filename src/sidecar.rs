@@ -1150,15 +1150,9 @@ impl SidecarWorker {
                 }
                 Err(e) => {
                     let err_msg = e.to_string();
-                    let is_transient = err_msg.contains("timeout")
-                        || err_msg.contains("timed out")
-                        || err_msg.contains("client is not connected")
-                        || err_msg.contains("NotConnected")
-                        || err_msg.contains("IQ")
-                        || err_msg.contains("rate limit")
-                        || err_msg.contains("overload");
-
-                    if is_transient && recipient.retry_count < recipient.max_retries {
+                    if is_transient_send_error(&err_msg)
+                        && recipient.retry_count < recipient.max_retries
+                    {
                         let next_retry = recipient.retry_count + 1;
                         let backoff_secs = 15 * (1 << next_retry);
                         warn!(
@@ -1256,9 +1250,140 @@ impl SidecarWorker {
     }
 }
 
+/// Parts of the send errors that a campaign retries.
+const TRANSIENT_SEND_ERRORS: [&str; 15] = [
+    "timeout",
+    "timed out",
+    "rate limit",
+    "overload",
+    // With the space: SQLite's "UNIQUE constraint failed" contains "IQ" too.
+    "IQ ",
+    // The connection dropped before the message was sent.
+    "client is not connected",
+    "NotConnected",
+    "account is not connected",
+    "connection bound to this operation has retired",
+    "connection changed while preparing group message",
+    "connection changed during ADV bootstrap",
+    "connection closed during ADV bootstrap",
+    "connection or processing permit changed during Signal maintenance",
+    // The connection dropped during a request for encryption keys or an upload address.
+    "internal channel closed unexpectedly",
+    "encrypted send pipeline failed",
+];
+
+/// Whether sending again later can succeed. `error` is the full text, causes included.
+fn is_transient_send_error(error: &str) -> bool {
+    // The message itself could not be written, so it may already have gone out. Decided before
+    // the list, because the cause can be the system's "Connection timed out".
+    if let Some((_, cause)) = error.split_once("encrypt/send error: ") {
+        // The exception: an earlier write had failed, and this message was refused unencrypted.
+        return cause.starts_with("sender poisoned by an earlier transport failure");
+    }
+    TRANSIENT_SEND_ERRORS
+        .iter()
+        .any(|part| error.contains(part))
+}
+
 fn now_secs() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
         .as_secs() as i64
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::whatsapp::{ChatError, error_with_causes};
+    use whatsapp_rust::client::SignalMaintenanceError;
+    use whatsapp_rust::wacore::client::context::SendContextError;
+    use whatsapp_rust::wacore::error::BoxedErrorSource;
+    use whatsapp_rust::wacore::request::ServerErrorCode;
+    use whatsapp_rust::wacore::send::{DeviceEncryptionError, NoRecipientDeviceError};
+    use whatsapp_rust::wacore::socket::error::EncryptSendError;
+    use whatsapp_rust::wacore::store::error::StoreError;
+    use whatsapp_rust::{ClientError, IqError, SendError};
+
+    /// A failed key request, which the library's top-level message does not mention.
+    fn key_request_failed(cause: SendContextError) -> SendError {
+        SendError::NoRecipientDevice(NoRecipientDeviceError::EncryptionFailed {
+            attempted: 1,
+            source: BoxedErrorSource::new(DeviceEncryptionError::Resolver(cause)),
+        })
+    }
+
+    /// A socket write that the system gave up on, worded as on Linux or macOS.
+    fn write_timed_out(wording: &'static str) -> EncryptSendError {
+        EncryptSendError::transport(std::io::Error::new(std::io::ErrorKind::TimedOut, wording))
+    }
+
+    #[test]
+    fn a_dropped_connection_or_timeout_is_retried() {
+        let errors: [SendError; 9] = [
+            ClientError::StaleConnectionGeneration.into(),
+            ClientError::NotConnected.into(),
+            IqError::Timeout.into(),
+            SignalMaintenanceError::ConnectionChanged.into(),
+            key_request_failed(SendContextError::host(IqError::Timeout)),
+            key_request_failed(SendContextError::host(IqError::InternalChannelClosed)),
+            key_request_failed(SendContextError::host(IqError::EncryptSend(
+                EncryptSendError::channel_closed(),
+            ))),
+            key_request_failed(SendContextError::host(IqError::EncryptSend(
+                write_timed_out("Connection timed out (os error 110)"),
+            ))),
+            // Refused before encryption, because an earlier write had failed.
+            EncryptSendError::poisoned().into(),
+        ];
+        for error in errors {
+            let text = format!("Send failed: {}", error_with_causes(&error));
+            assert!(is_transient_send_error(&text), "{text}");
+        }
+
+        let offline = ChatError::Offline.to_string();
+        assert!(is_transient_send_error(&offline), "{offline}");
+
+        // The library keeps the types of these private.
+        for text in [
+            "Send failed: connection changed while preparing group message",
+            "Send failed: connection changed during ADV bootstrap",
+            "Send failed: connection closed during ADV bootstrap",
+        ] {
+            assert!(is_transient_send_error(text), "{text}");
+        }
+    }
+
+    /// The message may have arrived, and a repeated attachment gets a new message ID.
+    #[test]
+    fn a_failed_write_of_the_message_is_permanent() {
+        let errors: [SendError; 3] = [
+            write_timed_out("Connection timed out (os error 110)").into(),
+            write_timed_out("Operation timed out (os error 60)").into(),
+            EncryptSendError::channel_closed().into(),
+        ];
+        for error in errors {
+            let text = format!("Send media failed: {}", error_with_causes(&error));
+            assert!(!is_transient_send_error(&text), "{text}");
+        }
+    }
+
+    #[test]
+    fn a_refusal_or_local_failure_is_permanent() {
+        let errors: [SendError; 4] = [
+            SendError::NotLoggedIn,
+            SendError::InvalidRequest("not a chat".into()),
+            key_request_failed(SendContextError::Server(ServerErrorCode {
+                code: 406,
+                text: "not-acceptable".into(),
+                error_type: None,
+                backoff: None,
+            })),
+            StoreError::Database("UNIQUE constraint failed: sessions.address".into()).into(),
+        ];
+        for error in errors {
+            let text = format!("Send failed: {}", error_with_causes(&error));
+            assert!(!is_transient_send_error(&text), "{text}");
+        }
+    }
 }
