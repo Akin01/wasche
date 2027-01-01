@@ -518,12 +518,31 @@ impl WebDashboard {
                 Ok(days) => days,
                 Err(response) => return response,
             };
-            match self
-                .account_manager
-                .reset_account_pairing(&acc_id, link_history_days)
-                .await
-            {
-                Ok(_) => ("200 OK", "application/json", b"{\"success\":true}".to_vec()),
+            let only_unlinked =
+                request_json(request_str).and_then(|body| body.get("only_unlinked").cloned());
+            let accounts = &self.account_manager;
+            let reset = match only_unlinked {
+                None | Some(serde_json::Value::Null | serde_json::Value::Bool(false)) => accounts
+                    .reset_account_pairing(&acc_id, link_history_days)
+                    .await
+                    .map(|_| true),
+                Some(serde_json::Value::Bool(true)) => {
+                    accounts
+                        .reset_unlinked_pairing(&acc_id, link_history_days)
+                        .await
+                }
+                Some(_) => {
+                    return error_response(
+                        "400 Bad Request",
+                        "only_unlinked must be true or false",
+                    );
+                }
+            };
+            match reset {
+                Ok(reset) => json_response(
+                    "200 OK",
+                    &serde_json::json!({ "success": true, "reset": reset }),
+                ),
                 Err(e) => error_response("400 Bad Request", &e.to_string()),
             }
         } else if method == "GET" && path.starts_with("/api/accounts/") && path.ends_with("/qr") {
@@ -3854,6 +3873,47 @@ mod tests {
         let mut accounts = archive.get_managed_accounts().unwrap();
         accounts.sort();
         assert_eq!(accounts, ["office", "sales"]);
+    }
+
+    /// The QR window renews an expired code on its own, also when the number was linked just
+    /// before.
+    #[tokio::test]
+    async fn a_reset_only_while_unlinked_keeps_a_login() {
+        let (web, archive, dir) = dashboard().await;
+        let session = dir.path().join("accounts/sales/session.db");
+        std::fs::create_dir_all(session.parent().unwrap()).unwrap();
+        rusqlite::Connection::open(&session)
+            .unwrap()
+            .execute_batch(
+                "CREATE TABLE device (id INTEGER PRIMARY KEY, pn TEXT, push_name TEXT);
+                 INSERT INTO device (pn) VALUES ('12025550101:7@s.whatsapp.net');",
+            )
+            .unwrap();
+        let linked = || crate::whatsapp::linked_phone(&session).unwrap();
+        archive.add_managed_account("sales", 1).unwrap();
+
+        let uri = "/api/accounts/sales/reset-pairing";
+        // First without a running engine, as when the number was linked while it stopped.
+        for _ in 0..2 {
+            let body = json!({ "only_unlinked": true });
+            let (status, answer) = call(&web, "POST", uri, Some(body)).await;
+            assert_eq!(status, "200 OK");
+            assert_eq!(linked().as_deref(), Some("12025550101"));
+            assert_eq!(answer, json!({ "success": true, "reset": false }));
+        }
+        let body = json!({ "only_unlinked": "yes" });
+        let (status, _) = call(&web, "POST", uri, Some(body)).await;
+        assert_eq!(status, "400 Bad Request");
+
+        // Released dashboards and MCP servers send no such field, and get a new code.
+        let body = json!({ "link_history_days": null });
+        let (status, answer) = call(&web, "POST", uri, Some(body)).await;
+        assert_eq!(status, "200 OK");
+        assert_eq!(answer, json!({ "success": true, "reset": true }));
+        assert_eq!(linked(), None);
+        let body = json!({ "only_unlinked": true });
+        let (_, answer) = call(&web, "POST", uri, Some(body)).await;
+        assert_eq!(answer, json!({ "success": true, "reset": true }));
     }
 
     #[tokio::test]

@@ -453,7 +453,14 @@ export type ActiveModal =
   | { type: 'duplicate_campaign'; campaignId: number; currentName: string; targetCount: number }
   | { type: 'rename_account'; accountId: string; currentName: string }
   | { type: 'edit_contact'; jid: string; currentName: string }
-  | { type: 'confirm'; title: string; message: string; onConfirm: () => void | Promise<void> }
+  | {
+      type: 'confirm';
+      title: string;
+      message: string;
+      /** What the button says instead of "Delete". */
+      confirmLabel?: string;
+      onConfirm: () => void | Promise<void>;
+    }
   | {
       type: 'cut_video';
       campaignId?: number;

@@ -1,8 +1,10 @@
+import { Show } from 'solid-js';
 import { AlertTriangle, Trash2 } from '../../icons';
 
 export default function ConfirmModal(props: {
   title: string;
   message: string;
+  confirmLabel?: string;
   onConfirm: () => Promise<void> | void;
   onClose: () => void;
 }) {
@@ -33,8 +35,10 @@ export default function ConfirmModal(props: {
             props.onClose();
           }}
         >
-          <Trash2 size={13} />
-          <span>Delete</span>
+          <Show when={!props.confirmLabel}>
+            <Trash2 size={13} />
+          </Show>
+          <span>{props.confirmLabel || 'Delete'}</span>
         </button>
       </div>
     </div>

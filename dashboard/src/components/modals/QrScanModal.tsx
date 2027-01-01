@@ -1,8 +1,16 @@
 import { createSignal, onSettled, Show } from 'solid-js';
-import { showToast, fetchAccounts, setActiveModal, accounts, setLinkHistoryDays } from '../store';
+import {
+  showToast,
+  fetchAccounts,
+  setActiveModal,
+  accounts,
+  setLinkHistoryDays,
+  resetPairing,
+  confirmPairingReset
+} from '../store';
 import { Smartphone, QrCode, RefreshCw, RotateCcw, History } from '../../icons';
 import LinkHistoryField, { historyLength } from '../LinkHistoryField';
-import { MaskedPhone } from '../MaskedPhone';
+import { MaskedPhone, TextWithMaskedPhones } from '../MaskedPhone';
 
 export default function QrScanModal(props: {
   accountId: string;
@@ -41,23 +49,24 @@ export default function QrScanModal(props: {
     clearInterval(qrCountdownTimer);
   };
 
+  /** Gets a new code, unless the number was linked with the old one in the meantime. */
   const triggerQrRotation = async (accId: string, manual = false) => {
     setIsQrRotating(true);
     setQrCountdown(QR_TIMEOUT_SECS);
     try {
-      const reset = await fetch(`/api/accounts/${encodeURIComponent(accId)}/reset-pairing`, {
-        method: 'POST'
-      });
-      if (!reset.ok) {
+      const { reset, error } = await resetPairing(accId, true);
+      if (error) {
         if (!manual) stopQrTimers();
-        const { error } = await reset.json();
-        showToast(error || 'Could not reset the pairing', 'error');
+        showToast(error, 'error');
+      } else if (manual && !reset) {
+        confirmPairingReset(accId);
       } else if (manual) {
         showToast('Pairing session reset. Generating a new QR code…', 'info');
       }
       const res = await fetch(`/api/accounts/${encodeURIComponent(accId)}/qr`);
       if (res.ok) {
         const data = await res.json();
+        setJustLinked(!!data?.phone_number && lastSeenQr !== '');
         setQrData(data);
         if (data?.svg_qr) lastSeenQr = data.svg_qr;
       }
@@ -193,12 +202,17 @@ export default function QrScanModal(props: {
                 }
               >
                 <span class="font-medium text-text-main">This account can't connect</span>
-                <p class="m-0 leading-relaxed">{qrData()?.error}</p>
+                <p class="m-0 leading-relaxed wrap-anywhere">
+                  <TextWithMaskedPhones text={qrData()?.error ?? ''} />
+                </p>
               </Show>
               <button
                 type="button"
                 class="btn-accent leading-(--text-xs--line-height)"
-                onClick={() => triggerQrRotation(props.accountId, true)}
+                onClick={() => {
+                  if (qrData()?.phone_number) confirmPairingReset(props.accountId);
+                  else triggerQrRotation(props.accountId, true);
+                }}
                 disabled={isQrRotating()}
               >
                 <QrCode size={13} />

@@ -545,9 +545,12 @@ async fn two_kept_copies_of_one_login_are_ambiguous() {
 
     let manager = start(&dir, &archive).await;
     let reason = failure(&manager, "sales").await.unwrap();
-    for name in ["accounts/old-sales", "accounts/sales-copy"] {
-        assert!(reason.contains(name), "{reason}");
+    for id in ["old-sales", "sales-copy"] {
+        let kept = format!("{} (number +{PHONE_A})", folder(&dir, id).display());
+        assert!(reason.contains(&kept), "{reason}");
     }
+    let own = format!("rename its folder to {}.", folder(&dir, "sales").display());
+    assert!(reason.contains(&own), "{reason}");
 
     // As the reason says: rename the right folder. The other one is a copy then.
     let _ = std::fs::remove_dir(folder(&dir, "sales"));
@@ -661,8 +664,10 @@ async fn an_account_that_waits_for_a_login_can_be_linked_again() {
     let mut manager = start(&dir, &archive).await;
     for id in ["first", "second"] {
         let reason = failure(&manager, id).await.unwrap();
-        assert!(reason.contains("accounts/old-first"), "{reason}");
-        assert!(reason.contains("accounts/old-second"), "{reason}");
+        for (kept, phone) in [("old-first", PHONE_A), ("old-second", PHONE_B)] {
+            let kept = format!("{} (number +{phone})", folder(&dir, kept).display());
+            assert!(reason.contains(&kept), "{reason}");
+        }
     }
 
     manager.reset_account_pairing("first", None).await.unwrap();

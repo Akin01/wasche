@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::Duration;
 use tokio::sync::RwLock;
 use tracing::{error, info, warn};
 
@@ -14,8 +15,8 @@ use crate::archive::{
 };
 use crate::whatsapp::{
     ChatError, ChatReadOutcome, ConnectionStatus, DEFAULT_LINK_HISTORY_DAYS, DeleteScope,
-    MAX_FULL_SYNC_DAYS, MediaQuality, MessageDeletion, WhatsAppEngine, chat_jid_from_input,
-    check_editable, deletion_for_everyone, device_phone, linked_device,
+    HeldHistory, MAX_FULL_SYNC_DAYS, MediaQuality, MessageDeletion, WhatsAppEngine,
+    chat_jid_from_input, check_editable, deletion_for_everyone, device_phone, linked_device,
 };
 
 /// Cached group chat metadata younger than this is served without asking WhatsApp.
@@ -97,6 +98,9 @@ async fn move_folder(from: &Path, to: &Path, mut attempts: u32) -> std::io::Resu
 
 /// Attempts to move a folder that an account needs right now.
 const MOVE_ATTEMPTS: u32 = 20;
+
+/// How long a rename waits for history that is being downloaded or stored.
+const HISTORY_WAIT: Duration = Duration::from_secs(10);
 
 /// Marks the folder of a kept login that may be more than one account's, see
 /// [`AccountManager::login_of`].
@@ -436,14 +440,26 @@ impl AccountManager {
                 return Ok(Login::Kept(folder.clone()));
             }
         }
+        // In full, because the user has to find them.
+        let full_path = |folder: &Path| {
+            std::path::absolute(folder)
+                .unwrap_or_else(|_| folder.to_path_buf())
+                .display()
+                .to_string()
+        };
         let mut folders = Vec::new();
-        for KeptLogin { folder, .. } in &fitting {
+        for KeptLogin { folder, device } in &fitting {
             let _ = std::fs::write(folder.join(UNCLEAR_OWNER), "");
-            folders.push(folder_label(folder));
+            let number = match device {
+                Ok(device) => format!("number +{}", device_phone(device)),
+                Err(_) => "its number can't be read".to_string(),
+            };
+            folders.push(format!("{} ({number})", full_path(folder)));
         }
         Ok(Login::Blocked(format!(
-            "Its login may be in {}, but it is not certain which login belongs to which account. To use one, rename its folder to accounts/{account_id}. To link the number again instead, reset the pairing for a new QR code; no folder is deleted.",
-            folders.join(" or ")
+            "Its login may be in {}, but it is not certain which login belongs to which account. To use one, rename its folder to {}. To link the number again instead, reset the pairing for a new QR code; no folder is deleted.",
+            folders.join(" or "),
+            full_path(&self.account_folder(account_id))
         )))
     }
 
@@ -563,6 +579,31 @@ impl AccountManager {
         account_id: &str,
         link_history_days: Option<u32>,
     ) -> Result<Arc<WhatsAppEngine>> {
+        let (engine, _) = self
+            .reset_pairing(account_id, link_history_days, false)
+            .await?;
+        Ok(engine)
+    }
+
+    /// As [`Self::reset_account_pairing`], but only while no number is linked: one that was
+    /// linked a moment ago keeps its login. Returns whether the pairing was reset.
+    pub async fn reset_unlinked_pairing(
+        &self,
+        account_id: &str,
+        link_history_days: Option<u32>,
+    ) -> Result<bool> {
+        let (_, reset) = self
+            .reset_pairing(account_id, link_history_days, true)
+            .await?;
+        Ok(reset)
+    }
+
+    async fn reset_pairing(
+        &self,
+        account_id: &str,
+        link_history_days: Option<u32>,
+        only_unlinked: bool,
+    ) -> Result<(Arc<WhatsAppEngine>, bool)> {
         if let Some(days) = link_history_days {
             check_link_history_days(days)?;
         }
@@ -573,6 +614,12 @@ impl AccountManager {
             return Err(anyhow!("Account '{}' not found", clean_id));
         }
         self.check_own_folder(&registered, clean_id)?;
+        if only_unlinked
+            && let Some(engine) = lock.get(clean_id)
+            && engine.is_linked().await
+        {
+            return Ok((Arc::clone(engine), false));
+        }
         if let Some(engine) = lock.remove(clean_id) {
             engine.shutdown().await;
             drop(engine);
@@ -581,6 +628,13 @@ impl AccountManager {
 
         let account_dir = self.account_folder(clean_id);
         let session_path = account_dir.join("session.db");
+        // Again: the number can have been linked until the engine stopped.
+        if only_unlinked && !matches!(linked_device(&session_path), Ok(None)) {
+            let engine = self
+                .spawn_account_engine(&mut lock, clean_id, MOVE_ATTEMPTS)
+                .await?;
+            return Ok((engine, false));
+        }
         if session_path.exists() {
             if let Ok(conn) = rusqlite::Connection::open(&session_path) {
                 let _ = conn.execute("UPDATE device SET pn = '', lid = '', push_name = ''", []);
@@ -602,8 +656,10 @@ impl AccountManager {
             self.archive.set_link_history_days(clean_id, days)?;
         }
         info!("Reset session and pairing store for account '{}'", clean_id);
-        self.spawn_account_engine(&mut lock, clean_id, MOVE_ATTEMPTS)
-            .await
+        let engine = self
+            .spawn_account_engine(&mut lock, clean_id, MOVE_ATTEMPTS)
+            .await?;
+        Ok((engine, true))
     }
 
     /// Registers an account and starts pairing it; `link_history_days` is the history its phone
@@ -807,7 +863,8 @@ impl AccountManager {
     /// reconnects under the new ID; when a step fails it goes on under the old one. The folder
     /// moves before the database changes, so a daemon that dies in between finds an account
     /// without a session and a login without an account, which the next start joins again (see
-    /// [`Self::login_of`]).
+    /// [`Self::login_of`]). Waits for history that is being received, and fails when that takes
+    /// longer than [`HISTORY_WAIT`] (see [`WhatsAppEngine::hold_history`]).
     pub async fn rename_account(&self, old_id: &str, new_id: &str) -> Result<()> {
         let old_clean = old_id.trim();
         let new_clean = new_id.trim();
@@ -827,45 +884,28 @@ impl AccountManager {
             return Ok(());
         }
 
-        // Held to the end: a campaign worker needs it to get an engine, so none starts sending
-        // from this account after the check below.
+        // Held from the last check to the end: a campaign worker needs it to get an engine, so
+        // none starts sending from this account in between.
         let mut lock = self.accounts.write().await;
-        let registered = self.archive.get_managed_accounts()?;
-        if !registered.iter().any(|id| id == old_clean) {
-            return Err(anyhow!("Account '{}' not found", old_clean));
-        }
-        self.check_id_free(
-            new_clean,
-            lock.keys().chain(&registered).filter(|id| *id != old_clean),
-        )?;
-        self.check_own_folder(&registered, old_clean)?;
-        if let Some((id, name)) = self.archive.campaign_sending_from(old_clean)? {
-            return Err(anyhow!(
-                "Account '{old_clean}' is sending campaign #{id} ('{name}'). Pause the campaign or let it finish, then rename the account."
-            ));
-        }
-
-        // After a rename that failed halfway, its login may still be in the folder of the new ID.
-        if let Some(engine) = lock.get(old_clean)
-            && engine.failure().await.is_some()
+        self.prepare_rename(&mut lock, old_clean, new_clean).await?;
+        let mut held: Option<HeldHistory> = None;
+        while let Some(engine) = lock.get(old_clean).cloned()
+            && !held.as_ref().is_some_and(|held| held.belongs_to(&engine))
         {
-            self.spawn_account_engine(&mut lock, old_clean, MOVE_ATTEMPTS)
-                .await?;
+            // Not for the wait, which others would share.
+            drop(lock);
+            held = engine.hold_history(HISTORY_WAIT).await;
+            if held.is_none() {
+                return Err(anyhow!(
+                    "Account '{old_clean}' is loading chat history from the phone, and a rename now would lose a part of it. The account keeps its ID. Try again in a minute."
+                ));
+            }
+            lock = self.accounts.write().await;
+            self.prepare_rename(&mut lock, old_clean, new_clean).await?;
         }
 
         let old_dir = self.account_folder(old_clean);
         let new_dir = self.account_folder(new_clean);
-        if new_dir.exists() && !same_folder(&old_dir, &new_dir) {
-            if !matches!(linked_device(&new_dir.join("session.db")), Ok(None)) {
-                return Err(anyhow!(
-                    "The folder accounts/{new_clean} holds another login that belongs to no account. Choose another ID, or move that folder away."
-                ));
-            }
-            std::fs::remove_dir_all(&new_dir).with_context(|| {
-                format!("Could not delete the unused folder accounts/{new_clean}")
-            })?;
-        }
-
         let engine = lock.remove(old_clean);
         if let Some(engine) = &engine {
             engine.shutdown().await;
@@ -908,6 +948,51 @@ impl AccountManager {
             "Renamed WhatsApp account '{}' to '{}'",
             old_clean, new_clean
         );
+        Ok(())
+    }
+
+    /// Checks that an account can be renamed now, and makes its login and the new folder ready.
+    async fn prepare_rename(
+        &self,
+        lock: &mut HashMap<String, Arc<WhatsAppEngine>>,
+        old_clean: &str,
+        new_clean: &str,
+    ) -> Result<()> {
+        let registered = self.archive.get_managed_accounts()?;
+        if !registered.iter().any(|id| id == old_clean) {
+            return Err(anyhow!("Account '{}' not found", old_clean));
+        }
+        self.check_id_free(
+            new_clean,
+            lock.keys().chain(&registered).filter(|id| *id != old_clean),
+        )?;
+        self.check_own_folder(&registered, old_clean)?;
+        if let Some((id, name)) = self.archive.campaign_sending_from(old_clean)? {
+            return Err(anyhow!(
+                "Account '{old_clean}' is sending campaign #{id} ('{name}'). Pause the campaign or let it finish, then rename the account."
+            ));
+        }
+
+        // After a rename that failed halfway, its login may still be in the folder of the new ID.
+        if let Some(engine) = lock.get(old_clean)
+            && engine.failure().await.is_some()
+        {
+            self.spawn_account_engine(lock, old_clean, MOVE_ATTEMPTS)
+                .await?;
+        }
+
+        let old_dir = self.account_folder(old_clean);
+        let new_dir = self.account_folder(new_clean);
+        if new_dir.exists() && !same_folder(&old_dir, &new_dir) {
+            if !matches!(linked_device(&new_dir.join("session.db")), Ok(None)) {
+                return Err(anyhow!(
+                    "The folder accounts/{new_clean} holds another login that belongs to no account. Choose another ID, or move that folder away."
+                ));
+            }
+            std::fs::remove_dir_all(&new_dir).with_context(|| {
+                format!("Could not delete the unused folder accounts/{new_clean}")
+            })?;
+        }
         Ok(())
     }
 
