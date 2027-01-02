@@ -27,6 +27,8 @@ export default function QrScanModal(props: {
   } | null>(null);
   /** The account gets a new code only when asked: a reset deletes the login it has. */
   const needsReset = () => !!(qrData()?.phone_number || qrData()?.error);
+  /** WhatsApp ended the session: only a new link or a restart connects the account again. */
+  const hasEnded = () => qrData()?.status === 'Disconnected';
   /** The number was linked with a code from this window and connects for the first time. */
   const [justLinked, setJustLinked] = createSignal(false);
   const QR_TIMEOUT_SECS = 30;
@@ -192,11 +194,15 @@ export default function QrScanModal(props: {
                   <>
                     <span class="font-medium text-text-main">
                       Linked to <MaskedPhone value={`+${qrData()?.phone_number}`} />
-                      {justLinked() ? ', connecting…' : ', but offline'}
+                      {justLinked() && !hasEnded() ? ', connecting…' : ', but offline'}
                     </span>
                     <p class="m-0 leading-relaxed">
-                      Wasche keeps trying to connect, and this window closes when it does. If you
-                      removed the device in WhatsApp on the phone, link it again with a new code.
+                      {hasEnded()
+                        ? 'WhatsApp ended the session, and Wasche does not connect again by itself. '
+                        : 'Wasche keeps trying to connect, and this window closes when it does. '}
+                      If you removed the device in WhatsApp on the phone, link it again with a new
+                      code.
+                      {hasEnded() && ' Otherwise, restart Wasche.'}
                     </p>
                   </>
                 }
