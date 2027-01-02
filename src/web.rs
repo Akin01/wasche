@@ -565,6 +565,7 @@ impl WebDashboard {
                         "status": status_str,
                         "phone_number": engine.read_stored_identity().0,
                         "error": engine.failure().await,
+                        "hint": engine.qr_hint().await,
                         "raw_code": qr_opt.as_ref().map(|q| &q.raw_code),
                         "deep_link": qr_opt.as_ref().map(|q| &q.deep_link),
                         "ascii_qr": qr_opt.as_ref().map(|q| &q.ascii_qr),
