@@ -1022,6 +1022,13 @@ impl AccountManager {
         self.active_account.read().await.clone()
     }
 
+    /// Lets a test run an account on a connection of its own.
+    #[cfg(test)]
+    pub(crate) async fn insert_engine(&self, account_id: &str, engine: Arc<WhatsAppEngine>) {
+        let mut accounts = self.accounts.write().await;
+        accounts.insert(account_id.to_string(), engine);
+    }
+
     pub async fn get_account(&self, account_id: Option<&str>) -> Result<Arc<WhatsAppEngine>> {
         let target_id = match account_id {
             Some(id) if !id.trim().is_empty() => id.trim().to_string(),
