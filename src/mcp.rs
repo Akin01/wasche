@@ -13,7 +13,7 @@ use crate::archive::{
 use crate::import::{ColumnOverrides, ParsedSheet};
 use crate::pacing::normalize_phone_number;
 use crate::sidecar::SidecarHandle;
-use crate::whatsapp::{ConnectionStatus, DeleteScope};
+use crate::whatsapp::DeleteScope;
 
 #[derive(Clone)]
 pub struct WascheMcpServer {
@@ -1190,23 +1190,7 @@ impl WascheMcpServer {
                 );
                 Ok(response)
             }
-            None => {
-                let status = engine.get_status().await;
-                if matches!(status, ConnectionStatus::Connected { .. }) {
-                    Ok("WhatsApp is already connected and authenticated on this account. No QR code needed.".to_string())
-                } else if let Some(error) = engine.failure().await {
-                    Ok(format!("No QR code: the account is not started. {error}"))
-                } else if let (Some(phone), _) = engine.read_stored_identity() {
-                    Ok(format!(
-                        "No QR code: this account is linked to +{phone} but offline, and connects again by itself. If the number was unlinked on the phone, call 'whatsapp_reset_account_pairing' to link it again."
-                    ))
-                } else {
-                    Ok(format!(
-                        "No active QR code available yet. Current status: {:?}",
-                        status
-                    ))
-                }
-            }
+            None => Ok(engine.qr_hint().await.unwrap_or_default()),
         }
     }
 

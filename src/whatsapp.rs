@@ -251,6 +251,7 @@ pub struct WhatsAppEngine {
     /// Cancelled by [`Self::shutdown`]: an engine that is still starting gives up.
     stopped: CancellationToken,
     event_tx: mpsc::UnboundedSender<Arc<wa_events::Event>>,
+    reconnects: Arc<Reconnects>,
     /// Parts of the phone's history that are downloaded but not stored yet.
     unstored_history: Arc<AtomicUsize>,
     /// Media cache files whose download failed this run (expired on the CDN): previews do not
@@ -269,7 +270,64 @@ const HISTORY_POLL: std::time::Duration = std::time::Duration::from_millis(200);
 
 struct EngineEventHandler {
     tx: mpsc::UnboundedSender<Arc<wa_events::Event>>,
+    reconnects: Arc<Reconnects>,
     unstored_history: Arc<AtomicUsize>,
+}
+
+/// After this long a connection was a working one, and its loss a new problem. Well above the
+/// minute or two that a server which goes silent right after the login can hold a connection.
+const WORKING_CONNECTION: std::time::Duration = std::time::Duration::from_secs(5 * 60);
+
+/// What wasche adds to the client's reconnect loop, which is the only one: an account must never
+/// have a second. The client waits 1, 1, 2, 3, 5, 8 s and so on up to 15 minutes, 10% more or
+/// less, and starts over when a connection that lasted 30 s closes. Nothing else may reconnect
+/// on a timer or per event: that skips the wait and can cut off a login.
+struct Reconnects {
+    session_db_path: PathBuf,
+    client: std::sync::OnceLock<std::sync::Weak<Client>>,
+    connected_since: std::sync::Mutex<Option<tokio::time::Instant>>,
+}
+
+impl Reconnects {
+    fn connected(&self) {
+        *self.connected_since.lock().unwrap() = Some(tokio::time::Instant::now());
+    }
+
+    /// Runs inside the client's loop, before it decides whether and when to connect again.
+    fn disconnected(&self) {
+        let connected_since = self.connected_since.lock().unwrap().take();
+        let Some(client) = self.client.get().and_then(std::sync::Weak::upgrade) else {
+            return;
+        };
+        // Only when it is certain that no number is linked: a login that can't be read counts.
+        if client.pn().is_none() && matches!(linked_device(&self.session_db_path), Ok(None)) {
+            info!("The connection ended before a number was linked; not connecting again");
+            client.set_auto_reconnect(false);
+            return;
+        }
+        if connected_since.is_some_and(|since| since.elapsed() >= WORKING_CONNECTION) {
+            tokio::spawn(skip_old_wait(Arc::downgrade(&client)));
+        }
+    }
+}
+
+/// The client does not start its waits over when a connection went silent instead of closing, as
+/// after the computer slept: it would go on with the long wait of an outage that is long past.
+async fn skip_old_wait(client: std::sync::Weak<Client>) {
+    // By then the client waits. Waits that are this long leave no doubt that it still does, so
+    // no login is cut off.
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    if let Some(client) = client.upgrade()
+        && client.stats().reconnect_errors > 3
+    {
+        client.reconnect_immediately().await;
+    }
+}
+
+/// Whether the client has ended for good and only a new engine can connect the account: it was
+/// stopped, WhatsApp ended the session, or the connection closed before a number was linked.
+fn has_ended(client: &Client) -> bool {
+    !client.auto_reconnect_enabled() || client.shutdown_signal().is_fired()
 }
 
 /// See [`WhatsAppEngine::hold_history`]. When it is dropped and the engine still runs, the engine
@@ -295,7 +353,10 @@ impl Drop for HeldHistory {
         tokio::spawn(async move {
             while let Some(engine) = engine.upgrade() {
                 if !engine.is_receiving_history().await {
-                    if let Ok(client) = engine.get_client().await {
+                    // An account that is offline gets it with its next connection.
+                    if engine.is_connected().await
+                        && let Ok(client) = engine.get_client().await
+                    {
                         client.reconnect_immediately().await;
                     }
                     break;
@@ -310,8 +371,13 @@ impl Drop for HeldHistory {
 
 impl wa_events::EventHandler for EngineEventHandler {
     fn handle_event(&self, event: Arc<wa_events::Event>) {
-        if matches!(*event, wa_events::Event::HistorySync(_)) {
-            self.unstored_history.fetch_add(1, Ordering::AcqRel);
+        match *event {
+            wa_events::Event::HistorySync(_) => {
+                self.unstored_history.fetch_add(1, Ordering::AcqRel);
+            }
+            wa_events::Event::Connected(_) => self.reconnects.connected(),
+            wa_events::Event::Disconnected(_) => self.reconnects.disconnected(),
+            _ => {}
         }
         let _ = self.tx.send(event);
     }
@@ -327,6 +393,11 @@ impl WhatsAppEngine {
         let engine = Arc::new(Self {
             account_id: std::sync::RwLock::new(account_id.to_string()),
             archive,
+            reconnects: Arc::new(Reconnects {
+                session_db_path: session_db_path.clone(),
+                client: std::sync::OnceLock::new(),
+                connected_since: std::sync::Mutex::new(None),
+            }),
             session_db_path,
             client: Arc::new(RwLock::new(None)),
             status: Arc::new(RwLock::new(ConnectionStatus::Disconnected)),
@@ -367,6 +438,7 @@ impl WhatsAppEngine {
     fn event_handler(&self) -> EngineEventHandler {
         EngineEventHandler {
             tx: self.event_tx.clone(),
+            reconnects: Arc::clone(&self.reconnects),
             unstored_history: Arc::clone(&self.unstored_history),
         }
     }
@@ -468,7 +540,7 @@ impl WhatsAppEngine {
     }
     pub async fn start(
         self: &Arc<Self>,
-        mut event_rx: mpsc::UnboundedReceiver<Arc<wa_events::Event>>,
+        event_rx: mpsc::UnboundedReceiver<Arc<wa_events::Event>>,
     ) -> Result<()> {
         let mut bot_handle = self.bot_handle.lock().await;
         let bot = tokio::select! {
@@ -476,13 +548,18 @@ impl WhatsAppEngine {
             _ = self.stopped.cancelled() => return Ok(()),
             bot = self.build_bot() => bot?,
         };
+        *bot_handle = Some(self.run_bot(bot, event_rx).await);
+        Ok(())
+    }
 
+    async fn run_bot(
+        self: &Arc<Self>,
+        bot: Bot,
+        mut event_rx: mpsc::UnboundedReceiver<Arc<wa_events::Event>>,
+    ) -> BotHandle {
+        let _ = self.reconnects.client.set(Arc::downgrade(&bot.client()));
         let handle = bot.spawn();
-        let client = handle.client();
-
-        *self.client.write().await = Some(client);
-        *bot_handle = Some(handle);
-        drop(bot_handle);
+        *self.client.write().await = Some(handle.client());
         *self.status.write().await = ConnectionStatus::Connecting;
         // Files of messages deleted while the daemon was stopping.
         self.purge_media_cache();
@@ -495,7 +572,7 @@ impl WhatsAppEngine {
             }
         });
 
-        Ok(())
+        handle
     }
 
     /// Opens the session store and builds its client, not connected yet.
@@ -589,17 +666,12 @@ impl WhatsAppEngine {
             }
             E::PairingQrCodesExhausted(exhausted) => {
                 self.clear_qr().await;
+                // The client now ends, or still waits for a pairing code (see `get_status`).
+                *self.status.write().await = ConnectionStatus::Connecting;
                 warn!(
                     "WhatsApp pairing QR codes exhausted (disconnected: {})",
                     exhausted.disconnected
                 );
-                if exhausted.disconnected {
-                    if let Some(client) = self.client.read().await.clone() {
-                        tokio::spawn(async move {
-                            let _ = client.reconnect_immediately().await;
-                        });
-                    }
-                }
             }
             E::Connected(_) => {
                 self.clear_qr().await;
@@ -796,45 +868,10 @@ impl WhatsAppEngine {
             }
             E::Disconnected(d) => {
                 info!("WhatsApp client disconnected: {:?}", d);
-                let (stored_phone, _) = self.read_stored_identity();
-                if stored_phone.is_some() {
-                    *self.status.write().await = ConnectionStatus::Connecting;
-                } else {
-                    *self.status.write().await = ConnectionStatus::Disconnected;
-                }
-                // Weak: a client waiting out its backoff would keep the session file open after a
-                // shutdown, and Windows does not move or delete a folder with an open file.
-                let client = self.client.read().await.as_ref().map(Arc::downgrade);
-                if let Some(client) = client {
-                    let status_ref = Arc::clone(&self.status);
-                    tokio::spawn(async move {
-                        let mut backoff_secs = 2u64;
-                        const MAX_BACKOFF_SECS: u64 = 60u64;
-                        loop {
-                            tokio::time::sleep(tokio::time::Duration::from_secs(backoff_secs))
-                                .await;
-                            {
-                                let current_status = status_ref.read().await;
-                                if matches!(
-                                    *current_status,
-                                    ConnectionStatus::Connected { .. }
-                                        | ConnectionStatus::Disconnected
-                                ) {
-                                    break;
-                                }
-                            }
-                            let Some(client) = client.upgrade() else {
-                                break;
-                            };
-                            info!(
-                                "Attempting to reconnect WhatsApp client (backoff: {}s)...",
-                                backoff_secs
-                            );
-                            let _ = client.reconnect_immediately().await;
-                            backoff_secs = std::cmp::min(backoff_secs * 2, MAX_BACKOFF_SECS);
-                        }
-                    });
-                }
+                // A code is only good for the connection it came with.
+                self.clear_qr().await;
+                // Until the client has ended, see `get_status`.
+                *self.status.write().await = ConnectionStatus::Connecting;
             }
             E::LoggedOut(l) => {
                 warn!("WhatsApp client logged out (reason: {:?})", l.reason);
@@ -893,8 +930,18 @@ impl WhatsAppEngine {
         }
     }
 
+    /// The state as the client has it now: not every end of a connection comes with an event.
     pub async fn get_status(&self) -> ConnectionStatus {
-        self.status.read().await.clone()
+        let status = self.status.read().await.clone();
+        let client = self.client.read().await;
+        match (&status, client.as_deref()) {
+            (ConnectionStatus::Failed { .. }, _) | (_, None) => status,
+            (_, Some(client)) if has_ended(client) => ConnectionStatus::Disconnected,
+            (ConnectionStatus::Connected { .. }, Some(client)) if !client.is_logged_in() => {
+                ConnectionStatus::Connecting
+            }
+            _ => status,
+        }
     }
 
     pub async fn is_connected(&self) -> bool {
@@ -919,6 +966,34 @@ impl WhatsAppEngine {
     /// The QR code that can be scanned now.
     pub async fn get_qr_info(&self) -> Option<QrInfo> {
         self.qr_info.read().await.clone()
+    }
+
+    /// Why there is no QR code and what to do about it; `None` when there is one.
+    pub async fn qr_hint(&self) -> Option<String> {
+        if self.qr_info.read().await.is_some() {
+            return None;
+        }
+        let status = self.get_status().await;
+        let ended = self.client.read().await.as_deref().is_some_and(has_ended);
+        let (phone, _) = self.read_stored_identity();
+        Some(match (&status, phone) {
+            (ConnectionStatus::Connected { .. }, _) => {
+                "WhatsApp is already connected and authenticated on this account. No QR code needed.".to_string()
+            }
+            (ConnectionStatus::Failed { error }, _) => {
+                format!("No QR code: the account is not started. {error}")
+            }
+            (_, Some(phone)) if ended => format!(
+                "No QR code: this account is linked to +{phone}, but WhatsApp ended its session and it does not connect again by itself. If the number was unlinked on the phone, call 'whatsapp_reset_account_pairing' to link it again; otherwise restart wasche."
+            ),
+            (_, Some(phone)) => format!(
+                "No QR code: this account is linked to +{phone} but offline, and connects again by itself. If the number was unlinked on the phone, call 'whatsapp_reset_account_pairing' to link it again."
+            ),
+            (_, None) if ended => {
+                "No QR code: the connection to WhatsApp ended before a number was linked, and the account does not connect again by itself. Call 'whatsapp_reset_account_pairing' for a new QR code.".to_string()
+            }
+            _ => format!("No active QR code available yet. Current status: {status:?}"),
+        })
     }
 
     pub fn archive(&self) -> &Archive {
@@ -1080,6 +1155,11 @@ impl WhatsAppEngine {
 
     pub async fn pair_with_phone(&self, phone: &str) -> Result<String> {
         let client = self.get_client().await?;
+        if has_ended(&client) {
+            return Err(anyhow!(
+                "the account is not connecting to WhatsApp any more. Reset its pairing, then ask for a new code"
+            ));
+        }
         let code = client
             .pair_with_code(whatsapp_rust::pair_code::PairCodeOptions {
                 phone_number: phone.to_string(),
@@ -3538,6 +3618,7 @@ pub fn normalize_user_jid(jid_str: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::time::Duration;
     use whatsapp_rust::types::message::{MessageInfo, MessageSource};
     use whatsapp_rust::waproto::protobuf;
 
@@ -3568,6 +3649,152 @@ mod tests {
             error_with_causes(&printed),
             "IQ request failed: client is not connected"
         );
+    }
+
+    /// Counts the connection attempts of a client.
+    struct Dials(Arc<AtomicUsize>);
+
+    impl whatsapp_rust::ConnectAdmission for Dials {
+        fn delay(&self) -> Duration {
+            self.0.fetch_add(1, Ordering::SeqCst);
+            Duration::ZERO
+        }
+    }
+
+    /// Runs an engine with a client that can't reach a server, and counts its attempts.
+    async fn offline_engine(dir: &Path, linked: bool) -> (Arc<WhatsAppEngine>, Arc<AtomicUsize>) {
+        let session_db = dir.join("session.db");
+        let dials = Arc::new(AtomicUsize::new(0));
+        let build = async || {
+            let store = SqliteStore::open(&session_db.to_string_lossy())
+                .await
+                .unwrap();
+            Bot::builder()
+                .with_backend(store)
+                .with_transport_factory(
+                    whatsapp_rust::transport::TokioWebSocketTransportFactory::new()
+                        .with_url("no server"),
+                )
+                .with_version((2, 3000, 1))
+                .with_connect_admission(Dials(Arc::clone(&dials)))
+        };
+        // Creates the device that is linked below.
+        drop(build().await.build().await.unwrap());
+        if linked {
+            let changed = rusqlite::Connection::open(&session_db)
+                .unwrap()
+                .execute("UPDATE device SET pn = '12025550101:7@s.whatsapp.net'", [])
+                .unwrap();
+            assert_eq!(changed, 1);
+        }
+        let archive = Archive::in_memory().unwrap();
+        let (engine, events) = WhatsAppEngine::new("work", session_db.clone(), archive);
+        let bot = build()
+            .await
+            .with_event_handler(engine.event_handler())
+            .build()
+            .await
+            .unwrap();
+        assert_eq!(bot.client().pn().is_some(), linked);
+        let handle = engine.run_bot(bot, events).await;
+        *engine.bot_handle.lock().await = Some(handle);
+        (engine, dials)
+    }
+
+    /// As when the server drops the connection.
+    fn lose_connection(engine: &WhatsAppEngine) {
+        use whatsapp_rust::transport::DisconnectReason;
+        let lost = wa_events::Disconnected::builder()
+            .reason(DisconnectReason::Unknown)
+            .build();
+        let handler = engine.event_handler();
+        wa_events::EventHandler::handle_event(
+            &handler,
+            Arc::new(wa_events::Event::Disconnected(lost)),
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn lost_connections_do_not_add_up_to_more_attempts() {
+        let dir = tempfile::tempdir().unwrap();
+        let (engine, dials) = offline_engine(dir.path(), true).await;
+        for _ in 0..5 {
+            lose_connection(&engine);
+            tokio::time::sleep(Duration::from_secs(1)).await;
+        }
+        tokio::time::sleep(Duration::from_secs(600)).await;
+        // One loop that waits 1, 1, 2, 3, 5, 8 s and so on, 10% more or less.
+        let attempts = dials.load(Ordering::SeqCst);
+        assert!((13..=14).contains(&attempts), "{attempts} attempts");
+        assert_eq!(engine.get_status().await, ConnectionStatus::Connecting);
+
+        engine.shutdown().await;
+        let attempts = dials.load(Ordering::SeqCst);
+        tokio::time::sleep(Duration::from_secs(3600)).await;
+        assert_eq!(dials.load(Ordering::SeqCst), attempts);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn losing_a_connection_that_worked_ends_the_wait_of_an_older_outage() {
+        let dir = tempfile::tempdir().unwrap();
+        let (engine, dials) = offline_engine(dir.path(), true).await;
+        tokio::time::sleep(Duration::from_secs(1100)).await;
+        let attempts = dials.load(Ordering::SeqCst);
+
+        let connected = wa_events::Event::Connected(wa_events::Connected::builder().build());
+        let handler = engine.event_handler();
+        wa_events::EventHandler::handle_event(&handler, Arc::new(connected));
+        tokio::time::sleep(WORKING_CONNECTION).await;
+        assert_eq!(dials.load(Ordering::SeqCst), attempts);
+        lose_connection(&engine);
+        tokio::time::sleep(Duration::from_secs(3)).await;
+        assert!(dials.load(Ordering::SeqCst) >= attempts + 3);
+
+        // One that was lost at once does not.
+        tokio::time::sleep(Duration::from_secs(1100)).await;
+        let attempts = dials.load(Ordering::SeqCst);
+        lose_connection(&engine);
+        tokio::time::sleep(Duration::from_secs(3)).await;
+        assert_eq!(dials.load(Ordering::SeqCst), attempts);
+        engine.shutdown().await;
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn only_an_account_without_a_number_stops_when_its_connection_ends() {
+        let dir = tempfile::tempdir().unwrap();
+        let (engine, dials) = offline_engine(dir.path(), false).await;
+        let code = wa_events::PairingQrCode::builder()
+            .code("2@code".to_string())
+            .timeout(Duration::from_secs(20))
+            .build();
+        let event = wa_events::Event::PairingQrCode(code);
+        engine.handle_protocol_event(Arc::new(event)).await;
+        assert!(engine.qr_hint().await.is_none());
+        lose_connection(&engine);
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        let attempts = dials.load(Ordering::SeqCst);
+        tokio::time::sleep(Duration::from_secs(3600)).await;
+        assert_eq!(dials.load(Ordering::SeqCst), attempts);
+        assert_eq!(engine.get_status().await, ConnectionStatus::Disconnected);
+        assert!(engine.get_qr_info().await.is_none());
+        let hint = engine.qr_hint().await.unwrap();
+        assert!(hint.contains("whatsapp_reset_account_pairing"), "{hint}");
+        engine.shutdown().await;
+
+        // A login that can't be read may hold a number.
+        let (engine, dials) = offline_engine(dir.path(), false).await;
+        let unreadable = dir.path().join("unreadable.db");
+        std::fs::write(&unreadable, "not a database, and longer than its header").unwrap();
+        let reconnects = Reconnects {
+            session_db_path: unreadable,
+            client: engine.reconnects.client.clone(),
+            connected_since: std::sync::Mutex::new(None),
+        };
+        reconnects.disconnected();
+        let attempts = dials.load(Ordering::SeqCst);
+        tokio::time::sleep(Duration::from_secs(600)).await;
+        assert!(dials.load(Ordering::SeqCst) > attempts + 5);
+        engine.shutdown().await;
     }
 
     #[tokio::test]

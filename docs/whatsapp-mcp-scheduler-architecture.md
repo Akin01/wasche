@@ -96,6 +96,11 @@ Wasche supports running multiple WhatsApp phone numbers concurrently within a si
    - One login runs once: a copy of a login that another account uses (the same linked device, not just the same number) is not started, and can't be added.
    - Account IDs that differ only in case are refused, because they are one folder on Windows and macOS.
    - A rename stops the engine, because Windows does not move a folder with open files. WhatsApp has the receipt for a part of the history before the part is downloaded and does not send it again, so the rename first waits until the parts being received are stored (`hold_history` in `src/whatsapp.rs`). Parts announced meanwhile stay unanswered and arrive after the reconnect.
+   - Reconnecting is left to the WhatsApp client library: one loop per account, which ends when the engine is stopped (`Reconnects` in `src/whatsapp.rs`).
+     - It waits 1, 1, 2, 3, 5, 8, 13, 21, 34, 55, 89 s and so on between attempts, up to 15 minutes, each 10% more or less, and longer after a rate limit. An account is therefore back after at most about 60% of the time it was offline, plus one attempt, and no later than about 16 minutes.
+     - The waits start over after a connection that lasted 30 s, so a server that accepts a login and then drops it does not reset them. A connection that went silent, as after the computer slept, does not start them over in the library; wasche does that when the account had been connected for 5 minutes.
+     - Reconnects that WhatsApp asks for, as right after linking, are immediate. A session that WhatsApp ended, and an account without a number whose connection ends, are not connected again.
+     - Nothing else may reconnect on a timer: it would skip the waits and can cut off a login.
 2. **Daemon and MCP Bridge Processes**:
    - **Daemon (`wasche daemon`)**: Binds TCP port `3030` before opening any session (the port is the single-instance lock; there is no fallback port, and a second daemon exits), then starts the HTTP REST API, runs the scheduler sidecar, and maintains persistent WebSocket connections. It runs until `wasche stop` (`POST /api/daemon/shutdown`) or Ctrl+C.
    - **MCP Bridge (`wasche`)**: Every MCP client process probes the port. With no daemon answering, it starts `wasche daemon` detached from itself (its own process group, and on Windows outside the client's job object) with the same data directory, waits for it, and then forwards all tool calls via HTTP. MCP clients stop their server processes when idle or when a session ends; that only ends a bridge, never the daemon.
@@ -214,7 +219,7 @@ Wasche implements a dual-tier failure mitigation strategy protecting anti-ban he
 
 | Error Classification | Error Examples | Handling Strategy |
 | :--- | :--- | :--- |
-| **Transport / Socket** | `client is not connected`, `NotConnected`, TLS reset | Postponed in `queued` status; engine triggers `reconnect_immediately()`; 0 retries consumed. |
+| **Transport / Socket** | `client is not connected`, `NotConnected`, TLS reset | An offline account claims no recipients: they stay `queued`, 0 retries consumed, and the worker goes on when the account has reconnected. When the connection drops after a recipient was claimed, it is retried like a transient protocol error. |
 | **Transient Protocol** | `timeout`, `IQ timeout`, `server overload`, a rate limit (429) reported as `IQ request failed` (group details, device lists, key requests for a direct message), connection lost before the message was sent (`the connection bound to this operation has retired`, `encrypt/send error: sender poisoned by an earlier transport failure`) | **Automated Backoff Retry**: Rescheduled with progressive delay; increments `retry_count`. |
 | **Permanent Protocol** | Invalid JID format, phone not on WhatsApp, recipient blocked, a rate limit (429) on a group member's key request (`server error: code=429`) or on a media upload (unless the server's answer says `rate limit` or `overload`), any other `encrypt/send error` (the message may already have gone out) | **Permanent Failure**: Immediately marked `failed`, logged with exact reason; skips retries. |
 

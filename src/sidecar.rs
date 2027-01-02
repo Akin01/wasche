@@ -839,9 +839,7 @@ impl SidecarWorker {
                     "WhatsApp account '{}' not connected; waiting up to 10s...",
                     account_id
                 );
-                if let Ok(client) = engine.get_client().await {
-                    let _ = client.reconnect_immediately().await;
-                }
+                // The account reconnects by itself; until then its recipients stay queued.
                 if let Err(e) = engine.wait_until_connected(10).await {
                     warn!(
                         "Account '{}' connection failed: {}; worker waiting 5s",

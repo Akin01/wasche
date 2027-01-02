@@ -32,7 +32,7 @@ Parameter notation:
 | `whatsapp_remove_account` | `account_id` | Shuts down account engine, drops connection, and removes local workspace. Fails, and keeps the account, when its login can't be deleted because a program uses the folder. |
 | `whatsapp_rename_account` | `old_account_id`, `new_account_id` | Renames an account identifier across databases, directories, and campaigns. The account disconnects for a moment and reconnects without linking again. While the phone is sending chat history, it waits up to 10 seconds for the part that is being loaded, then fails and asks to try again later. Refused while the account is sending a campaign, and when the new ID differs only in upper and lower case from another account's; if the account's folder can't be moved, nothing changes. |
 | `whatsapp_get_status` | `account_id?` | Checks WhatsApp connection status, paired phone number, and push name. |
-| `whatsapp_get_qr_code` | `account_id?` | Generates WhatsApp pairing QR code (raw string, terminal ASCII, deep link, local HTML file). |
+| `whatsapp_get_qr_code` | `account_id?` | Generates WhatsApp pairing QR code (raw string, terminal ASCII, deep link, local HTML file). Without a code to scan, it says why and what to do next (`hint` in the daemon's answer). An account whose connection ends before a number is linked needs `whatsapp_reset_account_pairing` for a new code. |
 | `whatsapp_pair_with_phone` | `phone_number`, `account_id?` | Requests an 8-character pairing code to link phone without scanning QR. |
 | `whatsapp_reset_account_pairing` | `account_id`, optional `link_history_days` | Clears local pairing session and keys for an account, preparing it for re-pairing. `link_history_days` sets the history asked for when the number is linked again. |
 
