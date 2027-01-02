@@ -363,8 +363,10 @@ impl WebDashboard {
                     .await
                 {
                     Ok(engine) => {
+                        // A new account has no number yet: this one took up a kept login.
+                        let (kept_phone, _) = engine.read_stored_identity();
                         let mut pairing_code = None;
-                        if let Some(p) = phone {
+                        if let Some(p) = phone.filter(|_| kept_phone.is_none()) {
                             let digits: String = p.chars().filter(|c| c.is_ascii_digit()).collect();
                             if !digits.is_empty() {
                                 match engine.pair_with_phone(&digits).await {
@@ -384,7 +386,9 @@ impl WebDashboard {
                         let res_json = serde_json::json!({
                             "success": true,
                             "account_id": id,
-                            "pairing_code": pairing_code
+                            "pairing_code": pairing_code,
+                            "reused_login": kept_phone.is_some(),
+                            "phone_number": kept_phone
                         });
                         (
                             "200 OK",
@@ -392,11 +396,7 @@ impl WebDashboard {
                             serde_json::to_vec(&res_json).unwrap(),
                         )
                     }
-                    Err(e) => (
-                        "400 Bad Request",
-                        "application/json",
-                        format!(r#"{{"error":"{}"}}"#, e).into_bytes(),
-                    ),
+                    Err(e) => error_response("400 Bad Request", &e.to_string()),
                 }
             } else {
                 (
@@ -454,9 +454,10 @@ impl WebDashboard {
             && path.starts_with("/api/accounts/")
             && path.ends_with("/rename")
         {
-            let old_id = path
-                .trim_start_matches("/api/accounts/")
-                .trim_end_matches("/rename");
+            let old_id = percent_decode_str(
+                path.trim_start_matches("/api/accounts/")
+                    .trim_end_matches("/rename"),
+            );
             let new_id = if let Some(query) = uri.split('?').nth(1) {
                 query
                     .split('&')
@@ -482,13 +483,9 @@ impl WebDashboard {
             });
 
             if let Some(nid) = new_id {
-                match self.account_manager.rename_account(old_id, &nid).await {
+                match self.account_manager.rename_account(&old_id, &nid).await {
                     Ok(_) => ("200 OK", "application/json", b"{\"success\":true}".to_vec()),
-                    Err(e) => (
-                        "400 Bad Request",
-                        "application/json",
-                        format!(r#"{{"error":"{}"}}"#, e).into_bytes(),
-                    ),
+                    Err(e) => error_response("400 Bad Request", &e.to_string()),
                 }
             } else {
                 (
@@ -507,34 +504,46 @@ impl WebDashboard {
             let acc_id = percent_decode_str(acc_id);
             match self.account_manager.remove_account(&acc_id).await {
                 Ok(_) => ("200 OK", "application/json", b"{\"success\":true}".to_vec()),
-                Err(e) => (
-                    "400 Bad Request",
-                    "application/json",
-                    format!(r#"{{"error":"{}"}}"#, e).into_bytes(),
-                ),
+                Err(e) => error_response("400 Bad Request", &e.to_string()),
             }
         } else if method == "POST"
             && path.starts_with("/api/accounts/")
             && path.ends_with("/reset-pairing")
         {
-            let acc_id = path
-                .trim_start_matches("/api/accounts/")
-                .trim_end_matches("/reset-pairing");
+            let acc_id = percent_decode_str(
+                path.trim_start_matches("/api/accounts/")
+                    .trim_end_matches("/reset-pairing"),
+            );
             let link_history_days = match link_history_days_param(request_str) {
                 Ok(days) => days,
                 Err(response) => return response,
             };
-            match self
-                .account_manager
-                .reset_account_pairing(acc_id, link_history_days)
-                .await
-            {
-                Ok(_) => ("200 OK", "application/json", b"{\"success\":true}".to_vec()),
-                Err(e) => (
-                    "400 Bad Request",
-                    "application/json",
-                    format!(r#"{{"error":"{}"}}"#, e).into_bytes(),
+            let only_unlinked =
+                request_json(request_str).and_then(|body| body.get("only_unlinked").cloned());
+            let accounts = &self.account_manager;
+            let reset = match only_unlinked {
+                None | Some(serde_json::Value::Null | serde_json::Value::Bool(false)) => accounts
+                    .reset_account_pairing(&acc_id, link_history_days)
+                    .await
+                    .map(|_| true),
+                Some(serde_json::Value::Bool(true)) => {
+                    accounts
+                        .reset_unlinked_pairing(&acc_id, link_history_days)
+                        .await
+                }
+                Some(_) => {
+                    return error_response(
+                        "400 Bad Request",
+                        "only_unlinked must be true or false",
+                    );
+                }
+            };
+            match reset {
+                Ok(reset) => json_response(
+                    "200 OK",
+                    &serde_json::json!({ "success": true, "reset": reset }),
                 ),
+                Err(e) => error_response("400 Bad Request", &e.to_string()),
             }
         } else if method == "GET" && path.starts_with("/api/accounts/") && path.ends_with("/qr") {
             let acc_id = path
@@ -554,6 +563,8 @@ impl WebDashboard {
                     };
                     let res = serde_json::json!({
                         "status": status_str,
+                        "phone_number": engine.read_stored_identity().0,
+                        "error": engine.failure().await,
                         "raw_code": qr_opt.as_ref().map(|q| &q.raw_code),
                         "deep_link": qr_opt.as_ref().map(|q| &q.deep_link),
                         "ascii_qr": qr_opt.as_ref().map(|q| &q.ascii_qr),
@@ -3813,6 +3824,124 @@ mod tests {
             dir.path().to_path_buf(),
         );
         (web, archive, dir)
+    }
+
+    #[tokio::test]
+    async fn account_routes_decode_the_id_and_say_why_they_refuse() {
+        let (web, archive, _dir) = dashboard().await;
+        for id in ["büro", "sales"] {
+            let body = json!({ "account_id": id });
+            let (status, _) = call(&web, "POST", "/api/accounts/add", Some(body)).await;
+            assert_eq!(status, "200 OK");
+        }
+        // Its name, quotes included, is in the reason.
+        let campaign = archive
+            .create_campaign("büro", "The \"big\" one", "Hi", None, 25, 90, None, 1)
+            .unwrap();
+        let set_status = |status| archive.update_campaign_status(campaign, status, 1).unwrap();
+        set_status("running");
+
+        let rename = "/api/accounts/b%C3%BCro/rename";
+        for (uri, body, reason) in [
+            (
+                "/api/accounts/add",
+                json!({ "account_id": "SALES" }),
+                "'sales' already exists",
+            ),
+            (
+                rename,
+                json!({ "new_id": "Sales" }),
+                "'sales' already exists",
+            ),
+            (rename, json!({ "new_id": "office" }), "The \"big\" one"),
+            (
+                "/api/accounts/SALES/reset-pairing",
+                json!({}),
+                "'SALES' not found",
+            ),
+            ("/api/accounts/SALES/remove", json!({}), "'SALES' not found"),
+        ] {
+            let (status, body) = call(&web, "POST", uri, Some(body)).await;
+            assert_eq!(status, "400 Bad Request", "{uri}");
+            assert!(body["error"].as_str().unwrap().contains(reason), "{body}");
+        }
+
+        set_status("paused");
+        let body = json!({ "new_id": "office" });
+        let (status, _) = call(&web, "POST", rename, Some(body)).await;
+        assert_eq!(status, "200 OK");
+        let mut accounts = archive.get_managed_accounts().unwrap();
+        accounts.sort();
+        assert_eq!(accounts, ["office", "sales"]);
+    }
+
+    /// The QR window renews an expired code on its own, also when the number was linked just
+    /// before.
+    #[tokio::test]
+    async fn a_reset_only_while_unlinked_keeps_a_login() {
+        let (web, archive, dir) = dashboard().await;
+        let session = dir.path().join("accounts/sales/session.db");
+        std::fs::create_dir_all(session.parent().unwrap()).unwrap();
+        rusqlite::Connection::open(&session)
+            .unwrap()
+            .execute_batch(
+                "CREATE TABLE device (id INTEGER PRIMARY KEY, pn TEXT, push_name TEXT);
+                 INSERT INTO device (pn) VALUES ('12025550101:7@s.whatsapp.net');",
+            )
+            .unwrap();
+        let linked = || crate::whatsapp::linked_phone(&session).unwrap();
+        archive.add_managed_account("sales", 1).unwrap();
+
+        let uri = "/api/accounts/sales/reset-pairing";
+        // First without a running engine, as when the number was linked while it stopped.
+        for _ in 0..2 {
+            let body = json!({ "only_unlinked": true });
+            let (status, answer) = call(&web, "POST", uri, Some(body)).await;
+            assert_eq!(status, "200 OK");
+            assert_eq!(linked().as_deref(), Some("12025550101"));
+            assert_eq!(answer, json!({ "success": true, "reset": false }));
+        }
+        let body = json!({ "only_unlinked": "yes" });
+        let (status, _) = call(&web, "POST", uri, Some(body)).await;
+        assert_eq!(status, "400 Bad Request");
+
+        // Released dashboards and MCP servers send no such field, and get a new code.
+        let body = json!({ "link_history_days": null });
+        let (status, answer) = call(&web, "POST", uri, Some(body)).await;
+        assert_eq!(status, "200 OK");
+        assert_eq!(answer, json!({ "success": true, "reset": true }));
+        assert_eq!(linked(), None);
+        let body = json!({ "only_unlinked": true });
+        let (_, answer) = call(&web, "POST", uri, Some(body)).await;
+        assert_eq!(answer, json!({ "success": true, "reset": true }));
+    }
+
+    #[tokio::test]
+    async fn adding_an_account_tells_a_reused_login_from_a_new_one() {
+        let (web, _archive, dir) = dashboard().await;
+        let folder = dir.path().join("accounts/kept");
+        std::fs::create_dir_all(&folder).unwrap();
+        rusqlite::Connection::open(folder.join("session.db"))
+            .unwrap()
+            .execute_batch(
+                "CREATE TABLE device (id INTEGER PRIMARY KEY, pn TEXT, push_name TEXT);
+                 INSERT INTO device (pn) VALUES ('12025550101:7@s.whatsapp.net');",
+            )
+            .unwrap();
+
+        for (id, phone) in [("kept", json!("12025550101")), ("new", Value::Null)] {
+            let body = json!({ "account_id": id });
+            let (status, added) = call(&web, "POST", "/api/accounts/add", Some(body)).await;
+            assert_eq!(status, "200 OK");
+            assert_eq!(added["success"], true);
+            assert_eq!(added["account_id"], id);
+            assert_eq!(added["reused_login"], !phone.is_null());
+            assert_eq!(added["phone_number"], phone);
+            // The QR window shows no code while a number is linked.
+            let (_, qr) = call(&web, "GET", &format!("/api/accounts/{id}/qr"), None).await;
+            assert_eq!(qr["phone_number"], phone);
+            assert_eq!(qr["error"], Value::Null);
+        }
     }
 
     /// Routes a request in-process, exactly as the TCP loop does.

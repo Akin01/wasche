@@ -1265,6 +1265,48 @@ async fn test_mcp_import_campaign_recipients_from_csv_file() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn test_mcp_add_account_names_a_reused_login() {
+    let dir = tempdir().unwrap();
+    let archive = Archive::open(dir.path().join("archive.db")).unwrap();
+    let account_manager = AccountManager::init(dir.path().to_path_buf(), archive.clone())
+        .await
+        .unwrap();
+    let (sidecar_handle, _worker) = SidecarHandle::new(archive, account_manager.clone());
+    let sidecar = Arc::new(sidecar_handle);
+    let web = Arc::new(wasche::web::WebDashboard::new(
+        account_manager.clone(),
+        sidecar.clone(),
+        13960,
+        dir.path().to_path_buf(),
+    ));
+    let bridge = WascheMcpServer::new_bridge(web.start().await.unwrap());
+    let direct = WascheMcpServer::new(account_manager, sidecar);
+
+    for (server, id, phone) in [
+        (&direct, "kept", "12025550101"),
+        (&bridge, "kept-2", "12025550102"),
+    ] {
+        let folder = dir.path().join("accounts").join(id);
+        std::fs::create_dir_all(&folder).unwrap();
+        rusqlite::Connection::open(folder.join("session.db"))
+            .unwrap()
+            .execute_batch(&format!(
+                "CREATE TABLE device (id INTEGER PRIMARY KEY, pn TEXT, push_name TEXT);
+                 INSERT INTO device (pn) VALUES ('{phone}:7@s.whatsapp.net');"
+            ))
+            .unwrap();
+        let added = server
+            .whatsapp_add_account(Parameters(LinkAccountParams {
+                account_id: id.to_string(),
+                link_history_days: None,
+            }))
+            .await
+            .unwrap();
+        assert!(added.contains(&format!("linked to +{phone}")), "{added}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn test_mcp_bridge_mode_groups_and_import() {
     let dir = tempdir().unwrap();
     let archive = Archive::open(dir.path().join("archive.db")).unwrap();

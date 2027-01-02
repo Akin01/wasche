@@ -92,6 +92,10 @@ Wasche supports running multiple WhatsApp phone numbers concurrently within a si
    - Each account maintains an isolated Signal/Noise session store:
      `data/accounts/<account_id>/session.db`
    - Preserves independent identity keys, prekeys, and multi-device pairings.
+   - The folder follows the account's ID. At startup, folders that belong to no account are deleted unless they hold a login: that one goes back to the account without a session it fits (see `login_of` in `src/account.rs`), or stays. Until an account has the login that may be its own back, it is `Failed` with the reason instead of starting on a new session; resetting its pairing links it anew and leaves the folder alone. A login that may be more than one account's stays where it is until its folder is renamed to `accounts/<account_id>`, stored messages tell whose it is, or it is added as an account of its own.
+   - One login runs once: a copy of a login that another account uses (the same linked device, not just the same number) is not started, and can't be added.
+   - Account IDs that differ only in case are refused, because they are one folder on Windows and macOS.
+   - A rename stops the engine, because Windows does not move a folder with open files. WhatsApp has the receipt for a part of the history before the part is downloaded and does not send it again, so the rename first waits until the parts being received are stored (`hold_history` in `src/whatsapp.rs`). Parts announced meanwhile stay unanswered and arrive after the reconnect.
 2. **Daemon and MCP Bridge Processes**:
    - **Daemon (`wasche daemon`)**: Binds TCP port `3030` before opening any session (the port is the single-instance lock; there is no fallback port, and a second daemon exits), then starts the HTTP REST API, runs the scheduler sidecar, and maintains persistent WebSocket connections. It runs until `wasche stop` (`POST /api/daemon/shutdown`) or Ctrl+C.
    - **MCP Bridge (`wasche`)**: Every MCP client process probes the port. With no daemon answering, it starts `wasche daemon` detached from itself (its own process group, and on Windows outside the client's job object) with the same data directory, waits for it, and then forwards all tool calls via HTTP. MCP clients stop their server processes when idle or when a session ends; that only ends a bridge, never the daemon.
@@ -642,6 +646,7 @@ The daemon stores the group chats and personal 1:1 chats of every linked number 
 | `GET` | `/api/chats/:account/:jid/avatar` / `…/avatar-image` | The chat's picture URL / the picture itself. |
 | `POST` / `GET` | `/api/accounts/:id/history/full-sync` | Request a full history sync (`from` unix seconds or `days`) / read the latest request. |
 | `GET` | `/api/accounts/:id/history/progress` | The current history sync run: percent, messages stored, last part time. |
+| `POST` | `/api/accounts/:id/reset-pairing` | Delete the account's login and start pairing again. With `only_unlinked: true`, an account with a linked number is left alone. Answers `reset`: whether it was done. |
 | `PUT` | `/api/accounts/:id/link-history` | Set `days` of history asked for at the next link. |
 
 ---

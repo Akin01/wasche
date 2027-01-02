@@ -261,8 +261,15 @@ export default function Modals() {
                 <ConfirmModal
                   title={(modal() as any)?.title || ''}
                   message={(modal() as any)?.message || ''}
+                  confirmLabel={(() => {
+                    const m = modal();
+                    return m?.type === 'confirm' ? m.confirmLabel : undefined;
+                  })()}
                   onConfirm={(modal() as any)?.onConfirm || (() => {})}
-                  onClose={handleClose}
+                  // What was confirmed can open another modal, which stays.
+                  onClose={() => {
+                    if (activeModal()?.type === 'confirm') handleClose();
+                  }}
                 />
               </Show>
 

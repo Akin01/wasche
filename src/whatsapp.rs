@@ -3,12 +3,15 @@
 use anyhow::{Context, Result, anyhow};
 use qrcode::QrCode;
 use qrcode::render::unicode;
+use rusqlite::OptionalExtension;
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use tokio::sync::{RwLock, mpsc};
+use tokio_util::sync::CancellationToken;
 use tracing::{debug, info, warn};
 
 use whatsapp_rust::features::message_edit;
@@ -23,12 +26,13 @@ use whatsapp_rust::types::presence::ReceiptType;
 use whatsapp_rust::wacore::stanza::groups::GroupNotificationAction;
 use whatsapp_rust::wacore::store::DevicePropsOverride;
 use whatsapp_rust::wacore::store::device::default_history_sync_config;
-use whatsapp_rust::wacore_binary::JidExt;
+use whatsapp_rust::wacore_binary::{JidExt, OwnedNodeRef};
 use whatsapp_rust::waproto::codec;
 use whatsapp_rust::{
-    AppStateResyncMode, EditRequest, GroupHierarchy, GroupMetadata, GroupOverview, MessageId,
-    MessageRef, ParticipantType, ProfilePictureRequest, ProfilePictureTarget, ProfilePictureType,
-    RevokeType, Server, SubgroupKind, SyncActionMessageRange, WAPatchName, message_range,
+    AppStateResyncMode, EditRequest, GroupHierarchy, GroupMetadata, GroupOverview, Interception,
+    InterceptorHandle, MessageId, MessageRef, ParticipantType, ProfilePictureRequest,
+    ProfilePictureTarget, ProfilePictureType, RevokeType, Server, SubgroupKind,
+    SyncActionMessageRange, WAPatchName, message_range,
 };
 
 use crate::archive::{
@@ -242,8 +246,13 @@ pub struct WhatsAppEngine {
     client: Arc<RwLock<Option<Arc<Client>>>>,
     status: Arc<RwLock<ConnectionStatus>>,
     qr_info: Arc<RwLock<Option<QrInfo>>>,
+    /// Held while the engine starts, so a shutdown never misses a client that is being built.
     bot_handle: Arc<tokio::sync::Mutex<Option<BotHandle>>>,
+    /// Cancelled by [`Self::shutdown`]: an engine that is still starting gives up.
+    stopped: CancellationToken,
     event_tx: mpsc::UnboundedSender<Arc<wa_events::Event>>,
+    /// Parts of the phone's history that are downloaded but not stored yet.
+    unstored_history: Arc<AtomicUsize>,
     /// Media cache files whose download failed this run (expired on the CDN): previews do not
     /// ask again until a restart, or until a full-size open re-uploads and caches them.
     media_misses: std::sync::Mutex<HashSet<PathBuf>>,
@@ -255,12 +264,55 @@ pub struct WhatsAppEngine {
     pending_sends: std::sync::Mutex<HashMap<String, String>>,
 }
 
+/// How often a stop looks whether the history has arrived.
+const HISTORY_POLL: std::time::Duration = std::time::Duration::from_millis(200);
+
 struct EngineEventHandler {
     tx: mpsc::UnboundedSender<Arc<wa_events::Event>>,
+    unstored_history: Arc<AtomicUsize>,
+}
+
+/// See [`WhatsAppEngine::hold_history`]. When it is dropped and the engine still runs, the engine
+/// reconnects to get what was held back, after the history it is receiving.
+pub struct HeldHistory {
+    engine: std::sync::Weak<WhatsAppEngine>,
+    held_back: Arc<AtomicBool>,
+    interceptor: Option<InterceptorHandle>,
+}
+
+impl HeldHistory {
+    pub fn belongs_to(&self, engine: &Arc<WhatsAppEngine>) -> bool {
+        self.engine.as_ptr() == Arc::as_ptr(engine)
+    }
+}
+
+impl Drop for HeldHistory {
+    fn drop(&mut self) {
+        if !self.held_back.load(Ordering::Acquire) {
+            return;
+        }
+        let (engine, interceptor) = (self.engine.clone(), self.interceptor.take());
+        tokio::spawn(async move {
+            while let Some(engine) = engine.upgrade() {
+                if !engine.is_receiving_history().await {
+                    if let Ok(client) = engine.get_client().await {
+                        client.reconnect_immediately().await;
+                    }
+                    break;
+                }
+                drop(engine);
+                tokio::time::sleep(HISTORY_POLL).await;
+            }
+            drop(interceptor);
+        });
+    }
 }
 
 impl wa_events::EventHandler for EngineEventHandler {
     fn handle_event(&self, event: Arc<wa_events::Event>) {
+        if matches!(*event, wa_events::Event::HistorySync(_)) {
+            self.unstored_history.fetch_add(1, Ordering::AcqRel);
+        }
         let _ = self.tx.send(event);
     }
 }
@@ -280,7 +332,9 @@ impl WhatsAppEngine {
             status: Arc::new(RwLock::new(ConnectionStatus::Disconnected)),
             qr_info: Arc::new(RwLock::new(None)),
             bot_handle: Arc::new(tokio::sync::Mutex::new(None)),
+            stopped: CancellationToken::new(),
             event_tx: tx,
+            unstored_history: Arc::new(AtomicUsize::new(0)),
             media_misses: std::sync::Mutex::new(HashSet::new()),
             media_downloads: tokio::sync::Semaphore::new(4),
             pending_sends: std::sync::Mutex::new(HashMap::new()),
@@ -297,20 +351,116 @@ impl WhatsAppEngine {
         *self.account_id.write().unwrap() = account_id.to_string();
     }
 
+    /// Shows an engine that is not going to be started as failed, with the reason.
+    pub async fn set_failed(&self, error: String) {
+        *self.status.write().await = ConnectionStatus::Failed { error };
+    }
+
+    /// Why the engine was not started; `None` for one that was.
+    pub async fn failure(&self) -> Option<String> {
+        match &*self.status.read().await {
+            ConnectionStatus::Failed { error } => Some(error.clone()),
+            _ => None,
+        }
+    }
+
+    fn event_handler(&self) -> EngineEventHandler {
+        EngineEventHandler {
+            tx: self.event_tx.clone(),
+            unstored_history: Arc::clone(&self.unstored_history),
+        }
+    }
+
+    /// Whether a part of the phone's history is being downloaded, decoded or stored, or a
+    /// message that can announce one waits to be read.
+    async fn is_receiving_history(&self) -> bool {
+        let client = self.client.read().await.clone();
+        if let Some(client) = client {
+            let report = client.memory_report().await;
+            if report.history_sync_tasks.entries > 0 || report.chat_lane_backlog > 0 {
+                return true;
+            }
+        }
+        // Read after the client's count: a part moves from there to here.
+        self.unstored_history.load(Ordering::Acquire) > 0
+    }
+
+    /// Prepares the engine for a stop: WhatsApp has the receipt for a part of the history before
+    /// it is downloaded and does not send it again, so a stop in between loses it. Waits up to
+    /// `wait` for the parts that are being received, `None` when they take longer. New ones are
+    /// left unanswered as long as the result lives, and WhatsApp sends them again on the next
+    /// connection.
+    ///
+    /// Two rare cases are not seen, and can still lose a part: its message takes longer than the
+    /// pause below to decrypt, or the connection dropped during its download, which resets the
+    /// client's count.
+    pub async fn hold_history(self: &Arc<Self>, wait: std::time::Duration) -> Option<HeldHistory> {
+        let deadline = tokio::time::Instant::now() + wait;
+        let held_back = Arc::new(AtomicBool::new(false));
+        let interceptor = self.client.read().await.as_ref().map(|client| {
+            let held_back = Arc::clone(&held_back);
+            client.add_stanza_interceptor(Arc::new(move |node: &OwnedNodeRef| {
+                let node = node.get();
+                // The phone's messages to its linked devices, which announce the parts.
+                let from_phone = node.tag == "message"
+                    && node
+                        .get_attr("category")
+                        .is_some_and(|category| category.as_str() == "peer");
+                if !from_phone {
+                    return Interception::Pass;
+                }
+                held_back.store(true, Ordering::Release);
+                Interception::Handled
+            }))
+        });
+        let connected = interceptor.is_some();
+        let held = HeldHistory {
+            engine: Arc::downgrade(self),
+            held_back,
+            interceptor,
+        };
+        if connected {
+            // A part that was let through just before counts once its message is decrypted.
+            tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        }
+        while self.is_receiving_history().await {
+            if tokio::time::Instant::now() >= deadline {
+                return None;
+            }
+            tokio::time::sleep(HISTORY_POLL).await;
+        }
+        Some(held)
+    }
+
+    /// Whether a number is linked, also when its login can't be read or is not on disk yet.
+    pub async fn is_linked(&self) -> bool {
+        let client = self.client.read().await.clone();
+        client.is_some_and(|client| client.pn().is_some())
+            || !matches!(linked_device(&self.session_db_path), Ok(None))
+    }
+
+    /// Forgets the pairing QR code, in memory and in `qr.html`.
+    async fn clear_qr(&self) {
+        *self.qr_info.write().await = None;
+        let _ = std::fs::remove_file(self.session_db_path.with_file_name("qr.html"));
+    }
+
     pub async fn shutdown(&self) {
+        self.stopped.cancel();
+        let mut bot_handle = self.bot_handle.lock().await;
         let release = if let Some(client) = self.client.read().await.as_ref() {
             Some(client.store_release())
         } else {
             None
         };
 
-        if let Some(handle) = self.bot_handle.lock().await.take() {
+        if let Some(handle) = bot_handle.take() {
             let _ = handle.shutdown().await;
         }
 
         *self.client.write().await = None;
         *self.status.write().await = ConnectionStatus::Disconnected;
-        *self.qr_info.write().await = None;
+        self.clear_qr().await;
 
         if let Some(r) = release {
             let _ = tokio::time::timeout(tokio::time::Duration::from_millis(1500), r.wait()).await;
@@ -320,6 +470,36 @@ impl WhatsAppEngine {
         self: &Arc<Self>,
         mut event_rx: mpsc::UnboundedReceiver<Arc<wa_events::Event>>,
     ) -> Result<()> {
+        let mut bot_handle = self.bot_handle.lock().await;
+        let bot = tokio::select! {
+            biased;
+            _ = self.stopped.cancelled() => return Ok(()),
+            bot = self.build_bot() => bot?,
+        };
+
+        let handle = bot.spawn();
+        let client = handle.client();
+
+        *self.client.write().await = Some(client);
+        *bot_handle = Some(handle);
+        drop(bot_handle);
+        *self.status.write().await = ConnectionStatus::Connecting;
+        // Files of messages deleted while the daemon was stopping.
+        self.purge_media_cache();
+
+        // Process incoming events in a background loop
+        let this = Arc::clone(self);
+        tokio::spawn(async move {
+            while let Some(event) = event_rx.recv().await {
+                this.handle_protocol_event(event).await;
+            }
+        });
+
+        Ok(())
+    }
+
+    /// Opens the session store and builds its client, not connected yet.
+    async fn build_bot(&self) -> Result<Bot> {
         if let Some(parent) = self.session_db_path.parent() {
             std::fs::create_dir_all(parent)?;
         }
@@ -332,17 +512,13 @@ impl WhatsAppEngine {
             .await
             .context("Could not open WhatsApp SQLite device store")?;
 
-        let event_handler = EngineEventHandler {
-            tx: self.event_tx.clone(),
-        };
-
         let link_history_days = self
             .archive
             .link_history_days(&self.account_id())
             .ok()
             .flatten()
             .unwrap_or(DEFAULT_LINK_HISTORY_DAYS);
-        let bot = Bot::builder()
+        Bot::builder()
             .with_backend(store)
             // Links as WhatsApp's Windows app, which asks the phone for a full history backfill
             // (`link_history_days`, a year unless the account sets another) at pairing and
@@ -362,29 +538,10 @@ impl WhatsAppEngine {
                         config
                     }),
             )
-            .with_event_handler(event_handler)
+            .with_event_handler(self.event_handler())
             .build()
             .await
-            .context("Failed to build WhatsApp Bot")?;
-
-        let handle = bot.spawn();
-        let client = handle.client();
-
-        *self.client.write().await = Some(client);
-        *self.bot_handle.lock().await = Some(handle);
-        *self.status.write().await = ConnectionStatus::Connecting;
-        // Files of messages deleted while the daemon was stopping.
-        self.purge_media_cache();
-
-        // Process incoming events in a background loop
-        let this = Arc::clone(self);
-        tokio::spawn(async move {
-            while let Some(event) = event_rx.recv().await {
-                this.handle_protocol_event(event).await;
-            }
-        });
-
-        Ok(())
+            .context("Failed to build WhatsApp Bot")
     }
 
     async fn handle_protocol_event(self: &Arc<Self>, event: Arc<wa_events::Event>) {
@@ -426,12 +583,12 @@ impl WhatsAppEngine {
                 info!("WhatsApp pairing QR code received (saved to qr.html)");
             }
             E::PairSuccess(pair) => {
-                *self.qr_info.write().await = None;
+                self.clear_qr().await;
                 *self.status.write().await = ConnectionStatus::Connecting;
                 info!("WhatsApp successfully paired with device id: {}", pair.id);
             }
             E::PairingQrCodesExhausted(exhausted) => {
-                *self.qr_info.write().await = None;
+                self.clear_qr().await;
                 warn!(
                     "WhatsApp pairing QR codes exhausted (disconnected: {})",
                     exhausted.disconnected
@@ -445,7 +602,7 @@ impl WhatsAppEngine {
                 }
             }
             E::Connected(_) => {
-                *self.qr_info.write().await = None;
+                self.clear_qr().await;
                 let client_guard = self.client.read().await;
                 let (phone, name) = if let Some(client) = client_guard.as_ref() {
                     let pn = client.pn().map(|jid| jid.user.to_string());
@@ -583,6 +740,7 @@ impl WhatsAppEngine {
                     Ok(Err(e)) => warn!("Chat history sync ingestion failed: {e}"),
                     Err(e) => warn!("Chat history sync task failed: {e}"),
                 }
+                self.unstored_history.fetch_sub(1, Ordering::AcqRel);
             }
             E::GroupUpdate(update) => {
                 let account_id = self.account_id();
@@ -644,7 +802,10 @@ impl WhatsAppEngine {
                 } else {
                     *self.status.write().await = ConnectionStatus::Disconnected;
                 }
-                if let Some(client) = self.client.read().await.clone() {
+                // Weak: a client waiting out its backoff would keep the session file open after a
+                // shutdown, and Windows does not move or delete a folder with an open file.
+                let client = self.client.read().await.as_ref().map(Arc::downgrade);
+                if let Some(client) = client {
                     let status_ref = Arc::clone(&self.status);
                     tokio::spawn(async move {
                         let mut backoff_secs = 2u64;
@@ -662,6 +823,9 @@ impl WhatsAppEngine {
                                     break;
                                 }
                             }
+                            let Some(client) = client.upgrade() else {
+                                break;
+                            };
                             info!(
                                 "Attempting to reconnect WhatsApp client (backoff: {}s)...",
                                 backoff_secs
@@ -752,33 +916,9 @@ impl WhatsAppEngine {
         ))
     }
 
+    /// The QR code that can be scanned now.
     pub async fn get_qr_info(&self) -> Option<QrInfo> {
-        let in_memory = self.qr_info.read().await.clone();
-        if in_memory.is_some() {
-            return in_memory;
-        }
-
-        if let Some(parent) = self.session_db_path.parent() {
-            let html_path = parent.join("qr.html");
-            if html_path.exists() {
-                if let Ok(html) = std::fs::read_to_string(&html_path) {
-                    if let Some(start) = html.find("<svg") {
-                        if let Some(end) = html.find("</svg>") {
-                            let svg = html[start..=end + 5].to_string();
-                            let info = QrInfo {
-                                raw_code: String::new(),
-                                deep_link: String::new(),
-                                ascii_qr: String::new(),
-                                svg_qr: svg,
-                                html_path: Some(html_path.to_string_lossy().to_string()),
-                            };
-                            return Some(info);
-                        }
-                    }
-                }
-            }
-        }
-        None
+        self.qr_info.read().await.clone()
     }
 
     pub fn archive(&self) -> &Archive {
@@ -3282,6 +3422,45 @@ fn resolve_target_jid(target: &str) -> Result<Jid> {
     }
 }
 
+/// The phone number of a device JID (`<number>:<device>@s.whatsapp.net`).
+pub fn device_phone(device: &str) -> &str {
+    let end = device.find([':', '@']).unwrap_or(device.len());
+    &device[..end]
+}
+
+/// The phone number a session database is linked to, see [`linked_device`].
+pub fn linked_phone(session_db: &Path) -> rusqlite::Result<Option<String>> {
+    Ok(linked_device(session_db)?.map(|device| device_phone(&device).to_string()))
+}
+
+/// The JID of the linked device whose login a session database holds. It tells logins apart: a
+/// number that is linked twice has two, and a copied session has the same one. `None` when
+/// there is no database or it was never linked, an error when it can't be read.
+pub fn linked_device(session_db: &Path) -> rusqlite::Result<Option<String>> {
+    if !session_db.exists() {
+        return Ok(None);
+    }
+    let conn = rusqlite::Connection::open_with_flags(
+        session_db,
+        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
+    )?;
+    // A store that was created but not set up yet has no tables.
+    let set_up: bool = conn.query_row(
+        "SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'device')",
+        [],
+        |row| row.get(0),
+    )?;
+    if !set_up {
+        return Ok(None);
+    }
+    conn.query_row(
+        "SELECT trim(pn) FROM device WHERE trim(pn) != '' ORDER BY id ASC LIMIT 1",
+        [],
+        |row| row.get(0),
+    )
+    .optional()
+}
+
 fn read_device_identity(path: &Path) -> (Option<String>, Option<String>) {
     if !path.exists() {
         return (None, None);
@@ -3389,6 +3568,228 @@ mod tests {
             error_with_causes(&printed),
             "IQ request failed: client is not connected"
         );
+    }
+
+    #[tokio::test]
+    async fn a_pairing_code_is_gone_once_the_number_is_linked() {
+        let dir = tempfile::tempdir().unwrap();
+        let (engine, _archive) = engine(dir.path());
+        let code = wa_events::PairingQrCode::builder()
+            .code("2@code".to_string())
+            .timeout(std::time::Duration::from_secs(20))
+            .build();
+        let event = wa_events::Event::PairingQrCode(code);
+        engine.handle_protocol_event(Arc::new(event)).await;
+        let shown = engine.get_qr_info().await.unwrap();
+        let html = PathBuf::from(shown.html_path.unwrap());
+        assert!(html.exists());
+
+        let paired = wa_events::PairSuccess::builder()
+            .id(Jid::from_str("12025550101:7@s.whatsapp.net").unwrap())
+            .lid(Jid::from_str("100000000000101:7@lid").unwrap())
+            .business_name(String::new())
+            .platform("android".to_string())
+            .build();
+        let event = wa_events::Event::PairSuccess(paired);
+        engine.handle_protocol_event(Arc::new(event)).await;
+        assert!(engine.get_qr_info().await.is_none());
+        assert!(!html.exists());
+    }
+
+    /// The account `work` with an engine that was started, and not linked.
+    async fn running_account(
+        dir: &Path,
+    ) -> (Arc<crate::account::AccountManager>, Arc<WhatsAppEngine>) {
+        let archive = Archive::open(dir.join("archive.db")).unwrap();
+        archive.add_managed_account("work", 1).unwrap();
+        let manager = crate::account::AccountManager::init(dir.to_path_buf(), archive)
+            .await
+            .unwrap();
+        let engine = manager.get_account(Some("work")).await.unwrap();
+        for _ in 0..200 {
+            if engine.get_client().await.is_ok() {
+                return (manager, engine);
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+        panic!("the engine did not start");
+    }
+
+    /// Gives a client a linked number, in memory only.
+    async fn link(client: &Client) {
+        let pn = Jid::from_str("12025550101:7@s.whatsapp.net").unwrap();
+        client
+            .persistence_manager()
+            .modify_device(|device| device.pn = Some(pn))
+            .await;
+    }
+
+    /// Holds a part of the phone's history back until `released`, as a slow download does.
+    struct SlowHistory {
+        released: tokio::sync::watch::Receiver<bool>,
+    }
+
+    #[whatsapp_rust::async_trait]
+    impl whatsapp_rust::HistorySyncDurabilityHook for SlowHistory {
+        async fn on_notification(
+            &self,
+            _: &whatsapp_rust::HistorySyncKey,
+            _: &whatsapp_rust::HistorySyncMetadata<'_>,
+            _: &[u8],
+        ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+            let _ = self.released.clone().wait_for(|released| *released).await;
+            Err("released".into())
+        }
+
+        async fn on_compressed_chunk(
+            &self,
+            _: &whatsapp_rust::HistorySyncKey,
+            _: &whatsapp_rust::HistorySyncMetadata<'_>,
+            _: &[u8],
+        ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+            Ok(())
+        }
+    }
+
+    /// Stopping the engine would drop the download, and WhatsApp does not send the part again.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_rename_does_not_stop_a_history_download() {
+        let dir = tempfile::tempdir().unwrap();
+        let (manager, engine) = running_account(dir.path()).await;
+        let (release, released) = tokio::sync::watch::channel(false);
+        let store = SqliteStore::open(&dir.path().join("phone.db").to_string_lossy())
+            .await
+            .unwrap();
+        let bot = Bot::builder()
+            .with_backend(store)
+            .with_history_sync_durability_hook(SlowHistory { released })
+            .build()
+            .await
+            .unwrap();
+        let client = bot.client();
+        link(&client).await;
+        *engine.client.write().await = Some(Arc::clone(&client));
+        let download = tokio::spawn(async move {
+            let own = "12025550101@s.whatsapp.net";
+            let key = whatsapp_rust::HistorySyncKey::new(own, own, "PART");
+            let _ = client.replay_history_sync_notification(&key, &[]).await;
+        });
+        while !engine.is_receiving_history().await {
+            assert!(!download.is_finished());
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+
+        let (refused, listed) = tokio::join!(manager.rename_account("work", "sales"), async {
+            // Nobody else waits for the download.
+            tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+            let list = manager.list_accounts();
+            tokio::time::timeout(std::time::Duration::from_secs(5), list).await
+        });
+        let error = refused.unwrap_err().to_string();
+        assert!(error.contains("loading chat history"), "{error}");
+        assert_eq!(listed.unwrap()[0].account_id, "work");
+        let running = manager.get_account(Some("work")).await.unwrap();
+        assert!(Arc::ptr_eq(&running, &engine));
+        assert!(engine.get_client().await.is_ok());
+
+        let (renamed_after_release, ()) = tokio::join!(
+            async {
+                manager.rename_account("work", "sales").await.unwrap();
+                *release.borrow()
+            },
+            async {
+                tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+                release.send(true).unwrap();
+            }
+        );
+        assert!(renamed_after_release);
+        manager.get_account(Some("sales")).await.unwrap();
+        manager.shutdown_all().await;
+    }
+
+    /// `data` as a zlib stream of stored (uncompressed) blocks.
+    fn zlib_stored(data: &[u8]) -> Vec<u8> {
+        let mut out = vec![0x78, 0x01];
+        let mut blocks = data.chunks(usize::from(u16::MAX)).peekable();
+        while let Some(block) = blocks.next() {
+            let len = block.len() as u16;
+            out.push(u8::from(blocks.peek().is_none()));
+            out.extend(len.to_le_bytes());
+            out.extend((!len).to_le_bytes());
+            out.extend(block);
+        }
+        let (a, b) = data.iter().fold((1u32, 0u32), |(a, b), byte| {
+            let a = (a + u32::from(*byte)) % 65521;
+            (a, (b + a) % 65521)
+        });
+        out.extend((b << 16 | a).to_be_bytes());
+        out
+    }
+
+    /// Renaming while a large part is stored split its chats between the two IDs.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn history_that_is_being_stored_follows_a_rename() {
+        let dir = tempfile::tempdir().unwrap();
+        let (manager, engine) = running_account(dir.path()).await;
+        let mut history = wa::HistorySync::default();
+        for chat in 0..400 {
+            let jid = format!("1202555{chat:04}@s.whatsapp.net");
+            let ids: Vec<String> = (0..10).map(|n| format!("{chat}-{n}")).collect();
+            let messages: Vec<(&str, bool)> = ids.iter().map(|id| (id.as_str(), false)).collect();
+            history.conversations.push(conversation(&jid, &messages));
+        }
+        let data = codec::history_sync_to_vec(&history);
+        let part = wa_events::LazyHistorySync::new(
+            zlib_stored(&data).into(),
+            data.len(),
+            wa::history_sync::HistorySyncType::INITIAL_BOOTSTRAP as i32,
+            Some(1),
+            Some(100),
+        );
+        use wa_events::EventHandler;
+        engine
+            .event_handler()
+            .handle_event(Arc::new(wa_events::Event::HistorySync(Box::new(part))));
+
+        manager.rename_account("work", "sales").await.unwrap();
+        while engine.is_receiving_history().await {
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        let messages: Vec<(String, i64)> =
+            rusqlite::Connection::open(dir.path().join("archive.db"))
+                .unwrap()
+                .prepare("SELECT account_id, COUNT(*) FROM chat_messages GROUP BY account_id")
+                .unwrap()
+                .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+                .unwrap()
+                .map(Result::unwrap)
+                .collect();
+        assert_eq!(messages, [("sales".to_string(), 4000)]);
+        manager.shutdown_all().await;
+    }
+
+    /// The library stores a new login a moment after the scan.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_number_linked_a_moment_ago_is_not_unlinked_for_a_new_code() {
+        let dir = tempfile::tempdir().unwrap();
+        let (manager, engine) = running_account(dir.path()).await;
+        link(&engine.get_client().await.unwrap()).await;
+
+        let reset = manager.reset_unlinked_pairing("work", None).await.unwrap();
+        assert!(!reset);
+        let running = manager.get_account(Some("work")).await.unwrap();
+        assert!(Arc::ptr_eq(&running, &engine));
+        assert!(engine.is_linked().await);
+        manager.shutdown_all().await;
+    }
+
+    /// Older versions left the code of the last linking in the account's folder.
+    #[tokio::test]
+    async fn a_code_from_an_earlier_run_is_not_shown() {
+        let dir = tempfile::tempdir().unwrap();
+        let (engine, _archive) = engine(dir.path());
+        std::fs::write(dir.path().join("qr.html"), "<svg></svg>").unwrap();
+        assert!(engine.get_qr_info().await.is_none());
     }
 
     fn engine(dir: &Path) -> (Arc<WhatsAppEngine>, Archive) {

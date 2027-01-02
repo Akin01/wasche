@@ -1,6 +1,14 @@
 import { For, Show } from 'solid-js';
-import { accounts, setActiveAccount, removeAccount, setActiveModal } from './store';
-import { getAccountStatusState } from './types';
+import {
+  accounts,
+  setActiveAccount,
+  removeAccount,
+  setActiveModal,
+  showToast,
+  resetPairing,
+  confirmPairingReset
+} from './store';
+import { getAccountStatusError, getAccountStatusState } from './types';
 import {
   Smartphone,
   QrCode,
@@ -13,7 +21,7 @@ import {
   Check,
   Plus
 } from 'lucide-solid';
-import { MaskedPhone } from './MaskedPhone';
+import { MaskedPhone, TextWithMaskedPhones } from './MaskedPhone';
 import FullHistorySyncPanel from './FullHistorySyncPanel';
 
 export default function DevicesView() {
@@ -110,6 +118,12 @@ export default function DevicesView() {
                   </span>
                 </div>
 
+                <Show when={getAccountStatusError(acc.status)}>
+                  <p class="text-xs text-text-muted mt-0 mb-4 wrap-anywhere">
+                    <TextWithMaskedPhones text={getAccountStatusError(acc.status) ?? ''} />
+                  </p>
+                </Show>
+
                 <FullHistorySyncPanel
                   accountId={acc.account_id}
                   connected={getAccountStatusState(acc.status) === 'Connected'}
@@ -183,15 +197,19 @@ export default function DevicesView() {
                     class="token-chip-btn"
                     title="Reset pairing"
                     onClick={async () => {
+                      if (acc.phone_number) {
+                        confirmPairingReset(acc.account_id);
+                        return;
+                      }
                       try {
-                        const res = await fetch(
-                          `/api/accounts/${encodeURIComponent(acc.account_id)}/reset-pairing`,
-                          { method: 'POST' }
-                        );
-                        if (res.ok) {
-                          setActiveModal({ type: 'qr', accountId: acc.account_id });
-                        }
-                      } catch {}
+                        const { reset, error } = await resetPairing(acc.account_id, true);
+                        if (error) showToast(error, 'error');
+                        else if (!reset) confirmPairingReset(acc.account_id);
+                        else setActiveModal({ type: 'qr', accountId: acc.account_id });
+                      } catch (e: unknown) {
+                        const msg = e instanceof Error ? e.message : String(e);
+                        showToast(`Could not reset the pairing: ${msg}`, 'error');
+                      }
                     }}
                   >
                     <RotateCcw size={13} />

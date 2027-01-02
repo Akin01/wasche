@@ -1254,6 +1254,8 @@ export async function removeAccount(id: string) {
 }
 
 export async function renameAccount(oldId: string, newId: string) {
+  // The daemon can wait for chat history that the phone is sending.
+  showToast(`Renaming '${oldId}'…`, 'info');
   try {
     const res = await fetch(`/api/accounts/${encodeURIComponent(oldId)}/rename`, {
       method: 'POST',
@@ -1264,7 +1266,6 @@ export async function renameAccount(oldId: string, newId: string) {
     if (data.success) {
       showToast(`Account renamed to '${newId}'`, 'success');
       await fetchAccounts();
-      setActiveModal(null);
     } else {
       showToast(data.error || 'Could not rename account', 'error');
     }
@@ -1272,6 +1273,43 @@ export async function renameAccount(oldId: string, newId: string) {
     const msg = e instanceof Error ? e.message : String(e);
     showToast(`Could not rename the account: ${msg}`, 'error');
   }
+}
+
+/**
+ * Starts pairing again for a new QR code. With `onlyUnlinked` the daemon leaves an account alone
+ * that has a login, also one from a moment ago, and answers `reset: false`.
+ */
+export async function resetPairing(
+  accountId: string,
+  onlyUnlinked: boolean
+): Promise<{ reset?: boolean; error?: string }> {
+  const res = await fetch(`/api/accounts/${encodeURIComponent(accountId)}/reset-pairing`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ only_unlinked: onlyUnlinked })
+  });
+  const data = await res.json();
+  return res.ok ? data : { error: data.error || 'Could not reset the pairing' };
+}
+
+/** Asks before a linked number is unlinked, then shows the new QR code. */
+export function confirmPairingReset(accountId: string) {
+  setActiveModal({
+    type: 'confirm',
+    title: 'Unlink this number?',
+    message: `'${accountId}' is linked to a WhatsApp number. A new QR code deletes this login from Wasche: the account stays offline until you scan the new code with the phone. Its chats and campaigns stay.`,
+    confirmLabel: 'Unlink and get a new QR code',
+    onConfirm: async () => {
+      try {
+        const { error } = await resetPairing(accountId, false);
+        if (error) showToast(error, 'error');
+        else setActiveModal({ type: 'qr', accountId });
+      } catch (e: unknown) {
+        const msg = e instanceof Error ? e.message : String(e);
+        showToast(`Could not reset the pairing: ${msg}`, 'error');
+      }
+    }
+  });
 }
 
 export interface SendAttachment {

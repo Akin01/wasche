@@ -87,6 +87,15 @@ export function phoneText(value: string): string {
   return revealed[digitsOf(value)] ? value : maskPhone(value);
 }
 
+/** A message from the daemon with the phone numbers in it (`+` and digits) masked. */
+export function TextWithMaskedPhones(props: { text: string }) {
+  return (
+    <For each={props.text.split(/(\+\d{7,15})/)}>
+      {(part) => (/^\+\d/.test(part) ? <MaskedPhone value={part} /> : part)}
+    </For>
+  );
+}
+
 /**
  * A phone number or JID drawn as animated ASCII dots; clicking it reveals the number and clicking
  * again hides it. Revealing applies to every place showing the same digits (phone and JID).

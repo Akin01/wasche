@@ -1,6 +1,7 @@
 import { createSignal } from 'solid-js';
 import { setActiveModal, fetchAccounts, showToast } from '../store';
 import LinkHistoryField from '../LinkHistoryField';
+import { phoneText } from '../MaskedPhone';
 
 export default function AddAccountModal(props: { onClose: () => void }) {
   const [newAccountId, setNewAccountId] = createSignal('');
@@ -25,9 +26,16 @@ export default function AddAccountModal(props: { onClose: () => void }) {
       });
       const data = await res.json();
       if (data.success) {
-        showToast(`Account '${id}' registered`, 'success');
+        showToast(
+          data.reused_login
+            ? `Account '${id}' uses the login kept in its folder: ${phoneText(`+${data.phone_number}`)}`
+            : `Account '${id}' registered`,
+          'success'
+        );
         await fetchAccounts();
-        if (newAccountPhone().trim()) {
+        if (data.reused_login) {
+          setActiveModal(null);
+        } else if (newAccountPhone().trim()) {
           setActiveModal({ type: 'pair_phone', accountId: id });
         } else {
           setActiveModal({ type: 'qr', accountId: id });
