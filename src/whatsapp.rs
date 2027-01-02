@@ -9,7 +9,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use tokio::sync::{RwLock, mpsc};
 use tokio_util::sync::CancellationToken;
 use tracing::{debug, info, warn};
@@ -330,11 +330,22 @@ fn has_ended(client: &Client) -> bool {
     !client.auto_reconnect_enabled() || client.shutdown_signal().is_fired()
 }
 
+/// What [`HeldHistory`] does with the phone's messages.
+#[derive(PartialEq)]
+enum Hold {
+    /// Holds them back; none has come yet.
+    Empty,
+    /// Holds them back, and has at least one.
+    HasMessages,
+    /// Lets them through.
+    Released,
+}
+
 /// See [`WhatsAppEngine::hold_history`]. When it is dropped and the engine still runs, the engine
 /// reconnects to get what was held back, after the history it is receiving.
 pub struct HeldHistory {
     engine: std::sync::Weak<WhatsAppEngine>,
-    held_back: Arc<AtomicBool>,
+    hold: Arc<std::sync::Mutex<Hold>>,
     interceptor: Option<InterceptorHandle>,
 }
 
@@ -346,18 +357,33 @@ impl HeldHistory {
 
 impl Drop for HeldHistory {
     fn drop(&mut self) {
-        if !self.held_back.load(Ordering::Acquire) {
-            return;
+        {
+            let mut hold = self.hold.lock().unwrap();
+            if *hold == Hold::Empty {
+                *hold = Hold::Released;
+                return;
+            }
         }
-        let (engine, interceptor) = (self.engine.clone(), self.interceptor.take());
+        let (engine, hold) = (self.engine.clone(), Arc::clone(&self.hold));
+        let interceptor = self.interceptor.take();
         tokio::spawn(async move {
             while let Some(engine) = engine.upgrade() {
                 if !engine.is_receiving_history().await {
-                    // An account that is offline gets it with its next connection.
-                    if engine.is_connected().await
-                        && let Ok(client) = engine.get_client().await
-                    {
-                        client.reconnect_immediately().await;
+                    if let Ok(client) = engine.get_client().await {
+                        // Not `is_connected`: history already comes between the login and that.
+                        // An account that is not logged in gets it with its next login, which may
+                        // be under way: released under the lock, so that it holds nothing back.
+                        let logged_in = {
+                            let mut hold = hold.lock().unwrap();
+                            let logged_in = client.is_logged_in();
+                            if !logged_in {
+                                *hold = Hold::Released;
+                            }
+                            logged_in
+                        };
+                        if logged_in {
+                            client.reconnect_immediately().await;
+                        }
                     }
                     break;
                 }
@@ -468,9 +494,9 @@ impl WhatsAppEngine {
     /// client's count.
     pub async fn hold_history(self: &Arc<Self>, wait: std::time::Duration) -> Option<HeldHistory> {
         let deadline = tokio::time::Instant::now() + wait;
-        let held_back = Arc::new(AtomicBool::new(false));
+        let hold = Arc::new(std::sync::Mutex::new(Hold::Empty));
         let interceptor = self.client.read().await.as_ref().map(|client| {
-            let held_back = Arc::clone(&held_back);
+            let hold = Arc::clone(&hold);
             client.add_stanza_interceptor(Arc::new(move |node: &OwnedNodeRef| {
                 let node = node.get();
                 // The phone's messages to its linked devices, which announce the parts.
@@ -481,14 +507,18 @@ impl WhatsAppEngine {
                 if !from_phone {
                     return Interception::Pass;
                 }
-                held_back.store(true, Ordering::Release);
+                let mut hold = hold.lock().unwrap();
+                if *hold == Hold::Released {
+                    return Interception::Pass;
+                }
+                *hold = Hold::HasMessages;
                 Interception::Handled
             }))
         });
         let connected = interceptor.is_some();
         let held = HeldHistory {
             engine: Arc::downgrade(self),
-            held_back,
+            hold,
             interceptor,
         };
         if connected {
@@ -3619,8 +3649,15 @@ pub fn normalize_user_jid(jid_str: &str) -> Option<String> {
 mod tests {
     use super::*;
     use std::time::Duration;
+    use whatsapp_rust::bytes::Bytes;
+    use whatsapp_rust::transport::{Transport, TransportError, TransportEvent, TransportFactory};
     use whatsapp_rust::types::message::{MessageInfo, MessageSource};
+    use whatsapp_rust::wacore::framing::{FrameDecoder, encode_frame};
+    use whatsapp_rust::wacore::handshake::{NoiseCertPolicy, NoiseCipher, NoiseHandshake};
+    use whatsapp_rust::wacore::libsignal::protocol::PrivateKey;
+    use whatsapp_rust::wacore_binary::consts::{NOISE_PATTERN_XX, WA_CONN_HEADER};
     use whatsapp_rust::waproto::protobuf;
+    use whatsapp_rust::{NodeBuilder, async_channel};
 
     const GROUP: &str = "120363000000000001@g.us";
     const SELF_PN: &str = "628999@s.whatsapp.net";
@@ -3663,6 +3700,16 @@ mod tests {
 
     /// Runs an engine with a client that can't reach a server, and counts its attempts.
     async fn offline_engine(dir: &Path, linked: bool) -> (Arc<WhatsAppEngine>, Arc<AtomicUsize>) {
+        let transport = whatsapp_rust::transport::TokioWebSocketTransportFactory::new();
+        engine_on(dir, linked, Arc::new(transport.with_url("no server"))).await
+    }
+
+    /// Runs an engine on a transport, and counts its connection attempts.
+    async fn engine_on(
+        dir: &Path,
+        linked: bool,
+        transport: Arc<dyn TransportFactory>,
+    ) -> (Arc<WhatsAppEngine>, Arc<AtomicUsize>) {
         let session_db = dir.join("session.db");
         let dials = Arc::new(AtomicUsize::new(0));
         let build = async || {
@@ -3671,10 +3718,8 @@ mod tests {
                 .unwrap();
             Bot::builder()
                 .with_backend(store)
-                .with_transport_factory(
-                    whatsapp_rust::transport::TokioWebSocketTransportFactory::new()
-                        .with_url("no server"),
-                )
+                .with_transport_factory_arc(Arc::clone(&transport))
+                .with_noise_cert_policy(NoiseCertPolicy::DangerSkipCertChainVerify)
                 .with_version((2, 3000, 1))
                 .with_connect_admission(Dials(Arc::clone(&dials)))
         };
@@ -3794,6 +3839,214 @@ mod tests {
         let attempts = dials.load(Ordering::SeqCst);
         tokio::time::sleep(Duration::from_secs(600)).await;
         assert!(dials.load(Ordering::SeqCst) > attempts + 5);
+        engine.shutdown().await;
+    }
+
+    /// A connection that stays in memory: what the client sends, and where the server answers.
+    type Dialed = (
+        mpsc::UnboundedReceiver<Bytes>,
+        async_channel::Sender<TransportEvent>,
+    );
+
+    /// Hands each connection that the client opens to the test.
+    struct InMemory(mpsc::UnboundedSender<Dialed>);
+
+    #[whatsapp_rust::async_trait]
+    impl TransportFactory for InMemory {
+        async fn create_transport(
+            &self,
+        ) -> Result<(Arc<dyn Transport>, async_channel::Receiver<TransportEvent>), TransportError>
+        {
+            let (to_server, from_client) = mpsc::unbounded_channel();
+            let (to_client, from_server) = async_channel::unbounded();
+            self.0.send((from_client, to_client.clone()))?;
+            Ok((Arc::new(ClientEnd(to_server, to_client)), from_server))
+        }
+    }
+
+    struct ClientEnd(
+        mpsc::UnboundedSender<Bytes>,
+        async_channel::Sender<TransportEvent>,
+    );
+
+    #[whatsapp_rust::async_trait]
+    impl Transport for ClientEnd {
+        async fn send(&self, data: Bytes) -> Result<(), TransportError> {
+            // The test server reads nothing after the handshake.
+            let _ = self.0.send(data);
+            Ok(())
+        }
+
+        async fn disconnect(&self) {
+            self.1.close();
+        }
+    }
+
+    /// The server's end of a connection after the handshake. It sends only what a test tells it.
+    struct ServerEnd {
+        to_client: async_channel::Sender<TransportEvent>,
+        cipher: NoiseCipher,
+        sent: u32,
+    }
+
+    impl ServerEnd {
+        /// Waits for the client's next connection, and does the handshake.
+        async fn accept(dialed: &mut mpsc::UnboundedReceiver<Dialed>) -> Self {
+            use protobuf::{Message, MessageField};
+            use wa::cert_chain::{NoiseCertificate, noise_certificate::Details};
+
+            let (mut from_client, to_client) = dialed.recv().await.unwrap();
+            let mut frames = FrameDecoder::new();
+            let hello = from_client.recv().await.unwrap();
+            frames.feed(hello.strip_prefix(&WA_CONN_HEADER[..]).unwrap());
+            let hello = codec::handshake_message_decode(&frames.decode_frame().unwrap()).unwrap();
+            let client_key = hello.client_hello.into_option().unwrap().ephemeral.unwrap();
+
+            let ephemeral = PrivateKey::deserialize(&[1; 32]).unwrap();
+            let identity = PrivateKey::deserialize(&[2; 32]).unwrap();
+            let public = |key: &PrivateKey| key.public_key().unwrap().public_key_bytes().to_vec();
+            let certificate = |serial: u32, key: Vec<u8>| {
+                let mut details = Details::default();
+                details.serial = Some(serial);
+                details.issuer_serial = Some(serial - 1);
+                details.key = Some(key);
+                let mut certificate = NoiseCertificate::default();
+                certificate.details = Some(details.encode_to_vec());
+                MessageField::some(certificate)
+            };
+            let mut chain = wa::CertChain::default();
+            chain.intermediate = certificate(1, vec![3; 32]);
+            chain.leaf = certificate(2, public(&identity));
+
+            let mut noise = NoiseHandshake::new(NOISE_PATTERN_XX, &WA_CONN_HEADER).unwrap();
+            noise.authenticate(&client_key);
+            noise.authenticate(&public(&ephemeral));
+            noise
+                .mix_shared_secret(ephemeral.serialize(), &client_key)
+                .unwrap();
+            let mut answer = wa::handshake_message::ServerHello::default();
+            answer.ephemeral = Some(public(&ephemeral));
+            answer.r#static = Some(noise.encrypt(&public(&identity)).unwrap());
+            noise
+                .mix_shared_secret(identity.serialize(), &client_key)
+                .unwrap();
+            answer.payload = Some(noise.encrypt(&chain.encode_to_vec()).unwrap());
+            let mut message = wa::HandshakeMessage::default();
+            message.server_hello = MessageField::some(answer);
+            let answer = encode_frame(&codec::handshake_message_to_vec(&message), None).unwrap();
+            let _ = to_client.try_send(TransportEvent::DataReceived(answer.into()));
+
+            frames.feed(&from_client.recv().await.unwrap());
+            let finish = codec::handshake_message_decode(&frames.decode_frame().unwrap()).unwrap();
+            let finish = finish.client_finish.into_option().unwrap();
+            let client_key = noise.decrypt(&finish.r#static.unwrap()).unwrap();
+            noise
+                .mix_shared_secret(ephemeral.serialize(), &client_key)
+                .unwrap();
+            noise.decrypt(&finish.payload.unwrap()).unwrap();
+            let (_, cipher) = noise.finish().unwrap();
+            Self {
+                to_client,
+                cipher,
+                sent: 0,
+            }
+        }
+
+        fn send(&mut self, node: NodeBuilder) {
+            let node = whatsapp_rust::wacore_binary::marshal::marshal(&node.build()).unwrap();
+            let node = self.cipher.encrypt_with_counter(self.sent, &node).unwrap();
+            self.sent += 1;
+            let frame = encode_frame(&node, None).unwrap();
+            self.to_client
+                .try_send(TransportEvent::DataReceived(frame.into()))
+                .expect("the client closed the connection");
+        }
+
+        fn log_in(&mut self) {
+            self.send(NodeBuilder::new("success").attr("lid", "100000000000101:7@lid"));
+        }
+
+        /// A message from the phone to its linked device, as the ones that announce history, and
+        /// a presence, which shows that the client is past the message.
+        fn send_history_then_presence(&mut self) {
+            let own = "12025550101@s.whatsapp.net";
+            self.send(
+                NodeBuilder::new("message")
+                    .attr("from", own)
+                    .attr("id", "HISTORY")
+                    .attr("type", "text")
+                    .attr("category", "peer"),
+            );
+            self.send(NodeBuilder::new("presence").attr("from", own));
+        }
+    }
+
+    /// The next messages and presences that no interceptor before this one took.
+    fn let_through(
+        client: &Arc<Client>,
+    ) -> (InterceptorHandle, mpsc::UnboundedReceiver<&'static str>) {
+        let (seen, tags) = mpsc::unbounded_channel();
+        let handle = client.add_stanza_interceptor(Arc::new(move |node: &OwnedNodeRef| {
+            let tag = match node.tag() {
+                "message" => "message",
+                "presence" => "presence",
+                _ => return Interception::Pass,
+            };
+            let _ = seen.send(tag);
+            Interception::Handled
+        }));
+        (handle, tags)
+    }
+
+    async fn logged_in(client: &Client) {
+        while !client.is_logged_in() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    }
+
+    async fn soon<T>(what: impl Future<Output = T>) -> T {
+        tokio::time::timeout(Duration::from_secs(10), what)
+            .await
+            .expect("it does not happen")
+    }
+
+    /// WhatsApp sends held-back history again only after another login.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn held_back_history_comes_with_a_new_login() {
+        let dir = tempfile::tempdir().unwrap();
+        let (dials, mut dialed) = mpsc::unbounded_channel();
+        let (engine, _) = engine_on(dir.path(), true, Arc::new(InMemory(dials))).await;
+        let client = engine.get_client().await.unwrap();
+        let no_wait = Duration::ZERO;
+
+        // Logged in, but not connected yet: the server has not said that it sent everything.
+        let mut server = soon(ServerEnd::accept(&mut dialed)).await;
+        server.log_in();
+        soon(logged_in(&client)).await;
+        let held = engine.hold_history(no_wait).await.unwrap();
+        let (watch, mut tags) = let_through(&client);
+        server.send_history_then_presence();
+        assert_eq!(soon(tags.recv()).await, Some("presence"));
+        assert_eq!(engine.get_status().await, ConnectionStatus::Connecting);
+        drop((held, watch));
+        let mut server = soon(ServerEnd::accept(&mut dialed)).await;
+        server.log_in();
+        soon(logged_in(&client)).await;
+
+        // The connection is lost, and the next login is under way: it goes on, and holds nothing
+        // back.
+        let held = engine.hold_history(no_wait).await.unwrap();
+        let (_watch, mut tags) = let_through(&client);
+        server.send_history_then_presence();
+        assert_eq!(soon(tags.recv()).await, Some("presence"));
+        server.to_client.close();
+        let mut server = soon(ServerEnd::accept(&mut dialed)).await;
+        drop(held);
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        server.log_in();
+        server.send_history_then_presence();
+        assert_eq!(soon(tags.recv()).await, Some("message"));
+        assert!(dialed.try_recv().is_err());
         engine.shutdown().await;
     }
 
