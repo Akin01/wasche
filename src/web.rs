@@ -409,9 +409,10 @@ impl WebDashboard {
             && path.starts_with("/api/accounts/")
             && path.ends_with("/pair-phone")
         {
-            let id_str = path
-                .trim_start_matches("/api/accounts/")
-                .trim_end_matches("/pair-phone");
+            let acc_id = percent_decode_str(
+                path.trim_start_matches("/api/accounts/")
+                    .trim_end_matches("/pair-phone"),
+            );
             let mut phone = None;
             if let Some(body_start) = request_str.split("\r\n\r\n").nth(1) {
                 if let Ok(val) = serde_json::from_str::<serde_json::Value>(body_start) {
@@ -424,24 +425,15 @@ impl WebDashboard {
             }
             if let Some(p) = phone {
                 let digits: String = p.chars().filter(|c| c.is_ascii_digit()).collect();
-                match self.account_manager.get_account(Some(id_str)).await {
+                match self.account_manager.get_account(Some(&acc_id)).await {
                     Ok(engine) => match engine.pair_with_phone(&digits).await {
-                        Ok(code) => (
+                        Ok(code) => json_response(
                             "200 OK",
-                            "application/json",
-                            format!(r#"{{"success":true,"code":"{}"}}"#, code).into_bytes(),
+                            &serde_json::json!({ "success": true, "pairing_code": code }),
                         ),
-                        Err(e) => (
-                            "400 Bad Request",
-                            "application/json",
-                            format!(r#"{{"error":"{}"}}"#, e).into_bytes(),
-                        ),
+                        Err(e) => error_response("400 Bad Request", &e.to_string()),
                     },
-                    Err(e) => (
-                        "404 Not Found",
-                        "application/json",
-                        format!(r#"{{"error":"{}"}}"#, e).into_bytes(),
-                    ),
+                    Err(e) => error_response("404 Not Found", &e.to_string()),
                 }
             } else {
                 (
@@ -571,6 +563,7 @@ impl WebDashboard {
                         "ascii_qr": qr_opt.as_ref().map(|q| &q.ascii_qr),
                         "svg_qr": qr_opt.as_ref().map(|q| &q.svg_qr),
                         "html_path": qr_opt.as_ref().and_then(|q| q.html_path.as_ref()),
+                        "pairing_code": engine.pairing_code().await,
                     });
                     (
                         "200 OK",
@@ -578,11 +571,7 @@ impl WebDashboard {
                         serde_json::to_vec(&res).unwrap_or_default(),
                     )
                 }
-                Err(e) => (
-                    "404 Not Found",
-                    "application/json",
-                    format!(r#"{{"error":"{}"}}"#, e).into_bytes(),
-                ),
+                Err(e) => error_response("404 Not Found", &e.to_string()),
             }
         } else if method == "POST"
             && path.starts_with("/api/accounts/")
@@ -3866,6 +3855,17 @@ mod tests {
             assert_eq!(status, "400 Bad Request", "{uri}");
             assert!(body["error"].as_str().unwrap().contains(reason), "{body}");
         }
+
+        // Without a digit in the number, nothing is asked of WhatsApp.
+        let body = json!({ "phone": "none" });
+        let uri = "/api/accounts/b%C3%BCro/pair-phone";
+        let (status, _) = call(&web, "POST", uri, Some(body.clone())).await;
+        assert_eq!(status, "400 Bad Request");
+        let uri = "/api/accounts/the%20%22big%22%20one/pair-phone";
+        let (status, body) = call(&web, "POST", uri, Some(body)).await;
+        assert_eq!(status, "404 Not Found");
+        let error = body["error"].as_str().unwrap();
+        assert!(error.contains("'the \"big\" one' not found"), "{error}");
 
         set_status("paused");
         let body = json!({ "new_id": "office" });

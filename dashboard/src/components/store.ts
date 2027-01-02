@@ -1292,18 +1292,20 @@ export async function resetPairing(
   return res.ok ? data : { error: data.error || 'Could not reset the pairing' };
 }
 
-/** Asks before a linked number is unlinked, then shows the new QR code. */
-export function confirmPairingReset(accountId: string) {
+/** Asks before a linked number is unlinked, then opens the window that links it again. */
+export function confirmPairingReset(accountId: string, linkWith: 'qr' | 'pair_phone' = 'qr') {
+  const [code, use] =
+    linkWith === 'qr' ? ['QR code', 'scan the new code with'] : ['pairing code', 'enter it on'];
   setActiveModal({
     type: 'confirm',
     title: 'Unlink this number?',
-    message: `'${accountId}' is linked to a WhatsApp number. A new QR code deletes this login from Wasche: the account stays offline until you scan the new code with the phone. Its chats and campaigns stay.`,
-    confirmLabel: 'Unlink and get a new QR code',
+    message: `'${accountId}' is linked to a WhatsApp number. A new ${code} deletes this login from Wasche: the account stays offline until you ${use} the phone. Its chats and campaigns stay.`,
+    confirmLabel: `Unlink and get a new ${code}`,
     onConfirm: async () => {
       try {
         const { error } = await resetPairing(accountId, false);
         if (error) showToast(error, 'error');
-        else setActiveModal({ type: 'qr', accountId });
+        else setActiveModal({ type: linkWith, accountId });
       } catch (e: unknown) {
         const msg = e instanceof Error ? e.message : String(e);
         showToast(`Could not reset the pairing: ${msg}`, 'error');

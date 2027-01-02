@@ -652,6 +652,8 @@ The daemon stores the group chats and personal 1:1 chats of every linked number 
 | `POST` / `GET` | `/api/accounts/:id/history/full-sync` | Request a full history sync (`from` unix seconds or `days`) / read the latest request. |
 | `GET` | `/api/accounts/:id/history/progress` | The current history sync run: percent, messages stored, last part time. |
 | `POST` | `/api/accounts/:id/reset-pairing` | Delete the account's login and start pairing again. With `only_unlinked: true`, an account with a linked number is left alone. Answers `reset`: whether it was done. |
+| `POST` | `/api/accounts/:id/pair-phone` | Ask WhatsApp for a code that links the number `phone`, which notifies its phone. Answers `pairing_code`; a new code replaces the one before. |
+| `GET` | `/api/accounts/:id/qr` | The QR code that can be scanned now, the `pairing_code` that can be entered now, or why there is none. |
 | `PUT` | `/api/accounts/:id/link-history` | Set `days` of history asked for at the next link. |
 
 ---

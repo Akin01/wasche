@@ -23,6 +23,7 @@ use whatsapp_rust::store::SqliteStore;
 use whatsapp_rust::types::events as wa_events;
 use whatsapp_rust::types::message::AddressingMode;
 use whatsapp_rust::types::presence::ReceiptType;
+use whatsapp_rust::wacore::pair_code::PairCodeUtils;
 use whatsapp_rust::wacore::stanza::groups::GroupNotificationAction;
 use whatsapp_rust::wacore::store::DevicePropsOverride;
 use whatsapp_rust::wacore::store::device::default_history_sync_config;
@@ -246,6 +247,8 @@ pub struct WhatsAppEngine {
     client: Arc<RwLock<Option<Arc<Client>>>>,
     status: Arc<RwLock<ConnectionStatus>>,
     qr_info: Arc<RwLock<Option<QrInfo>>>,
+    /// The last code for linking by phone number, and until when WhatsApp takes it.
+    pairing_code: RwLock<Option<(String, std::time::Instant)>>,
     /// Held while the engine starts, so a shutdown never misses a client that is being built.
     bot_handle: Arc<tokio::sync::Mutex<Option<BotHandle>>>,
     /// Cancelled by [`Self::shutdown`]: an engine that is still starting gives up.
@@ -428,6 +431,7 @@ impl WhatsAppEngine {
             client: Arc::new(RwLock::new(None)),
             status: Arc::new(RwLock::new(ConnectionStatus::Disconnected)),
             qr_info: Arc::new(RwLock::new(None)),
+            pairing_code: RwLock::new(None),
             bot_handle: Arc::new(tokio::sync::Mutex::new(None)),
             stopped: CancellationToken::new(),
             event_tx: tx,
@@ -694,6 +698,10 @@ impl WhatsAppEngine {
                 *self.status.write().await = ConnectionStatus::Connecting;
                 info!("WhatsApp successfully paired with device id: {}", pair.id);
             }
+            E::PairingCodeRefresh(_) => {
+                info!("WhatsApp does not take the pairing code any more");
+                *self.pairing_code.write().await = None;
+            }
             E::PairingQrCodesExhausted(exhausted) => {
                 self.clear_qr().await;
                 // The client now ends, or still waits for a pairing code (see `get_status`).
@@ -705,6 +713,9 @@ impl WhatsAppEngine {
             }
             E::Connected(_) => {
                 self.clear_qr().await;
+                // Not at the pairing already: the number is on disk a moment later, and without
+                // either of them the code would look expired.
+                *self.pairing_code.write().await = None;
                 let client_guard = self.client.read().await;
                 let (phone, name) = if let Some(client) = client_guard.as_ref() {
                     let pn = client.pn().map(|jid| jid.user.to_string());
@@ -998,6 +1009,17 @@ impl WhatsAppEngine {
         self.qr_info.read().await.clone()
     }
 
+    /// The code that can be entered on the phone now. It is good for the connection it was asked
+    /// on only.
+    pub async fn pairing_code(&self) -> Option<String> {
+        if self.client.read().await.as_deref().is_none_or(has_ended) {
+            return None;
+        }
+        let code = self.pairing_code.read().await;
+        let (code, valid_until) = code.as_ref()?;
+        (std::time::Instant::now() < *valid_until).then(|| code.clone())
+    }
+
     /// Why there is no QR code and what to do about it; `None` when there is one.
     pub async fn qr_hint(&self) -> Option<String> {
         if self.qr_info.read().await.is_some() {
@@ -1183,6 +1205,8 @@ impl WhatsAppEngine {
         Ok(message_id.into_string())
     }
 
+    /// Asks WhatsApp for a code that links the number, which notifies its phone. The code
+    /// replaces one that was asked for before, for example with a mistyped number.
     pub async fn pair_with_phone(&self, phone: &str) -> Result<String> {
         let client = self.get_client().await?;
         if has_ended(&client) {
@@ -1190,6 +1214,9 @@ impl WhatsAppEngine {
                 "the account is not connecting to WhatsApp any more. Reset its pairing, then ask for a new code"
             ));
         }
+        *self.pairing_code.write().await = None;
+        client.cancel_pair_code().await;
+        let valid_until = std::time::Instant::now() + PairCodeUtils::code_validity();
         let code = client
             .pair_with_code(whatsapp_rust::pair_code::PairCodeOptions {
                 phone_number: phone.to_string(),
@@ -1197,6 +1224,7 @@ impl WhatsAppEngine {
             })
             .await
             .map_err(|e| anyhow!("Failed to pair with phone number: {}", e))?;
+        *self.pairing_code.write().await = Some((code.clone(), valid_until));
         Ok(code)
     }
 
@@ -3872,7 +3900,7 @@ mod tests {
     #[whatsapp_rust::async_trait]
     impl Transport for ClientEnd {
         async fn send(&self, data: Bytes) -> Result<(), TransportError> {
-            // The test server reads nothing after the handshake.
+            // A test that is over reads nothing.
             let _ = self.0.send(data);
             Ok(())
         }
@@ -3887,6 +3915,10 @@ mod tests {
         to_client: async_channel::Sender<TransportEvent>,
         cipher: NoiseCipher,
         sent: u32,
+        from_client: mpsc::UnboundedReceiver<Bytes>,
+        frames: FrameDecoder,
+        client_cipher: NoiseCipher,
+        received: u32,
     }
 
     impl ServerEnd {
@@ -3944,12 +3976,53 @@ mod tests {
                 .mix_shared_secret(ephemeral.serialize(), &client_key)
                 .unwrap();
             noise.decrypt(&finish.payload.unwrap()).unwrap();
-            let (_, cipher) = noise.finish().unwrap();
+            let (client_cipher, cipher) = noise.finish().unwrap();
             Self {
                 to_client,
                 cipher,
                 sent: 0,
+                from_client,
+                frames,
+                client_cipher,
+                received: 0,
             }
+        }
+
+        async fn receive(&mut self) -> OwnedNodeRef {
+            let mut frame = loop {
+                match self.frames.decode_frame() {
+                    Some(frame) => break frame,
+                    None => self.frames.feed(&self.from_client.recv().await.unwrap()),
+                }
+            };
+            self.client_cipher
+                .decrypt_in_place_with_counter(self.received, &mut frame)
+                .unwrap();
+            self.received += 1;
+            let node = whatsapp_rust::wacore_binary::util::unpack(&frame).unwrap();
+            OwnedNodeRef::new(node.into_owned()).unwrap()
+        }
+
+        /// Accepts the client's next request for a pairing code.
+        async fn accept_pairing_code(&mut self) {
+            let request = loop {
+                let node = self.receive().await;
+                let tag = ["link_code_companion_reg"];
+                if node.get().get_optional_child_by_tag(&tag).is_some() {
+                    break node;
+                }
+            };
+            let id = request.get().get_attr("id").unwrap().as_str().to_string();
+            let reference = NodeBuilder::new("link_code_pairing_ref").bytes(*b"ref");
+            let accepted =
+                NodeBuilder::new("link_code_companion_reg").children([reference.build()]);
+            self.send(
+                NodeBuilder::new("iq")
+                    .attr("from", "s.whatsapp.net")
+                    .attr("type", "result")
+                    .attr("id", id)
+                    .children([accepted.build()]),
+            );
         }
 
         fn send(&mut self, node: NodeBuilder) {
@@ -4074,6 +4147,97 @@ mod tests {
         engine.handle_protocol_event(Arc::new(event)).await;
         assert!(engine.get_qr_info().await.is_none());
         assert!(!html.exists());
+    }
+
+    /// What the dashboard's phone number window and the MCP tool read. The window closes its code
+    /// once `/qr` has it no more.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_code_for_a_phone_number_is_shown_until_it_is_void() {
+        use crate::account::AccountManager;
+        use crate::mcp::{PairWithPhoneParams, WascheMcpServer};
+        use crate::sidecar::SidecarHandle;
+        use crate::web::WebDashboard;
+        use rmcp::handler::server::wrapper::Parameters;
+        use serde_json::Value;
+
+        let dir = tempfile::tempdir().unwrap();
+        let (dials, mut dialed) = mpsc::unbounded_channel();
+        let (engine, _) = engine_on(dir.path(), false, Arc::new(InMemory(dials))).await;
+        let mut server = soon(ServerEnd::accept(&mut dialed)).await;
+        let client = engine.get_client().await.unwrap();
+        client
+            .wait_for_socket_ready(Duration::from_secs(10))
+            .await
+            .unwrap();
+
+        let archive = Archive::in_memory().unwrap();
+        // Not the folder of the session, which would become an account that goes online.
+        let data = dir.path().join("data");
+        let manager = AccountManager::init(data, archive.clone()).await.unwrap();
+        manager.insert_engine("work", Arc::clone(&engine)).await;
+        let (sidecar, _worker) = SidecarHandle::new(archive, Arc::clone(&manager));
+        let dist = dir.path().to_path_buf();
+        let web = Arc::new(WebDashboard::new(manager, Arc::new(sidecar), 0, dist));
+        let port = web.start().await.unwrap();
+
+        let bridge = WascheMcpServer::new_bridge(port);
+        let ask = async || {
+            let params = PairWithPhoneParams {
+                phone_number: "+1 202-555-0101".to_string(),
+                account_id: Some("work".to_string()),
+            };
+            let answer = bridge.whatsapp_pair_with_phone(Parameters(params)).await;
+            answer.map(|answer| serde_json::from_str::<Value>(&answer).unwrap())
+        };
+        let shown = async || {
+            let params = crate::mcp::AccountOptionalParams {
+                account_id: Some("work".to_string()),
+            };
+            let answer = bridge.whatsapp_get_qr_code(Parameters(params)).await;
+            serde_json::from_str::<Value>(&answer.unwrap()).unwrap()["pairing_code"].clone()
+        };
+
+        // The bridge blocks its thread, so the server answers in a task of its own.
+        let accept = |mut server: ServerEnd| {
+            tokio::spawn(async move {
+                server.accept_pairing_code().await;
+                server
+            })
+        };
+
+        let mut codes = Vec::new();
+        for _ in 0..2 {
+            let accepting = accept(server);
+            let answer = ask().await.unwrap();
+            server = soon(accepting).await.unwrap();
+            assert_eq!(answer["pairing_code"].as_str().map(str::len), Some(8));
+            assert_eq!(shown().await, answer["pairing_code"]);
+            codes.push(answer);
+        }
+        assert_ne!(codes[0], codes[1]);
+
+        let refresh = wa_events::PairingCodeRefresh::builder()
+            .force_manual(true)
+            .build();
+        let event = wa_events::Event::PairingCodeRefresh(refresh);
+        engine.handle_protocol_event(Arc::new(event)).await;
+        assert_eq!(shown().await, Value::Null);
+
+        let accepting = accept(server);
+        let answer = ask().await.unwrap();
+        server = soon(accepting).await.unwrap();
+        assert_eq!(shown().await, answer["pairing_code"]);
+        server.to_client.close();
+        let ended = async {
+            while !has_ended(&client) {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        };
+        soon(ended).await;
+        assert_eq!(shown().await, Value::Null);
+        let refused = ask().await.unwrap_err();
+        assert!(refused.contains("Reset its pairing"), "{refused}");
+        engine.shutdown().await;
     }
 
     /// The account `work` with an engine that was started, and not linked.
